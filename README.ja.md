@@ -1,4 +1,8 @@
-# MuseIsle
+<p align="center">
+  <img src="./docs/assets/hero-banner.png" alt="MuseIsle — Meta Muse 専用アンチ連鎖 BAN マルチアカウントデスクトップワークステーション" width="100%" />
+</p>
+
+<h1 align="center">MuseIsle</h1>
 
 <p align="center">
   <a href="./README.md">English</a> | <a href="./README.zh-CN.md">简体中文</a> | <strong>日本語</strong>

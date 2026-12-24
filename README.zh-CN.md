@@ -1,4 +1,8 @@
-# MuseIsle
+<p align="center">
+  <img src="./docs/assets/hero-banner.png" alt="MuseIsle — 专为 Meta Muse 打造的防连坐多账号桌面工作站" width="100%" />
+</p>
+
+<h1 align="center">MuseIsle</h1>
 
 <p align="center">
   <a href="./README.md">English</a> | <strong>简体中文</strong> | <a href="./README.ja.md">日本語</a>

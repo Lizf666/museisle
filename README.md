@@ -1,4 +1,8 @@
-# MuseIsle
+<p align="center">
+  <img src="./docs/assets/hero-banner.png" alt="MuseIsle — Anti-Chain-Ban Multi-Account Desktop Shell for Meta Muse" width="100%" />
+</p>
+
+<h1 align="center">MuseIsle</h1>
 
 <p align="center">
   <strong>English</strong> | <a href="./README.zh-CN.md">简体中文</a> | <a href="./README.ja.md">日本語</a>
