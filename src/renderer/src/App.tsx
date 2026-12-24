@@ -1,0 +1,131 @@
+import { useEffect } from 'react'
+import { AlertCircle, CheckCircle2, Info, ShieldAlert, X } from 'lucide-react'
+import { AccountModal } from '@/components/accounts/AccountModal'
+import { VisibilityToggleModal } from '@/components/accounts/VisibilityToggleModal'
+import { CommandPalette } from '@/components/common/CommandPalette'
+import { ApprovalToast } from '@/components/mcp/ApprovalToast'
+import { MemoryView } from '@/components/memory/MemoryView'
+import { MuseViewportHost } from '@/components/muse/MuseViewportHost'
+import { OrchestratorView } from '@/components/orchestrator/OrchestratorView'
+import { RoomsView } from '@/components/rooms/RoomsView'
+import { SettingsView } from '@/components/settings/SettingsView'
+import { Sidebar } from '@/components/sidebar/Sidebar'
+import { cn } from '@/lib/cn'
+import { useAppStore } from '@/store/useAppStore'
+
+function ToastStack() {
+  const toasts = useAppStore((s) => s.toasts)
+  const dismissToast = useAppStore((s) => s.dismissToast)
+
+  if (toasts.length === 0) return null
+
+  return (
+    <div className="pointer-events-none fixed top-3 right-4 z-50 flex w-[340px] flex-col gap-2">
+      {toasts.map((toast) => {
+        const Icon =
+          toast.tone === 'success'
+            ? CheckCircle2
+            : toast.tone === 'error'
+              ? AlertCircle
+              : toast.tone === 'warning'
+                ? ShieldAlert
+                : Info
+        const toneCls =
+          toast.tone === 'success'
+            ? 'border-status-online/30 text-status-online-ink'
+            : toast.tone === 'error'
+              ? 'border-status-error/35 text-status-error-ink'
+              : toast.tone === 'warning'
+                ? 'border-status-attention/35 text-status-attention-ink'
+                : 'border-line-strong text-accent-500'
+
+        return (
+          <div
+            key={toast.id}
+            className={cn(
+              'animate-toast-in pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-surface px-3.5 py-2.5 shadow-toast',
+              toneCls
+            )}
+          >
+            <Icon className="mt-0.5 size-4 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="text-[12.5px] font-semibold text-ink">{toast.title}</div>
+              {toast.detail && (
+                <div className="mt-0.5 text-[11.5px] leading-4 text-ink-secondary">
+                  {toast.detail}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => dismissToast(toast.id)}
+              className="rounded p-0.5 text-ink-faint hover:bg-hover hover:text-ink"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+export function App() {
+  const activeRoute = useAppStore((s) => s.activeRoute)
+  const bootstrap = useAppStore((s) => s.bootstrap)
+  const subscribeEvents = useAppStore((s) => s.subscribeEvents)
+  const openCommandPalette = useAppStore((s) => s.openCommandPalette)
+  const closeCommandPalette = useAppStore((s) => s.closeCommandPalette)
+  const commandPaletteOpen = useAppStore((s) => s.commandPaletteOpen)
+
+  useEffect(() => {
+    void bootstrap()
+    const unsubscribe = subscribeEvents()
+    return unsubscribe
+  }, [bootstrap, subscribeEvents])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        if (commandPaletteOpen) {
+          closeCommandPalette()
+        } else {
+          openCommandPalette()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [commandPaletteOpen, openCommandPalette, closeCommandPalette])
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-canvas text-ink">
+      <Sidebar />
+
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-main">
+        {/* Keep MuseViewportHost mounted so it reliably calls views.hideAll() on route switches */}
+        <div
+          className={cn(
+            'flex min-h-0 flex-1 flex-col',
+            activeRoute !== 'muse' && 'hidden'
+          )}
+        >
+          <MuseViewportHost />
+        </div>
+
+        {activeRoute === 'orchestrator' && <OrchestratorView />}
+        {activeRoute === 'rooms' && <RoomsView />}
+        {activeRoute === 'memory' && <MemoryView />}
+        {activeRoute === 'settings' && <SettingsView />}
+      </main>
+
+      {/* Modals & Floating Overlays (all trigger native view hiding via MuseViewportHost) */}
+      <AccountModal />
+      <VisibilityToggleModal />
+      <CommandPalette />
+      <ApprovalToast />
+      <ToastStack />
+    </div>
+  )
+}

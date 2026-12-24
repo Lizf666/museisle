@@ -1,0 +1,514 @@
+/**
+ * Shared domain contracts for MuseIsle.
+ *
+ * Wave 2 workers (`isolation`, `orchestrator`, `ui`) and Wave 3 wiring all import
+ * from `@shared/types` and `@shared/ipc`. Keep every interface additive and strictly typed.
+ */
+
+export type AccountVisibility = 'team' | 'standalone'
+
+export type AccountHealth = 'active' | 'checkpoint' | 'banned' | 'quarantined'
+
+export type AccountLiveState =
+  | 'offline'
+  | 'connecting'
+  | 'idle'
+  | 'streaming'
+  | 'waiting_approval'
+  | 'blocked'
+  | 'error'
+
+export type ProxyScheme = 'http' | 'https' | 'socks5' | 'socks5h'
+
+export type ProxyMode = 'direct' | ProxyScheme
+
+export type ProxySlotStatus = 'available' | 'assigned' | 'quarantined' | 'error'
+
+export interface UserAgentBrand {
+  brand: string
+  version: string
+}
+
+export interface UserAgentMetadata {
+  brands: UserAgentBrand[]
+  fullVersionList?: UserAgentBrand[]
+  fullVersion: string
+  platform: string
+  platformVersion: string
+  architecture: string
+  model: string
+  mobile: boolean
+  bitness?: string
+  wow64?: boolean
+}
+
+export type FingerprintGeoMode = 'auto_proxy' | 'locked'
+
+export interface FingerprintProfile {
+  /** Deterministic immutable seed generated at account creation. */
+  profileSeed: string
+  /** Frozen User-Agent string aligned with `userAgentMetadata`. */
+  userAgent: string
+  /** Frozen Client Hints metadata for CDP `Network.setUserAgentOverride`. */
+  userAgentMetadata: UserAgentMetadata
+  /** IANA timezone aligned with proxy country (e.g. `Asia/Tokyo`, `Asia/Hong_Kong`, `Asia/Singapore`). */
+  timezone: string
+  /** BCP-47 locale aligned with proxy country (e.g. `ja-JP`, `zh-HK`, `en-SG`). */
+  locale: string
+  /** HTTP Accept-Language header aligned with locale. */
+  acceptLanguage: string
+  /**
+   * Region alignment strategy:
+   * - `'auto_proxy'` (default): automatically align timezone/locale/Accept-Language to bound proxy country.
+   * - `'locked'`: lock timezone/locale/Accept-Language to a chosen region regardless of proxy changes.
+   */
+  geoMode?: FingerprintGeoMode
+  /** ISO-3166-1 alpha-2 country code associated with the current geo profile (e.g. `HK`, `JP`, `SG`, `TW`). */
+  regionCode?: string
+  /** Common realistic hardwareConcurrency bucket (4 | 8 | 12 | 16). */
+  hardwareConcurrency: 4 | 8 | 12 | 16
+  /** Common realistic deviceMemory bucket in GB (8 | 16). */
+  deviceMemory: 8 | 16
+  /** Common realistic screen geometry bucket. */
+  screen: {
+    width: number
+    height: number
+    colorDepth: 24
+    devicePixelRatio: 1 | 1.25 | 1.5 | 2
+  }
+  /** Deterministic micro-noise offsets for Canvas/AudioContext differentiation. */
+  noiseSeed: number
+  createdAt: number
+}
+
+export type AccountAvatarKind = 'video' | 'image'
+
+export interface AccountAvatar {
+  /** Local filename stored under `userData/avatars/` (e.g. `<accountId>.webm`). */
+  fileName: string
+  /** Validated media MIME type (e.g. `video/webm`, `video/mp4`, `image/png`). */
+  mimeType: string
+  /** Controls renderer playback (`<video>` for animated Muse avatars, `<img>` for static fallback). */
+  kind: AccountAvatarKind
+  /** SHA-256 hex digest of cached media bytes for change detection & cache-busting. */
+  sha256: string
+  /** File size in bytes. */
+  sizeBytes: number
+  /** Epoch ms when the avatar file was last written. */
+  updatedAt: number
+}
+
+export interface MuseAccount {
+  id: string
+  name: string
+  /** Manual user-authored role note; primary routing signal for Orchestrator & MCP. */
+  roleNote: string
+  /** `'team'` (default) participates in collaboration; `'standalone'` triggers 5-layer airgap. */
+  visibility: AccountVisibility
+  /** Keep view resident in the warm pool (never evicted). */
+  pinned: boolean
+  /** Bound proxy slot ID from the proxy pool (`null` only when direct/unassigned). */
+  proxySlotId: string | null
+  /** Fail-closed default `true`: refuse to load `muse.ai` without a verified proxy. */
+  strictProxyOnly: boolean
+  /** Permanently frozen per-account fingerprint profile. */
+  fingerprint: FingerprintProfile
+  /** Locally cached Muse avatar media synced from this account's isolated view. */
+  avatar?: AccountAvatar | null
+  health: AccountHealth
+  lastVerifiedExitIp?: string
+  lastVerifiedCountry?: string
+  lastLatencyMs?: number
+  lastVerifiedAt?: number
+  quarantinedReason?: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface CreateAccountInput {
+  name: string
+  roleNote?: string
+  visibility?: AccountVisibility
+  pinned?: boolean
+  proxySlotId?: string | null
+  strictProxyOnly?: boolean
+  fingerprint?: Partial<FingerprintProfile>
+}
+
+export type FingerprintGeoPatch = Partial<
+  Pick<FingerprintProfile, 'geoMode' | 'regionCode' | 'timezone' | 'locale' | 'acceptLanguage'>
+>
+
+export interface UpdateAccountInput {
+  name?: string
+  roleNote?: string
+  visibility?: AccountVisibility
+  pinned?: boolean
+  proxySlotId?: string | null
+  strictProxyOnly?: boolean
+  /** Update fingerprint geo strategy (auto-follow proxy vs locked region) or timezone/locale. */
+  fingerprint?: FingerprintGeoPatch
+  /** Update or clear (`null`) the locally cached Muse avatar metadata. */
+  avatar?: AccountAvatar | null
+  health?: AccountHealth
+  lastVerifiedExitIp?: string
+  lastVerifiedCountry?: string
+  lastLatencyMs?: number
+  lastVerifiedAt?: number
+  quarantinedReason?: string
+  /** When switching `team` -> `standalone`, optionally erase historical memory & diary records. */
+  eraseHistoryOnStandalone?: boolean
+}
+
+/** Public view of a proxy slot (never exposes plaintext password to renderer). */
+export interface ProxySlot {
+  id: string
+  label?: string
+  scheme: ProxyScheme
+  host: string
+  port: number
+  username?: string
+  hasPassword: boolean
+  /** Reference key inside `SecretStore` for encrypted credentials (main-process internal). */
+  secretRef?: string
+  status: ProxySlotStatus
+  /** Primary bound account ID (kept synced with `assignedAccountIds[0]` for backward compatibility). */
+  assignedAccountId?: string
+  /** All account IDs bound to this proxy slot (up to `isolation.maxAccountsPerProxy`, max 3). */
+  assignedAccountIds?: string[]
+  lastExitIp?: string
+  lastCountry?: string
+  lastLatencyMs?: number
+  lastCheckedAt?: number
+  lastError?: string
+  quarantinedAt?: number
+  quarantinedReason?: string
+  createdAt: number
+}
+
+/** Decrypted proxy credentials used strictly inside the main process. */
+export interface ProxyCredentials {
+  scheme: ProxyScheme
+  host: string
+  port: number
+  username?: string
+  password?: string
+}
+
+export interface ProxyProbeResult {
+  ok: boolean
+  exitIp?: string
+  country?: string
+  latencyMs?: number
+  suggestedTimezone?: string
+  suggestedLocale?: string
+  error?: string
+  checkedAt: number
+}
+
+export interface SystemProxyDetectionResult {
+  detected: boolean
+  proxyUrl?: string
+  raw?: string
+  source?: 'electron' | 'env' | 'none'
+  message?: string
+}
+
+export interface ExitIpCollisionCheck {
+  ok: boolean
+  exitIp?: string
+  directExitIp?: string
+  collidingAccountId?: string
+  collidingAccountName?: string
+  reason?: 'matches_direct_ip' | 'collides_with_account' | 'probe_failed'
+  message?: string
+}
+
+export type OrchestratorToolCallMode = 'native_tools' | 'json_fallback'
+
+export type OrchestratorProxyMode = 'system' | 'direct' | 'custom'
+
+export interface OrchestratorConfig {
+  /** OpenAI-compatible base URL (normalized to `/chat/completions`). */
+  baseUrl: string
+  /** SecretStore reference key for the encrypted API key (never stored in plaintext). */
+  apiKeyRef: string
+  /** True when an encrypted API key exists in SecretStore (computed view field). */
+  hasApiKey?: boolean
+  model: string
+  temperature: number
+  maxTokens: number
+  requestTimeoutMs: number
+  toolCallMode: OrchestratorToolCallMode
+  /** Advanced setting: exact HTTP `User-Agent` header override. */
+  customUserAgent: string
+  /** Advanced setting: additional HTTP headers sent with every `/chat/completions` call. */
+  customHeaders: Record<string, string>
+  /** Physically isolated from Muse proxy pool: never reuses a Muse residential proxy. */
+  proxyMode: OrchestratorProxyMode
+  customProxyUrl?: string
+}
+
+export interface OrchestratorConfigUpdateInput
+  extends Partial<Omit<OrchestratorConfig, 'apiKeyRef' | 'hasApiKey'>> {
+  /** Optional new plaintext API key; encrypted via `safeStorage` into `SecretStore`. */
+  apiKey?: string
+  /** Explicitly clear the stored API key. */
+  clearApiKey?: boolean
+}
+
+export interface OrchestratorTestResult {
+  ok: boolean
+  endpoint: string
+  sentUserAgent: string
+  statusCode?: number
+  latencyMs: number
+  modelReply?: string
+  error?: string
+}
+
+export type TaskSource = 'orchestrator' | 'room' | 'mcp_delegate' | 'mcp_direct' | 'manual'
+
+export type TaskStatus =
+  | 'queued'
+  | 'running'
+  | 'waiting_approval'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export interface TaskRecord {
+  id: string
+  source: TaskSource
+  /** Target team Muse account ID (`null` for parent orchestration tasks). */
+  accountId: string | null
+  parentTaskId?: string
+  roomId?: string
+  title: string
+  prompt: string
+  status: TaskStatus
+  resultText?: string
+  artifactsSummary?: string[]
+  error?: string
+  /** Applied anti-correlation stagger delay in milliseconds. */
+  staggerDelayMs?: number
+  createdAt: number
+  startedAt?: number
+  completedAt?: number
+  updatedAt: number
+}
+
+export type RoomMode = 'orchestrator_led' | 'manual_mention'
+
+export interface Room {
+  id: string
+  name: string
+  description?: string
+  mode: RoomMode
+  /** Team-only Muse account IDs; standalone accounts are strictly stripped. */
+  memberAccountIds: string[]
+  orchestratorEnabled: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export type RoomMessageRole = 'user' | 'orchestrator' | 'muse' | 'system'
+
+export interface RoomMessage {
+  id: string
+  roomId: string
+  role: RoomMessageRole
+  authorId?: string
+  authorName: string
+  content: string
+  mentionedAccountIds?: string[]
+  taskIds?: string[]
+  status?: 'streaming' | 'done' | 'error'
+  createdAt: number
+}
+
+export interface OrchestratorMessage {
+  id: string
+  sessionId: string
+  role: 'user' | 'assistant' | 'tool' | 'system'
+  content: string
+  toolName?: string
+  toolArgs?: Record<string, unknown>
+  toolResult?: string
+  dispatchedTaskIds?: string[]
+  createdAt: number
+}
+
+export type ManualObserverMode = 'off' | 'title_only' | 'summary'
+
+export interface MemorySettings {
+  /** Track B manual observer mode for `team` accounts. Default: `'off'`. */
+  manualObserverMode: ManualObserverMode
+  /** Debounce quiet window before recording manual activity (default 15000 ms). */
+  observerDebounceMs: number
+  /** Auto-summarize previous day's diary on first daily launch. */
+  autoDailySummary: boolean
+  /** Approximate token budget for Orchestrator context assembly. */
+  contextTokenBudget: number
+}
+
+export type McpRoutingPolicy = 'both' | 'orchestrator_only' | 'direct_only'
+
+export type McpApprovalMode = 'prompt_every_write' | 'allow_authorized' | 'read_only'
+
+export interface McpSettings {
+  enabled: boolean
+  host: '127.0.0.1'
+  port: number
+  /** Default `'both'`: expose both `delegate_task` and `send_to_muse`. */
+  routingPolicy: McpRoutingPolicy
+  approvalMode: McpApprovalMode
+  /** Minimum cooldown seconds between external dispatches to the same Muse account. */
+  cooldownSec: number
+  /** Maximum external write dispatches per hour per account. */
+  maxTasksPerHour: number
+  /** SecretStore reference key for the 256-bit Bearer Token. */
+  bearerTokenRef: string
+}
+
+export type McpApprovalDecision = 'pending' | 'approved' | 'denied' | 'expired'
+
+export interface McpApprovalRequest {
+  id: string
+  toolName: 'delegate_task' | 'send_to_muse'
+  clientName?: string
+  accountId?: string
+  accountName?: string
+  promptPreview: string
+  fullPrompt: string
+  decision: McpApprovalDecision
+  createdAt: number
+  expiresAt: number
+  decidedAt?: number
+}
+
+export interface IsolationSettings {
+  /** Number of active Muse views kept warm in memory (1..8, default 4). */
+  warmPoolSize: number
+  /** Maximum accounts allowed to share a single proxy slot (1..3, default 3). */
+  maxAccountsPerProxy: number
+  /** Minimum anti-correlation stagger delay in ms (default 3000). */
+  staggerMinMs: number
+  /** Maximum anti-correlation stagger delay in ms (default 12000). */
+  staggerMaxMs: number
+  /** Block account launch when exit IP collides with direct IP or another proxy slot. */
+  enforceExitIpCheck: boolean
+  /** Automatically verify proxy health before loading `https://muse.ai`. */
+  preLaunchProxyCheck: boolean
+  /** Route overseas proxy slots through a local upstream relay proxy (e.g. Clash/v2rayN in Mainland China). */
+  relayProxyEnabled?: boolean
+  /** Local upstream relay proxy URL (e.g. `http://127.0.0.1:7890` or `socks5://127.0.0.1:7891`). */
+  relayProxyUrl?: string
+}
+
+export type ThemeMode = 'system' | 'light' | 'dark'
+
+export type LocaleCode = 'zh-CN' | 'en-US'
+
+export interface AppSettings {
+  theme: ThemeMode
+  /** Internal one-time migration marker for switching legacy default `'dark'` to `'light'`. */
+  themeDefaultMigratedV2?: boolean
+  locale: LocaleCode
+  isolation: IsolationSettings
+  memory: MemorySettings
+  mcp: McpSettings
+  orchestrator: OrchestratorConfig
+}
+
+export interface NetworkAuditSnapshot {
+  accountId: string
+  partition: string
+  proxySlotId: string | null
+  proxyStatus: 'standby' | 'connected' | 'blocked_fail_closed' | 'direct' | 'error'
+  localBridgeUrl?: string
+  /** True when this account's proxy traffic is chained through the configured Mainland relay proxy. */
+  relayActive?: boolean
+  /** Sanitized relay proxy endpoint (`scheme://host:port`) when `relayActive` is true. */
+  relayEndpoint?: string
+  verifiedExitIp?: string
+  verifiedCountry?: string
+  latencyMs?: number
+  webrtcPolicy: 'disable_non_proxied_udp'
+  quicDisabled: boolean
+  remoteDnsEnforced: boolean
+  cdpFingerprintApplied: boolean
+  bridgeInjected: boolean
+  lastError?: string
+  checkedAt: number
+}
+
+export interface AccountRuntimeSnapshot {
+  accountId: string
+  liveState: AccountLiveState
+  isAttached: boolean
+  isWarm: boolean
+  url?: string
+  sessionTitle?: string
+  adapterHealthy: boolean
+  adapterWarning?: string
+  activeTaskId?: string
+  queuedCount: number
+  network: NetworkAuditSnapshot
+}
+
+export interface RuntimeStatusSnapshot {
+  totalAccounts: number
+  teamAccounts: number
+  standaloneAccounts: number
+  activeViews: number
+  warmPoolSize: number
+  proxiesTotal: number
+  proxiesHealthy: number
+  proxiesQuarantined: number
+  mcpRunning: boolean
+  mcpPort: number
+  mcpPendingApprovals: number
+  directExitIp?: string
+  accounts: Record<string, AccountRuntimeSnapshot>
+}
+
+export interface ViewBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface SplitViewLayout {
+  enabled: boolean
+  primaryAccountId: string | null
+  secondaryAccountId: string | null
+}
+
+export interface DiaryEntrySummary {
+  date: string
+  filePath: string
+  entryCount: number
+  hasSummary: boolean
+}
+
+export interface MemorySearchHit {
+  source: 'memory' | 'muse' | 'diary'
+  fileName: string
+  date?: string
+  accountId?: string
+  snippet: string
+  score: number
+}
+
+export interface MuseBridgeActivityEvent {
+  accountId: string
+  kind: 'session_state' | 'manual_activity' | 'adapter_health' | 'approval_required'
+  liveState?: AccountLiveState
+  sessionTitle?: string
+  summaryText?: string
+  adapterHealthy?: boolean
+  adapterWarning?: string
+  timestamp: number
+}

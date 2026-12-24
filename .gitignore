@@ -1,0 +1,16 @@
+node_modules
+dist
+out
+release
+.DS_Store
+*.log*
+*.tsbuildinfo
+.vite
+.eslintcache
+.env
+.env.*
+!.env.example
+*.bak
+*.local
+.tmp-screenshots/
+coverage/

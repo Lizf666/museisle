@@ -1,0 +1,656 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  AlertTriangle,
+  Fingerprint,
+  Globe,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Users,
+  X
+} from 'lucide-react'
+import {
+  DEFAULT_GEO_COUNTRY,
+  FALLBACK_GEO_PROFILE,
+  GEO_REGION_PRESETS,
+  inferRegionCodeFromTimezone,
+  lookupGeoProfileForCountry
+} from '@shared/geoProfiles'
+import { clampMaxAccountsPerProxy, getSlotAssignedAccountIds } from '@shared/proxyPool'
+import type { AccountVisibility, FingerprintGeoMode, ProxySlot } from '@shared/types'
+import { cn } from '@/lib/cn'
+import { useAppStore } from '@/store/useAppStore'
+
+const ROLE_NOTE_EXAMPLES = [
+  '负责代码审查、架构拆解与边界条件核查',
+  '负责论文检索、技术资料调研与竞品分析',
+  '负责文案润色、文档撰写与周报总结',
+  '个人日常私事与独立实验（不参与协作）'
+]
+
+const QUICK_APAC_REGIONS: ReadonlyArray<{ code: string; name: string }> = [
+  { code: 'HK', name: '香港 HK' },
+  { code: 'JP', name: '日本 JP' },
+  { code: 'SG', name: '新加坡 SG' },
+  { code: 'TW', name: '台湾 TW' }
+]
+
+const APAC_PRESETS = GEO_REGION_PRESETS.filter((preset) => preset.group === 'apac')
+const GLOBAL_PRESETS = GEO_REGION_PRESETS.filter((preset) => preset.group === 'global')
+
+function formatProxyOption(
+  slot: ProxySlot,
+  maxPerProxy: number,
+  currentAccountId?: string
+): string {
+  const country = slot.lastCountry?.trim().toUpperCase()
+  const region = country ? `[${country}] ` : ''
+  const latency = slot.lastLatencyMs ? ` · ${Math.round(slot.lastLatencyMs)}ms` : ''
+  const name = slot.label
+    ? `${slot.label} (${slot.host}:${slot.port})`
+    : `${slot.scheme}://${slot.host}:${slot.port}`
+  const assignedIds = getSlotAssignedAccountIds(slot)
+  const isCurrent = Boolean(currentAccountId && assignedIds.includes(currentAccountId))
+  let capacityTag = ''
+  if (maxPerProxy > 1) {
+    if (isCurrent) {
+      capacityTag = ` [当前 · ${assignedIds.length}/${maxPerProxy}]`
+    } else if (assignedIds.length === 0) {
+      capacityTag = ` [空闲 0/${maxPerProxy}]`
+    } else {
+      capacityTag = ` [共享 ${assignedIds.length}/${maxPerProxy}]`
+    }
+  } else if (isCurrent) {
+    capacityTag = ' [当前]'
+  }
+  return `${region}${name}${latency}${capacityTag}`
+}
+
+export function AccountModal() {
+  const accountModal = useAppStore((s) => s.accountModal)
+  const closeAccountModal = useAppStore((s) => s.closeAccountModal)
+  const accounts = useAppStore((s) => s.accounts)
+  const proxies = useAppStore((s) => s.proxies)
+  const settings = useAppStore((s) => s.settings)
+  const createAccount = useAppStore((s) => s.createAccount)
+  const updateAccount = useAppStore((s) => s.updateAccount)
+  const openSettings = useAppStore((s) => s.openSettings)
+  const pushToast = useAppStore((s) => s.pushToast)
+
+  const maxAccountsPerProxy = clampMaxAccountsPerProxy(settings.isolation.maxAccountsPerProxy)
+
+  const editingAccount = useMemo(
+    () =>
+      accountModal.mode === 'edit' && accountModal.accountId
+        ? accounts.find((a) => a.id === accountModal.accountId) ?? null
+        : null,
+    [accountModal, accounts]
+  )
+
+  const availableSlots = useMemo(() => {
+    const filtered = proxies.filter((slot) => {
+      if (slot.status === 'quarantined') return false
+      if (editingAccount && slot.id === editingAccount.proxySlotId) return true
+      if (slot.status === 'error') return false
+      const assignedIds = getSlotAssignedAccountIds(slot)
+      return assignedIds.length < maxAccountsPerProxy
+    })
+    return [...filtered].sort((a, b) => {
+      const aIsCurrent = editingAccount?.proxySlotId === a.id ? 0 : 1
+      const bIsCurrent = editingAccount?.proxySlotId === b.id ? 0 : 1
+      if (aIsCurrent !== bIsCurrent) return aIsCurrent - bIsCurrent
+      const aCount = getSlotAssignedAccountIds(a).length
+      const bCount = getSlotAssignedAccountIds(b).length
+      if (aCount !== bCount) return aCount - bCount
+      return a.createdAt - b.createdAt
+    })
+  }, [proxies, editingAccount, maxAccountsPerProxy])
+
+  const [name, setName] = useState('')
+  const [roleNote, setRoleNote] = useState('')
+  const [visibility, setVisibility] = useState<AccountVisibility>('team')
+  const [proxySelection, setProxySelection] = useState<string>('auto')
+  const [strictProxyOnly, setStrictProxyOnly] = useState(true)
+  const [pinned, setPinned] = useState(false)
+  const [geoMode, setGeoMode] = useState<FingerprintGeoMode>('auto_proxy')
+  const [regionCode, setRegionCode] = useState<string>(DEFAULT_GEO_COUNTRY)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!accountModal.open) return
+    setError(null)
+    setSubmitting(false)
+
+    if (editingAccount) {
+      setName(editingAccount.name)
+      setRoleNote(editingAccount.roleNote)
+      setVisibility(editingAccount.visibility)
+      setProxySelection(editingAccount.proxySlotId ?? 'none')
+      setStrictProxyOnly(editingAccount.strictProxyOnly)
+      setPinned(editingAccount.pinned)
+      setGeoMode(editingAccount.fingerprint.geoMode ?? 'auto_proxy')
+      setRegionCode(
+        editingAccount.fingerprint.regionCode ??
+          inferRegionCodeFromTimezone(editingAccount.fingerprint.timezone) ??
+          editingAccount.lastVerifiedCountry?.trim().toUpperCase() ??
+          DEFAULT_GEO_COUNTRY
+      )
+    } else {
+      setName('')
+      setRoleNote('')
+      setVisibility(accountModal.defaultVisibility ?? 'team')
+      setProxySelection(availableSlots.length > 0 ? 'auto' : 'none')
+      setStrictProxyOnly(true)
+      setPinned(false)
+      setGeoMode('auto_proxy')
+      setRegionCode(DEFAULT_GEO_COUNTRY)
+    }
+  }, [accountModal.open, accountModal.defaultVisibility, editingAccount, availableSlots.length])
+
+  useEffect(() => {
+    if (!accountModal.open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeAccountModal()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [accountModal.open, closeAccountModal])
+
+  if (!accountModal.open) return null
+
+  const resolvedProxySlotId = (): string | null => {
+    if (proxySelection === 'none') return null
+    if (proxySelection === 'auto') {
+      return availableSlots[0]?.id ?? null
+    }
+    return proxySelection
+  }
+
+  const effectiveSlotId = resolvedProxySlotId()
+  const selectedSlot = effectiveSlotId
+    ? proxies.find((slot) => slot.id === effectiveSlotId) ?? null
+    : null
+  const selectedSlotOtherCount = selectedSlot
+    ? getSlotAssignedAccountIds(selectedSlot).filter((id) => id !== editingAccount?.id).length
+    : 0
+  const detectedProxyCountry =
+    selectedSlot?.lastCountry ??
+    (editingAccount && effectiveSlotId === editingAccount.proxySlotId
+      ? editingAccount.lastVerifiedCountry
+      : undefined)
+  const detectedProxyGeo = lookupGeoProfileForCountry(detectedProxyCountry)
+  const lockedGeoPreset = lookupGeoProfileForCountry(regionCode) ?? {
+    regionCode: DEFAULT_GEO_COUNTRY,
+    ...FALLBACK_GEO_PROFILE
+  }
+
+  const previewGeo =
+    geoMode === 'locked'
+      ? {
+          regionCode: lockedGeoPreset.regionCode,
+          timezone: lockedGeoPreset.timezone,
+          locale: lockedGeoPreset.locale,
+          badge: `已锁定 · ${lockedGeoPreset.regionCode}`
+        }
+      : detectedProxyGeo
+        ? {
+            regionCode: detectedProxyGeo.regionCode,
+            timezone: detectedProxyGeo.timezone,
+            locale: detectedProxyGeo.locale,
+            badge: `跟随代理 · ${detectedProxyGeo.regionCode}`
+          }
+        : editingAccount
+          ? {
+              regionCode:
+                editingAccount.fingerprint.regionCode ??
+                inferRegionCodeFromTimezone(editingAccount.fingerprint.timezone) ??
+                DEFAULT_GEO_COUNTRY,
+              timezone: editingAccount.fingerprint.timezone,
+              locale: editingAccount.fingerprint.locale,
+              badge: '待代理验真后自动对齐'
+            }
+          : {
+              regionCode: DEFAULT_GEO_COUNTRY,
+              timezone: FALLBACK_GEO_PROFILE.timezone,
+              locale: FALLBACK_GEO_PROFILE.locale,
+              badge: '默认亚太 SG · 验真后自动对齐'
+            }
+
+  const willReloadGeo = Boolean(
+    editingAccount &&
+      (editingAccount.fingerprint.timezone !== previewGeo.timezone ||
+        editingAccount.fingerprint.locale !== previewGeo.locale)
+  )
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmedName = name.trim()
+    if (!trimmedName) {
+      setError('请填写账号展示名称')
+      return
+    }
+
+    const slotId = resolvedProxySlotId()
+    const fingerprintPatch =
+      geoMode === 'locked'
+        ? {
+            geoMode: 'locked' as const,
+            regionCode: lockedGeoPreset.regionCode,
+            timezone: lockedGeoPreset.timezone,
+            locale: lockedGeoPreset.locale,
+            acceptLanguage: lockedGeoPreset.acceptLanguage
+          }
+        : {
+            geoMode: 'auto_proxy' as const
+          }
+
+    setSubmitting(true)
+    setError(null)
+
+    try {
+      if (editingAccount) {
+        await updateAccount(editingAccount.id, {
+          name: trimmedName,
+          roleNote: roleNote.trim(),
+          visibility,
+          proxySlotId: slotId,
+          strictProxyOnly,
+          pinned,
+          fingerprint: fingerprintPatch
+        })
+        pushToast({
+          tone: 'success',
+          title: `已更新「${trimmedName}」`
+        })
+      } else {
+        await createAccount({
+          name: trimmedName,
+          roleNote: roleNote.trim(),
+          visibility,
+          proxySlotId: slotId,
+          strictProxyOnly,
+          pinned,
+          fingerprint: fingerprintPatch
+        })
+      }
+      closeAccountModal()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[3px] dark:bg-black/55"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) closeAccountModal()
+      }}
+    >
+      <div className="animate-dialog-rise flex max-h-[88vh] w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-dialog">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
+          <div>
+            <h2 className="text-[15px] font-semibold text-ink">
+              {editingAccount ? '编辑 Muse 账号与防连坐配置' : '添加 Muse 独立账号'}
+            </h2>
+            <p className="mt-0.5 text-[12px] text-ink-muted">
+              独立会话分区 ·{' '}
+              {maxAccountsPerProxy === 1
+                ? '1:1 独占静态代理'
+                : `静态代理隔离（单代理最多 ${maxAccountsPerProxy} 账号）`}{' '}
+              · 创建时冻结指纹画像
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={closeAccountModal}
+            className="press-icon grid size-7 place-items-center rounded-lg text-ink-muted hover:bg-hover hover:text-ink"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        {/* Form Body */}
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col">
+          <div className="space-y-4 overflow-y-auto px-5 py-4">
+            {/* Account Name */}
+            <div>
+              <label className="mb-1.5 block text-[12.5px] font-medium text-ink">
+                账号名称 <span className="text-status-error-ink">*</span>
+              </label>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="例如：Muse · 架构审查"
+                autoFocus
+                className="w-full rounded-xl border border-line-strong bg-main px-3 py-2 text-[13px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+              />
+            </div>
+
+            {/* Manual Role Note */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-[12.5px] font-medium text-ink">
+                  身份备注 (Role Note)
+                </label>
+                <span className="text-[11px] text-ink-muted">
+                  协调者选人与 MCP 路由的第一依据
+                </span>
+              </div>
+              <textarea
+                rows={2}
+                value={roleNote}
+                onChange={(e) => setRoleNote(e.target.value)}
+                placeholder="例如：负责代码审查与架构拆解、擅长 TypeScript / Rust 系统设计"
+                className="w-full resize-none rounded-xl border border-line-strong bg-main px-3 py-2 text-[13px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+              />
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {ROLE_NOTE_EXAMPLES.map((example) => (
+                  <button
+                    key={example}
+                    type="button"
+                    onClick={() => setRoleNote(example)}
+                    className="rounded-md border border-line bg-sunken px-2 py-0.5 text-[11px] text-ink-secondary hover:border-line-strong hover:text-ink"
+                  >
+                    <Sparkles className="mr-1 inline size-2.5 text-accent-500" />
+                    {example.slice(0, 14)}…
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Visibility Mode Selector */}
+            <div>
+              <label className="mb-1.5 block text-[12.5px] font-medium text-ink">
+                协作可见性模式
+              </label>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setVisibility('team')}
+                  className={cn(
+                    'press flex flex-col items-start rounded-xl border p-3 text-left transition-colors',
+                    visibility === 'team'
+                      ? 'border-accent-500 bg-accent-50/70'
+                      : 'border-line bg-main hover:border-line-strong'
+                  )}
+                >
+                  <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+                    <Users className="size-4 text-accent-500" />
+                    <span>👥 协作团队（默认）</span>
+                  </div>
+                  <p className="mt-1 text-[11.5px] leading-4 text-ink-secondary">
+                    可被内置协调者、协作群聊与本地 MCP 发现并按需派发任务。
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setVisibility('standalone')}
+                  className={cn(
+                    'press flex flex-col items-start rounded-xl border p-3 text-left transition-colors',
+                    visibility === 'standalone'
+                      ? 'border-[var(--color-standalone-ink)] bg-[var(--color-standalone-bg)]'
+                      : 'border-line bg-main hover:border-line-strong'
+                  )}
+                >
+                  <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+                    <Lock className="size-4 text-[var(--color-standalone-ink)]" />
+                    <span>🔒 独立空间</span>
+                  </div>
+                  <p className="mt-1 text-[11.5px] leading-4 text-ink-secondary">
+                    对协调者 / 群聊 / MCP / 日记彻底不可见，且零脚本注入。
+                  </p>
+                </button>
+              </div>
+            </div>
+
+            {/* Proxy Pool Selector */}
+            <div className="rounded-xl border border-line bg-main p-3.5">
+              <div className="mb-2 flex items-center justify-between">
+                <label className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink">
+                  <ShieldCheck className="size-4 text-status-online-ink" />
+                  {maxAccountsPerProxy === 1
+                    ? '1:1 独占静态代理槽位'
+                    : `静态代理槽位（单代理最多 ${maxAccountsPerProxy} 号复用）`}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeAccountModal()
+                    openSettings('proxies')
+                  }}
+                  className="text-[11.5px] font-medium text-accent-500 hover:underline"
+                >
+                  管理代理池 ({availableSlots.length} 可选)
+                </button>
+              </div>
+
+              <select
+                value={proxySelection}
+                onChange={(e) => setProxySelection(e.target.value)}
+                className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-[12.5px] text-ink"
+              >
+                {!editingAccount && availableSlots.length > 0 && (
+                  <option value="auto">
+                    自动分配最优代理槽位（推荐 · 首选{' '}
+                    {formatProxyOption(availableSlots[0]!, maxAccountsPerProxy)}）
+                  </option>
+                )}
+                <option value="none">暂不绑定代理（仅限测试或稍后绑定）</option>
+                {availableSlots.map((slot) => (
+                  <option key={slot.id} value={slot.id}>
+                    {formatProxyOption(slot, maxAccountsPerProxy, editingAccount?.id)}
+                  </option>
+                ))}
+              </select>
+
+              {selectedSlotOtherCount > 0 && (
+                <div className="mt-2 rounded-lg border border-line bg-sunken/70 px-2.5 py-1.5 text-[11px] leading-4 text-ink-secondary">
+                  该代理当前已有 {selectedSlotOtherCount} 个其他账号复用（上限 {maxAccountsPerProxy}{' '}
+                  个）。各账号 Cookie / 存储与浏览器指纹完全隔离；若该代理被熔断隔离，同代理账号将同步断网保护。
+                </div>
+              )}
+
+              <div className="mt-3 flex items-start justify-between gap-3">
+                <label className="flex cursor-pointer items-start gap-2 text-[12px] text-ink-secondary">
+                  <input
+                    type="checkbox"
+                    checked={strictProxyOnly}
+                    onChange={(e) => setStrictProxyOnly(e.target.checked)}
+                    className="mt-0.5 accent-accent-600"
+                  />
+                  <span>
+                    <strong className="font-medium text-ink">严格防连坐模式 (Fail-Closed)</strong>
+                    <span className="block text-[11px] text-ink-muted">
+                      未绑定或代理失效时强断网，绝不回退本机直连暴露真实 IP。
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              {!strictProxyOnly && (
+                <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-status-error/30 bg-status-error/10 px-2.5 py-2 text-[11.5px] text-status-error-ink">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                  <span>
+                    高风险警告：关闭严格防连坐模式后，无代理账号将直连本机网络，多号共用本机 IP 极易触发平台连坐风控！
+                  </span>
+                </div>
+              )}
+
+              <label className="mt-3 flex cursor-pointer items-center gap-2 text-[12px] text-ink-secondary">
+                <input
+                  type="checkbox"
+                  checked={pinned}
+                  onChange={(e) => setPinned(e.target.checked)}
+                  className="accent-accent-600"
+                />
+                <span>创建后置顶常驻热保活 (Pin)，切号永不休眠重载</span>
+              </label>
+            </div>
+
+            {/* Fingerprint Geo Alignment & Preview */}
+            <div className="rounded-xl border border-line bg-sunken/60 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink">
+                  <Fingerprint className="size-3.5 text-accent-500" />
+                  <span>指纹地区策略与画像预览</span>
+                </div>
+                <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10.5px] font-medium text-ink-secondary">
+                  {previewGeo.badge}
+                </span>
+              </div>
+
+              {/* Geo Alignment Mode Toggle */}
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGeoMode('auto_proxy')}
+                  className={cn(
+                    'press flex items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors',
+                    geoMode === 'auto_proxy'
+                      ? 'border-accent-500 bg-accent-50/70'
+                      : 'border-line bg-surface hover:border-line-strong'
+                  )}
+                >
+                  <RefreshCw className="mt-0.5 size-3.5 shrink-0 text-accent-500" />
+                  <div>
+                    <div className="text-[12px] font-semibold text-ink">自动跟随代理（推荐）</div>
+                    <div className="mt-0.5 text-[10.5px] leading-3.5 text-ink-muted">
+                      随代理出口国家自动对齐时区与语言
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setGeoMode('locked')}
+                  className={cn(
+                    'press flex items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors',
+                    geoMode === 'locked'
+                      ? 'border-accent-500 bg-accent-50/70'
+                      : 'border-line bg-surface hover:border-line-strong'
+                  )}
+                >
+                  <Lock className="mt-0.5 size-3.5 shrink-0 text-accent-500" />
+                  <div>
+                    <div className="text-[12px] font-semibold text-ink">锁定指定地区</div>
+                    <div className="mt-0.5 text-[10.5px] leading-3.5 text-ink-muted">
+                      固定时区与语言，不随代理切换改动
+                    </div>
+                  </div>
+                </button>
+              </div>
+
+              {/* Locked Region Selector (APAC quick picks + full list) */}
+              {geoMode === 'locked' && (
+                <div className="mt-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] text-ink-muted">
+                      <Globe className="size-3" />
+                      亚太常用:
+                    </span>
+                    {QUICK_APAC_REGIONS.map((item) => (
+                      <button
+                        key={item.code}
+                        type="button"
+                        onClick={() => setRegionCode(item.code)}
+                        className={cn(
+                          'rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                          regionCode === item.code
+                            ? 'border-accent-500 bg-accent-600 text-accent-fg'
+                            : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                        )}
+                      >
+                        {item.name}
+                      </button>
+                    ))}
+                  </div>
+
+                  <select
+                    value={regionCode}
+                    onChange={(e) => setRegionCode(e.target.value)}
+                    className="w-full rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-[12px] text-ink"
+                  >
+                    <optgroup label="亚太地区 (APAC)">
+                      {APAC_PRESETS.map((preset) => (
+                        <option key={preset.code} value={preset.code}>
+                          {preset.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="欧美及其他">
+                      {GLOBAL_PRESETS.map((preset) => (
+                        <option key={preset.code} value={preset.code}>
+                          {preset.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </div>
+              )}
+
+              {/* Effective Fingerprint Summary */}
+              <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[11px] text-ink-secondary">
+                <div className="truncate">时区: {previewGeo.timezone}</div>
+                <div className="truncate">语言: {previewGeo.locale}</div>
+                {editingAccount ? (
+                  <>
+                    <div className="truncate">
+                      Seed: {editingAccount.fingerprint.profileSeed.slice(0, 12)}
+                    </div>
+                    <div className="truncate">
+                      硬件: {editingAccount.fingerprint.hardwareConcurrency}C /{' '}
+                      {editingAccount.fingerprint.deviceMemory}GB
+                    </div>
+                    <div className="col-span-2 truncate text-ink-muted">
+                      UA: {editingAccount.fingerprint.userAgent}
+                    </div>
+                  </>
+                ) : (
+                  <div className="col-span-2 font-sans text-[11px] leading-4 text-ink-muted">
+                    创建时自动冻结 Profile Seed、硬件规格与 Client Hints，时区与语言按上方地区策略生效。
+                  </div>
+                )}
+              </div>
+
+              {willReloadGeo && (
+                <div className="mt-2 text-[11px] text-accent-600">
+                  保存后将自动重载该账号的隔离视图，使新的时区与语言立即生效。
+                </div>
+              )}
+            </div>
+
+            {error && (
+              <div className="rounded-lg border border-status-error/30 bg-status-error/10 px-3 py-2 text-[12px] text-status-error-ink">
+                {error}
+              </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3">
+            <button
+              type="button"
+              onClick={closeAccountModal}
+              className="press rounded-xl border border-line-strong px-3.5 py-1.5 text-[12.5px] font-medium text-ink-secondary hover:bg-hover hover:text-ink"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="press rounded-xl bg-accent-600 px-4 py-1.5 text-[12.5px] font-medium text-accent-fg hover:bg-accent-700 disabled:opacity-60"
+            >
+              {submitting ? '保存中…' : editingAccount ? '保存更改' : '创建隔离账号'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}

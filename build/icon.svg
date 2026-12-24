@@ -1,0 +1,167 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Apple Porcelain Squircle Base -->
+    <linearGradient id="bg" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="56%" stop-color="#F7F8FA" />
+      <stop offset="100%" stop-color="#E7ECF2" />
+    </linearGradient>
+    <linearGradient id="rim" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#CDD5E0" />
+    </linearGradient>
+    <!-- Soft cerulean ambient pool under island -->
+    <radialGradient
+      id="pool"
+      cx="0"
+      cy="0"
+      r="1"
+      gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(256 362) rotate(90) scale(96 176)"
+    >
+      <stop offset="0%" stop-color="#007AFF" stop-opacity="0.25" />
+      <stop offset="58%" stop-color="#32ADE6" stop-opacity="0.13" />
+      <stop offset="100%" stop-color="#32ADE6" stop-opacity="0" />
+    </radialGradient>
+    <!-- Translucent Floating Island Disc -->
+    <linearGradient id="isleTop" x1="108" y1="292" x2="404" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64D2FF" />
+      <stop offset="50%" stop-color="#007AFF" />
+      <stop offset="100%" stop-color="#0055CC" />
+    </linearGradient>
+    <linearGradient id="isleGlass" x1="256" y1="284" x2="256" y2="386" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.62" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06" />
+    </linearGradient>
+    <!-- Faithful Muse Oat-Cashmere Hooded Plushie 3D Shading -->
+    <radialGradient
+      id="museBody"
+      cx="0"
+      cy="0"
+      r="1"
+      gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(218 150) rotate(56) scale(235 190)"
+    >
+      <stop offset="0%" stop-color="#F7EFE7" />
+      <stop offset="38%" stop-color="#E7D6C6" />
+      <stop offset="76%" stop-color="#D1BBA7" />
+      <stop offset="100%" stop-color="#B99F8A" />
+    </radialGradient>
+    <!-- Subtle sky-blue bounce light from the glass island at bottom edge -->
+    <linearGradient id="museBounce" x1="256" y1="286" x2="256" y2="344" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64D2FF" stop-opacity="0" />
+      <stop offset="100%" stop-color="#7AD7FF" stop-opacity="0.24" />
+    </linearGradient>
+    <!-- Warm Peach-Cream Face Opening -->
+    <radialGradient
+      id="museFace"
+      cx="0"
+      cy="0"
+      r="1"
+      gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(248 190) rotate(90) scale(56 72)"
+    >
+      <stop offset="0%" stop-color="#FFFBF6" />
+      <stop offset="68%" stop-color="#FCEFE4" />
+      <stop offset="100%" stop-color="#EED8C6" />
+    </radialGradient>
+    <!-- Inner Hood Rim Shadow around Face Window -->
+    <linearGradient id="faceRim" x1="256" y1="158" x2="256" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A68B74" stop-opacity="0.58" />
+      <stop offset="48%" stop-color="#C8AF99" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.65" />
+    </linearGradient>
+    <filter id="museDrop" x="118" y="84" width="276" height="296" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="14" stdDeviation="12" flood-color="#0C356E" flood-opacity="0.24" />
+    </filter>
+  </defs>
+
+  <!-- macOS Squircle Base -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg)" />
+  <rect x="26" y="26" width="460" height="460" rx="106" stroke="url(#rim)" stroke-width="4" />
+
+  <!-- Soft ambient reflection pool -->
+  <ellipse cx="256" cy="370" rx="172" ry="78" fill="url(#pool)" />
+
+  <!-- Sculpted Translucent Floating Island Disc -->
+  <path
+    d="M106 342 C106 308 173 284 256 284 C339 284 406 308 406 342 L406 360 C406 396 339 424 256 424 C173 424 106 396 106 360 Z"
+    fill="url(#isleTop)"
+  />
+  <ellipse cx="256" cy="336" rx="148" ry="50" fill="url(#isleGlass)" />
+  <ellipse cx="256" cy="336" rx="147" ry="49" stroke="#FFFFFF" stroke-opacity="0.58" stroke-width="3" />
+  <!-- Inner protective halo ring on the island -->
+  <ellipse
+    cx="256"
+    cy="336"
+    rx="102"
+    ry="31"
+    stroke="#FFFFFF"
+    stroke-opacity="0.52"
+    stroke-width="3"
+    fill="#FFFFFF"
+    fill-opacity="0.14"
+  />
+  <!-- Grounded contact shadow directly beneath Muse -->
+  <ellipse cx="256" cy="338" rx="84" ry="22" fill="#0B2E66" fill-opacity="0.22" />
+
+  <!-- Faithful Muse Hooded Plushie Silhouette -->
+  <g filter="url(#museDrop)">
+    <path
+      d="M256 100 C200 100 174 138 168 188 C162 234 150 278 156 306 C162 332 204 346 256 346 C308 346 350 332 356 306 C362 278 350 234 344 188 C338 138 312 100 256 100 Z"
+      fill="url(#museBody)"
+    />
+    <path
+      d="M256 100 C200 100 174 138 168 188 C162 234 150 278 156 306 C162 332 204 346 256 346 C308 346 350 332 356 306 C362 278 350 234 344 188 C338 138 312 100 256 100 Z"
+      fill="url(#museBounce)"
+    />
+    <path
+      d="M256 102 C202 102 176 139 170 188 C164 234 152 277 158 305 C164 330 205 344 256 344 C307 344 348 330 354 305 C360 277 348 234 342 188 C336 139 310 102 256 102 Z"
+      stroke="#FFFFFF"
+      stroke-opacity="0.62"
+      stroke-width="3"
+    />
+  </g>
+
+  <!-- Soft highlight on top-left of hood -->
+  <ellipse
+    cx="222"
+    cy="130"
+    rx="28"
+    ry="11"
+    transform="rotate(-20 222 130)"
+    fill="#FFFFFF"
+    fill-opacity="0.45"
+  />
+
+  <!-- Recessed Pill/Oval Face Window -->
+  <rect
+    x="193"
+    y="159"
+    width="126"
+    height="78"
+    rx="39"
+    fill="url(#museFace)"
+    stroke="url(#faceRim)"
+    stroke-width="4"
+  />
+
+  <!-- Rosy Cheeks -->
+  <ellipse cx="215" cy="209" rx="11" ry="6.5" fill="#F29E96" fill-opacity="0.34" />
+  <ellipse cx="297" cy="209" rx="11" ry="6.5" fill="#F29E96" fill-opacity="0.34" />
+
+  <!-- Wide-set Glossy Muse Eyes + Specular Catchlights -->
+  <ellipse cx="230" cy="197" rx="8.5" ry="10.2" fill="#231B18" />
+  <circle cx="227" cy="193.5" r="2.8" fill="#FFFFFF" fill-opacity="0.88" />
+  <ellipse cx="282" cy="197" rx="8.5" ry="10.2" fill="#231B18" />
+  <circle cx="279" cy="193.5" r="2.8" fill="#FFFFFF" fill-opacity="0.88" />
+
+  <!-- Signature Tiny Centered Muse Smile -->
+  <path
+    d="M248 205 C250.5 212 261.5 212 264 205"
+    stroke="#2B211D"
+    stroke-width="4.5"
+    stroke-linecap="round"
+    fill="none"
+  />
+</svg>
