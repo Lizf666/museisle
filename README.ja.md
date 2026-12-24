@@ -21,6 +21,12 @@
 - **プロトコル逆解析ゼロ**：非公開 API への改変・逆解析を行わず、安定したブラウザ実行境界を維持。
 - **洗練されたデスクトップデザイン**：Sand / Charcoal 基調の落ち着いた配色と低ノイズなワークスペース設計は [BotArk](https://github.com/botark/botark) から着想を得ており（謝辞を記します）、Muse マルチアカウント運用向けに最適化しています。
 
+### 画面プレビュー
+
+<p align="center">
+  <img src="./docs/assets/workspace-preview.png" alt="MuseIsle デスクトップワークスペースのプレビュー" width="100%" />
+</p>
+
 ---
 
 ## 主な機能

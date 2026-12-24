@@ -21,6 +21,12 @@
 - **Zero Protocol Reverse-Engineering**: All interactions stay inside the official browser runtime with clean, minimal boundaries.
 - **Warm Editorial Aesthetic**: The desktop shell's Sand/Charcoal palette, typography, and low-clutter workspace layout are inspired by [BotArk](https://github.com/botark/botark), adapted specifically for Muse multi-account operations.
 
+### Interface Preview
+
+<p align="center">
+  <img src="./docs/assets/workspace-preview.png" alt="MuseIsle Desktop Workspace Preview" width="100%" />
+</p>
+
 ---
 
 ## Key Features

@@ -21,6 +21,12 @@
 - **零协议逆向**：不拦截篡改私有接口协议，稳定、轻量且易于维护。
 - **温润桌面美学**：界面采用低视觉干扰的 Sand / Charcoal 暖灰沙色调与编辑级排版，视觉灵感源自 [BotArk](https://github.com/botark/botark)（特此致谢），并围绕 Muse 多账号工作流进行了深度定制。
 
+### 界面预览
+
+<p align="center">
+  <img src="./docs/assets/workspace-preview.png" alt="MuseIsle 桌面工作区实机预览" width="100%" />
+</p>
+
 ---
 
 ## 核心特性
