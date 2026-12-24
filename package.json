@@ -3,6 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "description": "MuseIsle — Muse-only, anti-chain-ban multi-account isolated desktop workstation",
+  "author": "MuseIsle Contributors <noreply@github.com>",
+  "homepage": "https://github.com/Yu-jq/museisle",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Yu-jq/museisle.git"
+  },
   "main": "./out/main/index.js",
   "license": "MIT",
   "engines": {
@@ -17,7 +23,9 @@
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "test": "vitest run",
     "test:watch": "vitest",
-    "package:win": "npm run build && electron-builder --config electron-builder.yml --win"
+    "package:win": "npm run build && electron-builder --config electron-builder.yml --win",
+    "package:mac": "npm run build && electron-builder --config electron-builder.yml --mac",
+    "package:linux": "npm run build && electron-builder --config electron-builder.yml --linux"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.27.1",
