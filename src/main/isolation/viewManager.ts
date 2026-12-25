@@ -14,8 +14,10 @@
  */
 
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { session as electronSession, WebContentsView } from 'electron'
 import type { IsolationAlertEvent } from '@shared/ipc'
+import { describeNodeError } from '@shared/nodeError'
 import { getAccountIpUsage, normalizeSlotPoolId, pickBestSlotInPool } from '@shared/proxyPool'
 import {
   BLOCKING_PROXY_RULE,
@@ -216,6 +218,7 @@ interface AccountRuntimeState {
   queuedCount: number
   proxyStatus: NetworkAuditSnapshot['proxyStatus']
   nodeUnreachable?: NetworkAuditSnapshot['nodeUnreachable']
+  pageLoadError?: NetworkAuditSnapshot['pageLoadError']
   proxyProtocol?: ProxyProtocol
   coreTunnelActive?: boolean
   localBridgeUrl?: string
@@ -736,7 +739,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     this.emitRuntimeUpdated()
   }
 
+  /** Current network state of an account. Checks the node of an open account first instead of trusting old results. */
   async getNetworkAudit(accountId: string): Promise<NetworkAuditSnapshot> {
+    await this.checkOpenAccountNode(accountId)
     const accounts = this.store.listAccounts()
     const account = accounts.find((a) => a.id === accountId)
     if (!account) throw new Error(`Account not found: ${accountId}`)
@@ -761,6 +766,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       proxyPoolName: effectivePoolName,
       proxyStatus: state.proxyStatus,
       nodeUnreachable: state.nodeUnreachable,
+      pageLoadError: state.pageLoadError,
       proxyProtocol: state.proxyProtocol ?? slot?.protocol ?? slot?.scheme,
       coreTunnelActive: state.coreTunnelActive ?? Boolean(slot?.coreManaged),
       localBridgeUrl: state.localBridgeUrl,
@@ -925,6 +931,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         }
         this.emitRuntimeUpdated()
       }
+      if (!verification.ok && !verification.probe?.ok) {
+        return { ...verification.collision, message: describeNodeError(verification.error) }
+      }
       return verification.collision
     } finally {
       releaseSlotLease()
@@ -982,6 +991,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         proxyPoolName: effectivePoolName,
         proxyStatus: state.proxyStatus,
         nodeUnreachable: state.nodeUnreachable,
+        pageLoadError: state.pageLoadError,
         proxyProtocol: state.proxyProtocol ?? slot?.protocol ?? slot?.scheme,
         coreTunnelActive: state.coreTunnelActive ?? Boolean(slot?.coreManaged),
         localBridgeUrl: state.localBridgeUrl,
@@ -1070,7 +1080,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     }
   ): void {
     const state = this.getOrCreateState(accountId)
-    if (patch.liveState !== undefined) state.liveState = patch.liveState
+    // The team bridge also runs in Chromium's error page and would report it as an idle session.
+    if (patch.liveState !== undefined && !state.pageLoadError) state.liveState = patch.liveState
     if (patch.sessionTitle !== undefined) state.sessionTitle = patch.sessionTitle
     if (patch.url !== undefined) state.url = patch.url
     if (patch.adapterHealthy !== undefined) {
@@ -1360,8 +1371,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           const errCode = (err as { errno?: number } | null)?.errno
           const errMessage = err instanceof Error ? err.message : String(err)
           if (errCode !== -3 && !errMessage.includes('ERR_ABORTED')) {
-            state.lastError = errMessage
-            state.liveState = 'error'
+            this.recordPageLoadError(account.id, errMessage)
           }
         }
       } else if (state.liveState === 'connecting') {
@@ -1371,8 +1381,12 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     }
 
     // Step 1: Lock partition into BLOCKING_PROXY_RULE until proxy + egress verification succeed.
+    const pageHadFailed = Boolean(state.pageLoadError)
     state.liveState = 'connecting'
     state.checkedAt = Date.now()
+    state.pageLoadError = undefined
+    if (state.proxyStatus === 'connected') state.proxyStatus = 'standby'
+    this.emitRuntimeUpdated()
     if (!allowsDirectEgress(account)) {
       await ses.setProxy({
         mode: 'fixed_servers',
@@ -1498,7 +1512,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         if (!allowsDirectEgress(account) && !proxyUrl) {
           const message = account.proxyPoolId
             ? '所绑定的代理池内暂无可用健康节点（已触发 Fail-Closed 断网保护，不会改走本机网络）'
-            : 'Strict proxy mode enabled: assign a healthy proxy slot before loading muse.ai'
+            : '已开启严格防连坐模式，但还没有绑定节点，请先选择节点'
           await this.applyFailClosedProxy(ses, account.id, message)
           this.emitIsolationAlert({
             severity: 'critical',
@@ -1542,7 +1556,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
             this.lastDirectExitIp = verification.directExitIp
           }
           if (!verification.ok) {
-            const reason = verification.error ?? 'Pre-launch proxy egress check failed'
+            const nodeFailed = !verification.probe?.ok && !verification.cnLeakBlocked
+            const error = verification.error ?? 'Pre-launch proxy egress check failed'
+            const reason = nodeFailed ? describeNodeError(error) : error
             if (account.proxySlotId && verification.probe?.cnLeakStatus) {
               await this.store
                 .updateProxySlot(account.proxySlotId, {
@@ -1557,8 +1573,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
                 })
                 .catch(() => undefined)
             }
-            if (!verification.probe?.ok && !verification.cnLeakBlocked) {
-              await this.recordSlotFailure(account.proxySlotId, reason)
+            if (nodeFailed) {
+              await this.recordSlotFailure(account.proxySlotId, error)
             }
             if (await trySwitchToNextPoolSlot(reason, currentSlot, isManagedCoreTunnel)) {
               continue
@@ -1843,10 +1859,12 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         const errCode = (err as { errno?: number } | null)?.errno
         const errMessage = err instanceof Error ? err.message : String(err)
         if (errCode !== -3 && !errMessage.includes('ERR_ABORTED')) {
-          state.lastError = errMessage
-          state.liveState = 'error'
+          this.recordPageLoadError(account.id, errMessage)
         }
       }
+    } else if (pageHadFailed && managed.loadedEntryUrl && !managed.view.webContents.isDestroyed()) {
+      // The route works again: replace the error page left by the previous one.
+      managed.view.webContents.reload()
     } else if (state.liveState === 'connecting') {
       state.liveState = 'idle'
     }
@@ -1885,7 +1903,16 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       this.onViewNavigated?.(accountId, webContents, resolvedUrl)
     }
 
-    webContents.on('did-navigate', handleNavigation)
+    // Not emitted for error pages, so it marks the end of an earlier load failure.
+    webContents.on('did-navigate', (event: unknown, nextUrl: unknown) => {
+      handleNavigation(event, nextUrl)
+      const state = this.getOrCreateState(accountId)
+      if (!state.pageLoadError) return
+      state.pageLoadError = undefined
+      state.lastError = undefined
+      if (state.liveState === 'error') state.liveState = 'idle'
+      this.emitRuntimeUpdated()
+    })
     webContents.on('did-navigate-in-page', handleNavigation)
 
     webContents.on('page-title-updated', (_event: unknown, title: unknown) => {
@@ -1907,19 +1934,29 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       ) => {
         // Ignore benign aborted navigations (-3) and non-main-frame resource/iframe errors.
         if (errorCode === -3 || isMainFrame === false) return
-        const state = this.getOrCreateState(accountId)
-        state.lastError =
+        this.recordPageLoadError(
+          accountId,
           typeof errorDescription === 'string' && errorDescription
             ? errorDescription
             : `Failed to load page (${String(errorCode)})`
-        if (state.liveState !== 'blocked') {
-          state.liveState = 'error'
-        }
-        const managed = this.views.get(accountId)
-        if (managed) managed.nextHealthCheckAt = 0
+        )
         this.emitRuntimeUpdated()
       }
     )
+  }
+
+  private recordPageLoadError(accountId: string, description: string): void {
+    const state = this.getOrCreateState(accountId)
+    if (state.liveState === 'blocked') return
+    const message = /ERR_[A-Z0-9_]+/.exec(description)?.[0] ?? description
+    state.liveState = 'error'
+    state.lastError = message
+    state.pageLoadError = { message }
+    const managed = this.views.get(accountId)
+    if (!managed) return
+    // Check the node now. The failed page is the first miss, so one failed check confirms a dead node.
+    managed.nextHealthCheckAt = 0
+    managed.healthFailures = Math.max(managed.healthFailures, NODE_HEALTH_FAILURE_THRESHOLD - 1)
   }
 
   private async handleBridgeCrash(accountId: string, err: Error): Promise<void> {
@@ -1964,6 +2001,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     const state = this.getOrCreateState(accountId)
     state.proxyStatus = 'blocked_fail_closed'
     state.nodeUnreachable = undefined
+    state.pageLoadError = undefined
     state.coreTunnelActive = false
     state.localBridgeUrl = undefined
     state.relayActive = undefined
@@ -2056,16 +2094,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     const { accountId } = managed
     const account = this.store.getAccount(accountId)
     if (!account) return
-    const pageHadFailed = this.getOrCreateState(accountId).liveState === 'error'
     await this.prepareAccountView(account, managed.loadedEntryUrl, failoverCtx)
-    if (
-      pageHadFailed &&
-      this.views.get(accountId) === managed &&
-      managed.proxyReady &&
-      !managed.view.webContents.isDestroyed()
-    ) {
-      managed.view.webContents.reload()
-    }
     this.syncAttachedViews()
     this.emitRuntimeUpdated()
   }
@@ -2080,6 +2109,21 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       this.states.get(managed.accountId)?.proxyStatus === 'connected' &&
       !this.getStaleCoreRoute(managed)
     )
+  }
+
+  /** Check the node of an open account right away, on the user's request. */
+  private async checkOpenAccountNode(accountId: string): Promise<void> {
+    while (this.healthCheckRunning) await sleep(50)
+    const managed = this.views.get(accountId)
+    if (this.disposed || !managed || !this.canCheckNodeHealth(managed)) return
+    managed.healthFailures = Math.max(managed.healthFailures, NODE_HEALTH_FAILURE_THRESHOLD - 1)
+    managed.nextFailoverAt = 0
+    this.healthCheckRunning = true
+    try {
+      await this.checkNodeGroupHealth([managed])
+    } finally {
+      this.healthCheckRunning = false
+    }
   }
 
   private async checkNodeGroupHealth(group: readonly ManagedAccountView[]): Promise<void> {
@@ -2107,9 +2151,15 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     managed.nextFailoverAt = 0
     managed.failoverBackoffMs = NODE_FAILOVER_BACKOFF_MS
     const state = this.getOrCreateState(managed.accountId)
-    if (!state.nodeUnreachable) return
+    if (!state.nodeUnreachable) {
+      if (state.pageLoadError && !state.pageLoadError.nodeOk) {
+        state.pageLoadError = { ...state.pageLoadError, nodeOk: true }
+        this.emitRuntimeUpdated()
+      }
+      return
+    }
     state.nodeUnreachable = undefined
-    if (state.liveState === 'error') managed.view.webContents.reload()
+    if (state.pageLoadError) managed.view.webContents.reload()
     this.emitRuntimeUpdated()
   }
 
@@ -2127,11 +2177,11 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     const policy = this.resolveAutoFailoverPolicy(account, slot)
     const state = this.getOrCreateState(account.id)
     const firstReport = !state.nodeUnreachable
-    state.nodeUnreachable = {
-      since: state.nodeUnreachable?.since ?? Date.now(),
-      message: `代理节点无响应：${error}`
-    }
-    if (firstReport) this.emitRuntimeUpdated()
+    const cause = describeNodeError(error)
+    const message = `代理节点无响应：${cause}`
+    const changed = state.nodeUnreachable?.message !== message
+    state.nodeUnreachable = { since: state.nodeUnreachable?.since ?? Date.now(), message }
+    if (changed) this.emitRuntimeUpdated()
 
     if (policy.enabled && policy.poolId && Date.now() >= managed.nextFailoverAt) {
       if (await this.failoverFromDeadNode(managed, account, policy.poolId, error)) return
@@ -2146,8 +2196,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       accountId: account.id,
       code: 'proxy_node_unreachable',
       message: policy.enabled
-        ? `节点「${label}」无响应，同代理池内也没有可连通的未送中节点（本机可能已断网）。账号仍绑定原节点，不会改走本机网络，恢复后自动继续`
-        : `节点「${label}」无响应。账号不会改走本机网络，节点恢复后自动继续；也可以更换节点，或开启同池自动切换`,
+        ? `节点「${label}」无响应（${cause}），同代理池内也没有可连通的未送中节点，本机可能已断网。账号仍绑定原节点，不会改走本机网络，恢复后自动继续`
+        : `节点「${label}」无响应：${cause}。账号不会改走本机网络，节点恢复后自动继续；也可以更换节点，或开启同池自动切换`,
       detail: { proxySlotId: account.proxySlotId, error },
       timestamp: Date.now()
     })

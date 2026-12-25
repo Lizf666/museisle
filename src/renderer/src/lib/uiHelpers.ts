@@ -3,6 +3,7 @@ import type {
   AccountLiveState,
   AccountRuntimeSnapshot,
   MuseAccount,
+  NetworkAuditSnapshot,
   ProxySlot,
   ViewBounds
 } from '@shared/types'
@@ -72,6 +73,8 @@ export interface ProxyBadgeInfo {
   flag: string
   countryCode?: string
   label: string
+  /** Connection state in words, shown at the top of the network panel. */
+  status: string
   exitIp?: string
   latencyMs?: number
   tone: 'healthy' | 'warning' | 'error' | 'muted'
@@ -89,6 +92,7 @@ export function formatProxyBadge(
     return {
       flag: '⛔',
       label: account.health === 'banned' ? '已封禁' : '已隔离',
+      status: account.health === 'banned' ? '已封禁' : '已隔离',
       tone: 'error'
     }
   }
@@ -97,6 +101,7 @@ export function formatProxyBadge(
     return {
       flag: '🛡️',
       label: '熔断阻断',
+      status: '已断网保护',
       tone: 'error'
     }
   }
@@ -105,6 +110,7 @@ export function formatProxyBadge(
     return {
       flag: '⚠️',
       label: '节点无响应',
+      status: '节点无响应',
       tone: 'error'
     }
   }
@@ -114,6 +120,7 @@ export function formatProxyBadge(
       return {
         flag: '⚠️',
         label: '待分配节点',
+        status: '待分配节点',
         tone: 'warning'
       }
     }
@@ -121,12 +128,14 @@ export function formatProxyBadge(
       return {
         flag: '⚠️',
         label: '未绑代理',
+        status: '未绑代理',
         tone: 'warning'
       }
     }
     return {
       flag: '🌐',
       label: '直连模式',
+      status: '直连模式',
       tone: 'muted'
     }
   }
@@ -135,6 +144,7 @@ export function formatProxyBadge(
     return {
       flag: '⛔',
       label: '代理已隔离',
+      status: '代理已隔离',
       tone: 'error'
     }
   }
@@ -143,7 +153,26 @@ export function formatProxyBadge(
     return {
       flag: '⚠️',
       label: '代理异常',
+      status: '代理异常',
       tone: 'error'
+    }
+  }
+
+  if (runtime?.liveState === 'connecting' && runtime.network.proxyStatus === 'standby') {
+    return {
+      flag: '⏳',
+      label: '连接中',
+      status: '正在连接节点',
+      tone: 'warning'
+    }
+  }
+
+  if (runtime?.network.pageLoadError) {
+    return {
+      flag: '⚠️',
+      label: '页面打不开',
+      status: '页面打不开',
+      tone: 'warning'
     }
   }
 
@@ -178,8 +207,81 @@ export function formatProxyBadge(
     label: parts.join(' '),
     exitIp,
     latencyMs: latency,
-    tone: latency && latency > 800 ? 'warning' : 'healthy'
+    ...(runtime?.network.proxyStatus === 'standby'
+      ? { status: '未连接', tone: 'muted' as const }
+      : latency && latency > 800
+        ? { status: '延迟偏高', tone: 'warning' as const }
+        : { status: '防泄漏正常', tone: 'healthy' as const })
   }
+}
+
+/** True when the account reaches the network right now, so stored exit IP, latency and geo are current. */
+export function isNetworkLive(runtime?: AccountRuntimeSnapshot): boolean {
+  const network = runtime?.network
+  if (!network || network.nodeUnreachable) return false
+  return network.proxyStatus === 'connected' || network.proxyStatus === 'direct'
+}
+
+export interface NetworkNotice {
+  tone: 'error' | 'warning'
+  text: string
+}
+
+/** Why an account cannot use Muse right now, in words the user can act on. */
+export function getNetworkNotice(runtime?: AccountRuntimeSnapshot): NetworkNotice | undefined {
+  const network = runtime?.network
+  if (!network) return undefined
+  if (network.nodeUnreachable) {
+    return {
+      tone: 'error',
+      text: `${network.nodeUnreachable.message}。不会改走本机网络，节点恢复后自动继续。`
+    }
+  }
+  if (network.proxyStatus === 'blocked_fail_closed') {
+    return network.lastError ? { tone: 'error', text: network.lastError } : undefined
+  }
+  if (network.pageLoadError) {
+    const { message, nodeOk } = network.pageLoadError
+    const hint = nodeOk
+      ? '节点本身能联网，可能是节点到 Muse 的线路问题，可以重新加载或更换节点。'
+      : network.proxyStatus === 'connected'
+        ? '正在检查节点是否可用…'
+        : '请检查网络后重新加载。'
+    return { tone: 'warning', text: `Muse 页面没有打开（${message}）。${hint}` }
+  }
+  return undefined
+}
+
+/** Toast content for the network audit of one account. */
+export function describeNetworkAudit(
+  audit: NetworkAuditSnapshot,
+  sharedCount: number
+): { tone: 'success' | 'warning' | 'error'; detail: string } {
+  const notice = getNetworkNotice({ network: audit } as AccountRuntimeSnapshot)
+  if (notice) return { tone: notice.tone, detail: notice.text }
+  if (audit.proxyStatus !== 'connected') {
+    return {
+      tone: 'warning',
+      detail:
+        audit.proxyStatus === 'direct'
+          ? '当前为直连模式，Muse 看到的是本机网络出口'
+          : '账号还没有连接节点，打开账号后再体检'
+    }
+  }
+  const parts = [
+    audit.verifiedExitIp
+      ? `节点连接正常 · 出口 ${audit.verifiedExitIp} (${audit.verifiedCountry ?? '--'})`
+      : '节点连接正常，但未能查到出口 IP'
+  ]
+  if (sharedCount > 0) parts.push(`当前 ${sharedCount} 个号用此 IP`)
+  if (audit.cnLeakStatus === 'cn_leaked') parts.push(`⚠️已送中(IG:${audit.igCountryCode ?? 'CN'})`)
+  else if (audit.cnLeakStatus === 'clean' && audit.igCountryCode) {
+    parts.push(`未送中(IG:${audit.igCountryCode})`)
+  }
+  if (typeof audit.latencyMs === 'number') parts.push(`延迟 ${Math.round(audit.latencyMs)}ms`)
+  if (audit.relayActive) parts.push(`经中转 ${audit.relayEndpoint ?? '已启用'}`)
+  parts.push('WebRTC/QUIC/DNS 防泄漏已就绪')
+  return { tone: audit.cnLeakStatus === 'cn_leaked' ? 'error' : 'success', detail: parts.join(' · ') }
 }
 
 export interface LiveStateMeta {

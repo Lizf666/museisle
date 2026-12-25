@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IsolationAlertEvent } from '../../src/shared/ipc'
 import type { ProxySlot } from '../../src/shared/types'
 import { BLOCKING_PROXY_RULE } from '../../src/shared/proxyUrl'
+import { readCoreDialError, trackCoreDialErrors } from '../../src/main/isolation/coreDialErrors'
 import { LocalProxyBridgeManager } from '../../src/main/isolation/localProxyBridge'
 import type { ProxyCoreManager } from '../../src/main/isolation/proxyCoreManager'
 import {
@@ -41,6 +42,7 @@ function makeElectron() {
   const proxyRules: string[] = []
   const loadedUrls: string[] = []
   const counters = { views: 0, reloads: 0 }
+  const handlers = new Map<string, (...args: unknown[]) => void>()
   const deps = {
     fromPartition: () =>
       ({
@@ -79,12 +81,14 @@ function makeElectron() {
           executeJavaScript: async () => undefined,
           send: () => undefined,
           setWindowOpenHandler: () => undefined,
-          on: () => undefined
+          on: (event: string, handler: (...args: unknown[]) => void) => handlers.set(event, handler)
         }
       } as unknown as WebContentsViewLike
     }
   }
-  return { deps, proxyRules, loadedUrls, counters }
+  /** Fire a WebContents event of the most recently created view. */
+  const emit = (event: string, ...args: unknown[]): void => handlers.get(event)?.({}, ...args)
+  return { deps, proxyRules, loadedUrls, counters, emit }
 }
 
 /** Runtime over HTTP nodes `N1..Nn`; a node answers only while its host is in `alive`. */
@@ -227,7 +231,7 @@ describe('a node dying while the account is open', () => {
     t.setAlive()
     await t.healthTicks(4)
     expect(t.boundLabel(acc.id)).toBe('N1')
-    expect(t.runtime.getAccountRuntimeSnapshot(acc.id).network.nodeUnreachable?.message).toContain('timed out')
+    expect(t.runtime.getAccountRuntimeSnapshot(acc.id).network.nodeUnreachable?.message).toContain('超时')
     expect(t.alerts.map((a) => a.code)).toEqual(['proxy_node_unreachable']) // reported once
     expect(t.store.listProxySlots().every((s) => !s.lastError)).toBe(true)
     expect(t.electron.proxyRules).toHaveLength(rulesBefore)
@@ -265,6 +269,128 @@ describe('a node dying while the account is open', () => {
     expect(t.runtime.getAccountRuntimeSnapshot(acc.id).network.proxyStatus).toBe('blocked_fail_closed')
     expect(t.boundLabel(acc.id)).toBe('N1')
     expect(t.electron.proxyRules.at(-1)).toBe(BLOCKING_PROXY_RULE)
+  })
+})
+
+describe('failures are visible while an account is open', () => {
+  const failPage = (t: Awaited<ReturnType<typeof makeRuntime>>): void =>
+    t.electron.emit('did-fail-load', -100, 'ERR_CONNECTION_CLOSED', 'https://muse.ai/', true)
+
+  it('reports a dead node after the page fails and a single check confirms it', async () => {
+    const t = await makeRuntime({ nodes: 1, alive: [1] })
+    const acc = await t.store.createAccount({ name: 'A', proxySlotId: t.slots[0]!.id })
+    await t.runtime.activateAccount(acc.id, BOUNDS)
+
+    t.setAlive()
+    failPage(t)
+    const network = () => t.runtime.getAccountRuntimeSnapshot(acc.id).network
+    expect(network().pageLoadError).toEqual({ message: 'ERR_CONNECTION_CLOSED' })
+    await t.runtime.checkNodeHealth()
+    expect(network().nodeUnreachable?.message).toContain('连接节点超时')
+    expect(t.alerts.at(-1)?.message).toContain('节点「N1」无响应：连接节点超时')
+  })
+
+  it('says so when the page fails although the node works, until a page loads', async () => {
+    const t = await makeRuntime({ nodes: 1, alive: [1] })
+    const acc = await t.store.createAccount({ name: 'A', proxySlotId: t.slots[0]!.id })
+    await t.runtime.activateAccount(acc.id, BOUNDS)
+
+    failPage(t)
+    await t.runtime.checkNodeHealth()
+    const snapshot = () => t.runtime.getAccountRuntimeSnapshot(acc.id)
+    expect(snapshot().network.pageLoadError).toEqual({ message: 'ERR_CONNECTION_CLOSED', nodeOk: true })
+    expect(snapshot().network.nodeUnreachable).toBeUndefined()
+    expect(snapshot().liveState).toBe('error')
+
+    t.electron.emit('did-navigate', 'https://muse.ai/')
+    expect(snapshot().network.pageLoadError).toBeUndefined()
+    expect(snapshot().network.lastError).toBeUndefined()
+    expect(snapshot().liveState).toBe('idle')
+  })
+
+  it('reloads the failed page once the node is back, whatever the bridge reported meanwhile', async () => {
+    const t = await makeRuntime({ nodes: 2, alive: [1, 2] })
+    const acc = await t.store.createAccount({ name: 'A', proxySlotId: t.slots[0]!.id })
+    await t.runtime.activateAccount(acc.id, BOUNDS)
+
+    t.setAlive()
+    failPage(t)
+    t.runtime.updateLiveState(acc.id, { liveState: 'idle' })
+    expect(t.runtime.getAccountRuntimeSnapshot(acc.id).liveState).toBe('error')
+    await t.runtime.checkNodeHealth()
+    expect(t.electron.counters.reloads).toBe(0)
+
+    t.setAlive(1, 2)
+    await t.runtime.getNetworkAudit(acc.id)
+    expect(t.electron.counters.reloads).toBe(1)
+
+    // Same for a page that failed before the user picked another node.
+    failPage(t)
+    await t.store.assignProxySlot(acc.id, t.slots[1]!.id)
+    await t.runtime.activateAccount(acc.id, BOUNDS)
+    expect(t.electron.counters.reloads).toBe(2)
+  })
+
+  it('checks the node when the user runs the network audit', async () => {
+    const t = await makeRuntime({ nodes: 1, alive: [1] })
+    const acc = await t.store.createAccount({ name: 'A', proxySlotId: t.slots[0]!.id })
+    await t.runtime.activateAccount(acc.id, BOUNDS)
+    expect((await t.runtime.getNetworkAudit(acc.id)).nodeUnreachable).toBeUndefined()
+
+    t.setAlive()
+    expect((await t.runtime.getNetworkAudit(acc.id)).nodeUnreachable?.message).toContain('连接节点超时')
+    t.setAlive(1)
+    expect((await t.runtime.getNetworkAudit(acc.id)).nodeUnreachable).toBeUndefined()
+  })
+
+  it('does not look connected while the node is being verified again', async () => {
+    const t = await makeRuntime({ nodes: 2, alive: [1, 2] })
+    const acc = await t.store.createAccount({ name: 'A', proxySlotId: t.slots[0]!.id })
+    await t.runtime.activateAccount(acc.id, BOUNDS)
+    await t.store.assignProxySlot(acc.id, t.slots[1]!.id)
+    const pending = t.runtime.activateAccount(acc.id, BOUNDS)
+    await vi.waitFor(() => {
+      const snapshot = t.runtime.getAccountRuntimeSnapshot(acc.id)
+      expect([snapshot.liveState, snapshot.network.proxyStatus]).toEqual(['connecting', 'standby'])
+    }, { interval: 0 })
+    expect((await pending).network.proxyStatus).toBe('connected')
+  })
+
+  it('explains a failed launch in words and keeps the raw cause on the node', async () => {
+    const t = await makeRuntime({ nodes: 1 })
+    const acc = await t.store.createAccount({ name: 'A', proxySlotId: t.slots[0]!.id })
+    const snapshot = await t.runtime.activateAccount(acc.id, BOUNDS)
+    expect(snapshot.network.lastError).toBe('连接节点超时，服务器没有响应')
+    expect(t.store.getProxySlot(t.slots[0]!.id)?.lastError).toBe('timed out')
+    expect((await t.runtime.checkAccountCollision(acc.id)).message).toBe('连接节点超时，服务器没有响应')
+  })
+})
+
+describe('failure cause from the core log', () => {
+  const line = (node: number, cause: string): string =>
+    `time="2026-01-01T00:00:00Z" level=warning msg="[TCP] dial node_${node} 127.0.0.1:5 --> www.gstatic.com:443 error: ${cause}"\n`
+
+  it('attributes the logged cause to the listener of that node', async () => {
+    const urls = ['http://127.0.0.1:41001', 'http://127.0.0.1:41002']
+    const tracker = trackCoreDialErrors(urls)
+    const since = Date.now()
+    const text = line(1, '203.0.113.9:443 connect error: dial tcp 203.0.113.9:443: i/o timeout')
+    tracker.append(text.slice(0, 70))
+    tracker.append(text.slice(70))
+    tracker.append('time="x" level=info msg="Start initial configuration in progress"\n')
+    expect(await readCoreDialError(urls[1], since)).toContain('i/o timeout')
+    expect(await readCoreDialError(urls[1], Date.now() + 1_000)).toBeUndefined()
+    expect(await readCoreDialError(urls[0], since)).toBeUndefined()
+    expect(await readCoreDialError('http://203.0.113.9:80', since)).toBeUndefined()
+
+    const reset = async (): Promise<Response> => {
+      tracker.append(line(0, '203.0.113.9:443 connect error: x509: certificate is valid for a.example'))
+      throw new Error('ECONNRESET')
+    }
+    expect((await checkProxyReachable(urls[0]!, { fetchImpl: reset })).error).toContain('x509')
+    expect((await probeProxyUrl(urls[0], { fetchImpl: reset })).error).toContain('x509')
+    tracker.dispose()
+    expect(await readCoreDialError(urls[1], since)).toBeUndefined()
   })
 })
 

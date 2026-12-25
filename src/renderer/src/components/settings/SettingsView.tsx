@@ -22,6 +22,7 @@ import {
   Trash2,
   Zap
 } from 'lucide-react'
+import { describeNodeError } from '@shared/nodeError'
 import type { McpClientSnippets } from '@shared/ipc'
 import {
   clampMaxAccountsPerProxy,
@@ -1697,7 +1698,9 @@ export function SettingsView() {
                                 </span>
                               )}
                               {slot.lastError && (
-                                <span className="text-status-error-ink">{slot.lastError}</span>
+                                <span className="text-status-error-ink" title={slot.lastError}>
+                                  {describeNodeError(slot.lastError)}
+                                </span>
                               )}
                             </div>
                           </div>

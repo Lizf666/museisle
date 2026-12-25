@@ -21,7 +21,13 @@ import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/typ
 import { MuseAvatar } from '@/components/common/BrandIcons'
 import { cn } from '@/lib/cn'
 import { getMuseIsleApi } from '@/lib/ipcClient'
-import { formatProxyBadge, getLiveStateMeta } from '@/lib/uiHelpers'
+import {
+  describeNetworkAudit,
+  formatProxyBadge,
+  getLiveStateMeta,
+  getNetworkNotice,
+  isNetworkLive
+} from '@/lib/uiHelpers'
 import { useAppStore } from '@/store/useAppStore'
 
 interface MuseViewportHeaderProps {
@@ -117,8 +123,19 @@ export function MuseViewportHeader({
     runtime?.network.relayEndpoint ||
     (settings.isolation.relayProxyEnabled ? settings.isolation.relayProxyUrl?.trim() : undefined)
 
-  const tunBypassIssue = runtime?.network.tunBypassIssue
-  const outboundInterface = runtime?.network.outboundInterface
+  const networkNotice = getNetworkNotice(runtime)
+  // Without a working connection, stored results describe the past and must not look current.
+  const networkLive = isNetworkLive(runtime)
+  const pastPrefix = networkLive ? '' : '上次 '
+  const nodeName = proxySlot ? proxySlot.label || `${proxySlot.host}:${proxySlot.port}` : undefined
+  const exitIp =
+    runtime?.network.verifiedExitIp || account.lastVerifiedExitIp || proxySlot?.lastExitIp
+  const exitCountry =
+    runtime?.network.verifiedCountry || account.lastVerifiedCountry || proxySlot?.lastCountry
+  const latencyMs =
+    runtime?.network.latencyMs ?? account.lastLatencyMs ?? proxySlot?.lastLatencyMs
+  const tunBypassIssue = networkLive ? runtime?.network.tunBypassIssue : undefined
+  const outboundInterface = networkLive ? runtime?.network.outboundInterface : undefined
 
   const commitNote = async () => {
     const trimmed = draftNote.trim()
@@ -140,30 +157,9 @@ export function MuseViewportHeader({
     setAuditing(true)
     try {
       const snapshot = await api.accounts.networkAudit(account.id)
-      const cnSummary =
-        snapshot.cnLeakStatus === 'cn_leaked'
-          ? ` · ⚠️已送中(IG:${snapshot.igCountryCode ?? 'CN'})`
-          : snapshot.cnLeakStatus === 'clean' && snapshot.igCountryCode
-            ? ` · 未送中(IG:${snapshot.igCountryCode})`
-            : ''
-      const sharedCount = snapshot.ipSharedAccountCount ?? ipSharedCount
-      const sharedSummary = sharedCount > 0 ? ` · 当前 ${sharedCount} 个号用此 IP` : ''
       pushToast({
-        tone:
-          snapshot.cnLeakStatus === 'cn_leaked'
-            ? 'error'
-            : snapshot.proxyStatus === 'connected'
-              ? 'success'
-              : 'warning',
         title: `防泄漏体检 · ${account.name}`,
-        detail: snapshot.verifiedExitIp
-          ? `出口 ${snapshot.verifiedExitIp} (${snapshot.verifiedCountry ?? '--'})${sharedSummary}${cnSummary} · 延迟 ${snapshot.latencyMs ?? '--'}ms${
-              snapshot.relayActive ? ` · 经中转 ${snapshot.relayEndpoint ?? '已启用'}` : ''
-            } · WebRTC/QUIC/DNS/CDP 正常`
-          : snapshot.lastError ||
-            (snapshot.proxyStatus === 'connected'
-              ? `代理已连接，但未能查到出口 IP${cnSummary}`
-              : `状态：${snapshot.proxyStatus}`)
+        ...describeNetworkAudit(snapshot, snapshot.ipSharedAccountCount ?? ipSharedCount)
       })
     } catch (err) {
       pushToast({
@@ -181,7 +177,9 @@ export function MuseViewportHeader({
       ? 'bg-status-error'
       : proxyBadge.tone === 'warning'
         ? 'bg-status-attention'
-        : 'bg-status-online'
+        : proxyBadge.tone === 'muted'
+          ? 'bg-status-offline'
+          : 'bg-status-online'
 
   return (
     <div className="relative z-10 flex h-[46px] shrink-0 items-center justify-between gap-2.5 border-b border-line bg-surface/95 px-3.5 backdrop-blur-md select-none">
@@ -308,22 +306,25 @@ export function MuseViewportHeader({
                       ? 'bg-status-error/12 text-status-error-ink'
                       : proxyBadge.tone === 'warning'
                         ? 'bg-status-attention/15 text-status-attention-ink'
-                        : 'bg-status-online/12 text-status-online-ink'
+                        : proxyBadge.tone === 'muted'
+                          ? 'bg-sunken text-ink-muted'
+                          : 'bg-status-online/12 text-status-online-ink'
                   )}
                 >
-                  {runtime?.network.nodeUnreachable
-                    ? '节点无响应'
-                    : proxyBadge.tone === 'error'
-                      ? '隔离拦截'
-                      : proxyBadge.tone === 'warning'
-                        ? '待检测'
-                        : '防泄漏正常'}
+                  {proxyBadge.status}
                 </span>
               </div>
 
-              {runtime?.network.nodeUnreachable && (
-                <p className="mb-2.5 rounded-lg border border-status-error/30 bg-status-error/8 px-2 py-1.5 text-[11px] leading-4 text-status-error-ink">
-                  {runtime.network.nodeUnreachable.message}。不会改走本机网络，节点恢复后自动继续。
+              {networkNotice && (
+                <p
+                  className={cn(
+                    'mb-2.5 rounded-lg border px-2 py-1.5 text-[11px] leading-4 break-words',
+                    networkNotice.tone === 'error'
+                      ? 'border-status-error/30 bg-status-error/8 text-status-error-ink'
+                      : 'border-status-attention/30 bg-status-attention/10 text-status-attention-ink'
+                  )}
+                >
+                  {networkNotice.text}
                 </p>
               )}
 
@@ -348,12 +349,24 @@ export function MuseViewportHeader({
                   )
                 })()}
 
+                {nodeName && (
+                  <>
+                    <span className="text-ink-muted">当前节点</span>
+                    <span className="truncate text-ink" title={nodeName}>
+                      {nodeName}
+                    </span>
+                  </>
+                )}
+
                 <span className="text-ink-muted">出口 IP</span>
                 <span className="truncate font-mono text-[11px] text-ink">
-                  {proxyBadge.exitIp ||
-                    (proxySlot
-                      ? `${runtime?.network.proxyStatus === 'connected' ? '未查到' : '待检测'} · ${proxySlot.host}:${proxySlot.port}`
-                      : '未绑定')}
+                  {exitIp
+                    ? `${pastPrefix}${exitIp}`
+                    : proxySlot
+                      ? networkLive
+                        ? '未能查到'
+                        : '待检测'
+                      : '未绑定'}
                 </span>
 
                 <span className="text-ink-muted">同 IP 号数</span>
@@ -377,11 +390,14 @@ export function MuseViewportHeader({
 
                 <span className="text-ink-muted">节点地区</span>
                 <span className="truncate text-ink">
-                  {proxyBadge.countryCode ? `${proxyBadge.countryCode}` : proxyBadge.label}
-                  {typeof proxyBadge.latencyMs === 'number' &&
-                  Number.isFinite(proxyBadge.latencyMs)
-                    ? ` · ${Math.round(proxyBadge.latencyMs)}ms`
-                    : ''}
+                  {exitCountry || typeof latencyMs === 'number'
+                    ? `${pastPrefix}${[
+                        exitCountry?.toUpperCase(),
+                        typeof latencyMs === 'number' ? `${Math.round(latencyMs)}ms` : undefined
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}`
+                    : '待检测'}
                 </span>
 
                 <span className="text-ink-muted">指纹时区</span>
@@ -407,13 +423,7 @@ export function MuseViewportHeader({
                     {(() => {
                       const cnStatus = runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus
                       const igCode = runtime?.network.igCountryCode ?? proxySlot.lastIgCountryCode
-                      const exitCountry =
-                        runtime?.network.verifiedCountry ??
-                        account?.lastVerifiedCountry ??
-                        proxySlot.lastCountry
-                      const isStale =
-                        cnStatus === 'clean' &&
-                        Boolean(proxySlot.lastError || runtime?.network.nodeUnreachable)
+                      const isStale = cnStatus === 'clean' && !networkLive
                       const geoMismatch =
                         cnStatus === 'clean' &&
                         !isStale &&
@@ -441,7 +451,7 @@ export function MuseViewportHeader({
                             : geoMismatch
                               ? `未送中 · 地区错配 (IG:${igCode} ≠ ${exitCountry})`
                               : cnStatus === 'clean'
-                                ? `${isStale ? '节点连接失败 · 上次' : ''}未送中 (IG: ${igCode ?? '--'})`
+                                ? `${isStale ? '上次' : ''}未送中 (IG: ${igCode ?? '--'})`
                                 : cnStatus === 'unknown'
                                   ? 'IG 未知'
                                   : '未检测'}

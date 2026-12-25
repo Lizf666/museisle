@@ -16,11 +16,18 @@ import { useAppStore } from '@/store/useAppStore'
 function ToastStack() {
   const toasts = useAppStore((s) => s.toasts)
   const dismissToast = useAppStore((s) => s.dismissToast)
+  const activeRoute = useAppStore((s) => s.activeRoute)
 
   if (toasts.length === 0) return null
 
   return (
-    <div className="pointer-events-none fixed top-3 right-4 z-50 flex w-[340px] flex-col gap-2">
+    <div
+      className={cn(
+        'pointer-events-none fixed z-50 flex flex-col gap-2',
+        // The native Muse page is drawn above the DOM and would cover toasts, so keep them in the sidebar.
+        activeRoute === 'muse' ? 'bottom-12 left-2 w-[244px]' : 'top-3 right-4 w-[340px]'
+      )}
+    >
       {toasts.map((toast) => {
         const Icon =
           toast.tone === 'success'

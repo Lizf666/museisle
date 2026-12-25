@@ -27,6 +27,7 @@ import type {
   MuseAccount,
   ProxyProbeResult
 } from '@shared/types'
+import { readCoreDialError } from './coreDialErrors'
 import { directFetch, proxyFetch } from './proxyTransport'
 
 const DEFAULT_PROBE_URLS = [
@@ -249,6 +250,12 @@ export async function probeProxyUrl(
     })
 
   let lastError = 'Proxy connection failed'
+  const probeStartedAt = Date.now()
+  const failed = async (): Promise<ProxyProbeResult> => ({
+    ok: false,
+    error: (await readCoreDialError(proxyUrl, probeStartedAt)) ?? lastError,
+    checkedAt: Date.now()
+  })
 
   if (opts?.failFast && proxyUrl) {
     const reachable = await checkProxyReachable(proxyUrl, {
@@ -323,21 +330,11 @@ export async function probeProxyUrl(
       lastError = `Proxy probe returned HTTP ${response.status}`
     } catch (err) {
       lastError = formatProxyProbeError(err, timeoutMs, relayActive)
-      if (isFatalProxyFailure(err)) {
-        return {
-          ok: false,
-          error: lastError,
-          checkedAt: Date.now()
-        }
-      }
+      if (isFatalProxyFailure(err)) return await failed()
     }
   }
 
-  return {
-    ok: false,
-    error: lastError,
-    checkedAt: Date.now()
-  }
+  return await failed()
 }
 
 export interface ProxyReachabilityOptions {
@@ -369,6 +366,7 @@ export async function checkProxyReachable(
     opts?.fetchImpl ??
     ((url: string | undefined, target: string, init?: RequestInit) =>
       proxyFetch(url, target, init, { relayProxyUrl: opts?.relayProxyUrl }))
+  const checkStartedAt = Date.now()
   const done = new AbortController()
   const signal = AbortSignal.any([done.signal, AbortSignal.timeout(timeoutMs)])
 
@@ -399,7 +397,8 @@ export async function checkProxyReachable(
     return { ok: true }
   } catch (err) {
     const first = err instanceof AggregateError ? err.errors[0] : err
-    return { ok: false, error: formatProxyProbeError(first, timeoutMs, relayActive) }
+    const cause = await readCoreDialError(proxyUrl, checkStartedAt)
+    return { ok: false, error: cause ?? formatProxyProbeError(first, timeoutMs, relayActive) }
   } finally {
     done.abort()
   }

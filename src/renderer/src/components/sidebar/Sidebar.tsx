@@ -30,6 +30,7 @@ import { MuseAvatar, MuseIsleLogo } from '@/components/common/BrandIcons'
 import { cn } from '@/lib/cn'
 import { getMuseIsleApi } from '@/lib/ipcClient'
 import {
+  describeNetworkAudit,
   formatProxyBadge,
   getLiveStateMeta,
   partitionAccounts
@@ -132,16 +133,7 @@ function AccountCard({
     try {
       const audit = await api.accounts.networkAudit(account.id)
       const sharedCount = audit.ipSharedAccountCount ?? ipSharedCount
-      const sharedHint = sharedCount > 0 ? ` · 当前 ${sharedCount} 个号用此 IP` : ''
-      pushToast({
-        tone: audit.proxyStatus === 'connected' ? 'success' : 'warning',
-        title: `网络体检 · ${account.name}`,
-        detail: audit.verifiedExitIp
-          ? `出口 ${audit.verifiedExitIp} (${audit.verifiedCountry ?? '--'})${sharedHint}${
-              audit.relayActive ? ` · 经中转 ${audit.relayEndpoint ?? '已启用'}` : ''
-            } · WebRTC/QUIC/DNS 防泄漏已就绪`
-          : audit.lastError || `状态：${audit.proxyStatus}`
-      })
+      pushToast({ title: `网络体检 · ${account.name}`, ...describeNetworkAudit(audit, sharedCount) })
     } catch (err) {
       pushToast({
         tone: 'error',

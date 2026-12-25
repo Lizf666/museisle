@@ -8,11 +8,14 @@ import type {
 import {
   computeSplitBounds,
   countryCodeToFlag,
+  describeNetworkAudit,
   extractActiveMentionQuery,
   filterAccountsByQuery,
   formatProxyBadge,
   getAvatarMeta,
   getLiveStateMeta,
+  getNetworkNotice,
+  isNetworkLive,
   parseMentions,
   partitionAccounts,
   shouldHideNativeViews
@@ -231,6 +234,59 @@ describe('countryCodeToFlag & formatProxyBadge', () => {
       label: '代理已隔离',
       tone: 'error'
     })
+  })
+})
+
+describe('network status text and notices', () => {
+  const account = makeAccount({ id: 'a1', name: 'Muse 1', proxySlotId: 'p1' })
+  const proxy = makeProxy({ id: 'p1' })
+  const withNetwork = (
+    network: Partial<AccountRuntimeSnapshot['network']>,
+    liveState: AccountRuntimeSnapshot['liveState'] = 'idle'
+  ): AccountRuntimeSnapshot =>
+    makeRuntime('a1', { liveState, network: { ...makeRuntime('a1').network, ...network } })
+
+  it('names the state instead of calling every warning "to be checked"', () => {
+    const status = (runtime: AccountRuntimeSnapshot) => formatProxyBadge(account, proxy, runtime).status
+    expect(status(withNetwork({}))).toBe('防泄漏正常')
+    expect(status(withNetwork({ latencyMs: 1533 }))).toBe('延迟偏高')
+    expect(status(withNetwork({ proxyStatus: 'standby' }, 'connecting'))).toBe('正在连接节点')
+    expect(status(withNetwork({ proxyStatus: 'standby' }, 'offline'))).toBe('未连接')
+    expect(status(withNetwork({ nodeUnreachable: { since: 1, message: 'x' } }))).toBe('节点无响应')
+    expect(status(withNetwork({ pageLoadError: { message: 'ERR_TIMED_OUT' } }, 'error'))).toBe('页面打不开')
+    expect(status(withNetwork({ proxyStatus: 'blocked_fail_closed' }, 'blocked'))).toBe('已断网保护')
+  })
+
+  it('explains node, block and page failures, and stays silent when all is well', () => {
+    expect(getNetworkNotice(withNetwork({}))).toBeUndefined()
+    expect(getNetworkNotice(undefined)).toBeUndefined()
+    expect(
+      getNetworkNotice(withNetwork({ nodeUnreachable: { since: 1, message: '代理节点无响应：超时' } }))
+    ).toMatchObject({ tone: 'error', text: expect.stringContaining('代理节点无响应：超时') })
+    expect(
+      getNetworkNotice(withNetwork({ proxyStatus: 'blocked_fail_closed', lastError: '节点拒绝连接' }))
+    ).toEqual({ tone: 'error', text: '节点拒绝连接' })
+    expect(getNetworkNotice(withNetwork({ pageLoadError: { message: 'ERR_X' } }))?.text).toContain('正在检查节点')
+    expect(
+      getNetworkNotice(withNetwork({ pageLoadError: { message: 'ERR_X', nodeOk: true } }))?.text
+    ).toContain('节点本身能联网')
+  })
+
+  it('treats stored results as current only while connected', () => {
+    expect(isNetworkLive(withNetwork({}))).toBe(true)
+    expect(isNetworkLive(withNetwork({ proxyStatus: 'standby' }))).toBe(false)
+    expect(isNetworkLive(withNetwork({ nodeUnreachable: { since: 1, message: 'x' } }))).toBe(false)
+    expect(isNetworkLive(undefined)).toBe(false)
+  })
+
+  it('never reports success from the audit of a dead or unconnected node', () => {
+    expect(describeNetworkAudit(withNetwork({}).network, 1)).toMatchObject({
+      tone: 'success',
+      detail: expect.stringContaining('198.51.100.24')
+    })
+    const dead = withNetwork({ nodeUnreachable: { since: 1, message: '代理节点无响应：超时' } }).network
+    expect(describeNetworkAudit(dead, 1)).toMatchObject({ tone: 'error', detail: expect.stringContaining('超时') })
+    expect(describeNetworkAudit(withNetwork({ proxyStatus: 'standby' }).network, 1).tone).toBe('warning')
   })
 })
 

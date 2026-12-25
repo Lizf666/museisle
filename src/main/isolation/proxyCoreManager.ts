@@ -38,6 +38,7 @@ import { gunzipSync, inflateRawSync } from 'node:zlib'
 import { dump as yamlDump } from 'js-yaml'
 import { normalizeProxyUrl, parseProxyLine, unbracketProxyHost } from '@shared/proxyUrl'
 import type { ProxyCoreStatus } from '@shared/types'
+import { trackCoreDialErrors } from './coreDialErrors'
 import { detectPhysicalNetworkInterface } from './networkInterface'
 import { evictProxyDispatcher, proxyFetch } from './proxyTransport'
 import { INTERNAL_DIALER_CHAIN_KEY, SUPPORTED_CORE_PROTOCOLS } from './subscriptionParser'
@@ -912,11 +913,14 @@ export class ProxyCoreManager {
       windowsHide: true
     })
 
+    const dialErrors = trackCoreDialErrors(ports.map((port) => `http://127.0.0.1:${port}`))
     const appendLog = (chunk: Buffer): void => {
-      if (stderrRef.text.length < 4096) {
-        stderrRef.text += chunk.toString('utf8')
-      }
+      const text = chunk.toString('utf8')
+      // Keep the end of the log: a crash or failure is explained by its last lines.
+      stderrRef.text = (stderrRef.text + text).slice(-4096)
+      dialErrors.append(text)
     }
+    child.once('exit', dialErrors.dispose)
     child.stdout?.on('data', appendLog)
     child.stderr?.on('data', appendLog)
 

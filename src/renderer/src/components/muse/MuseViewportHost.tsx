@@ -11,12 +11,14 @@ import {
 import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/types'
 import { MuseIsleLogo } from '@/components/common/BrandIcons'
 import { getMuseIsleApi } from '@/lib/ipcClient'
-import { computeSplitBounds, shouldHideNativeViews } from '@/lib/uiHelpers'
+import { cn } from '@/lib/cn'
+import { computeSplitBounds, getNetworkNotice, shouldHideNativeViews } from '@/lib/uiHelpers'
 import { useAppStore } from '@/store/useAppStore'
 import { MuseViewportHeader } from './MuseViewportHeader'
 
 interface BlockingBannerProps {
   account: MuseAccount
+  proxySlot?: ProxySlot
   runtime?: AccountRuntimeSnapshot
   alertMessage?: string
   onReverify: () => void
@@ -27,6 +29,7 @@ interface BlockingBannerProps {
 
 function BlockingBanner({
   account,
+  proxySlot,
   runtime,
   alertMessage,
   onReverify,
@@ -62,7 +65,12 @@ function BlockingBanner({
                 : '未绑定静态代理 · Fail-Closed 已拦截'
               : '网络隔离门禁已阻断加载'}
         </h3>
-        <p className="mt-2 text-[12.5px] leading-relaxed text-ink-secondary">{reason}</p>
+        {proxySlot && (
+          <p className="mt-1.5 text-[12px] text-ink-muted">
+            当前节点：{proxySlot.label || `${proxySlot.host}:${proxySlot.port}`}
+          </p>
+        )}
+        <p className="mt-2 text-[12.5px] leading-relaxed break-words text-ink-secondary">{reason}</p>
 
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
           {isQuarantined ? (
@@ -95,6 +103,62 @@ function BlockingBanner({
             更换代理槽位
           </button>
         </div>
+      </div>
+    </div>
+  )
+}
+
+interface NetworkNoticeBarProps {
+  account: MuseAccount
+  proxySlot?: ProxySlot
+  runtime?: AccountRuntimeSnapshot
+  onReload: () => void
+  onChangeProxy: () => void
+}
+
+/** Says why an open Muse page is blank or stuck; the native page itself cannot show it. */
+function NetworkNoticeBar({
+  account,
+  proxySlot,
+  runtime,
+  onReload,
+  onChangeProxy
+}: NetworkNoticeBarProps) {
+  const notice = getNetworkNotice(runtime)
+  if (!notice) return null
+  const nodeName = proxySlot && (proxySlot.label || `${proxySlot.host}:${proxySlot.port}`)
+  return (
+    <div
+      role="status"
+      className={cn(
+        'flex shrink-0 items-center justify-between gap-3 border-b px-3 py-1.5 text-[12px]',
+        notice.tone === 'error'
+          ? 'border-status-error/25 bg-status-error/10 text-status-error-ink'
+          : 'border-status-attention/25 bg-status-attention/10 text-status-attention-ink'
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-1.5">
+        <AlertTriangle className="size-3.5 shrink-0" />
+        <span className="min-w-0">
+          {account.name}
+          {nodeName ? ` · 节点「${nodeName}」` : ''}：{notice.text}
+        </span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onReload}
+          className="press rounded-md border border-current/25 px-2 py-0.5 text-[11.5px] font-medium"
+        >
+          重新加载
+        </button>
+        <button
+          type="button"
+          onClick={onChangeProxy}
+          className="press rounded-md border border-current/25 px-2 py-0.5 text-[11.5px] font-medium"
+        >
+          更换节点
+        </button>
       </div>
     </div>
   )
@@ -372,6 +436,24 @@ export function MuseViewportHost() {
         </div>
       )}
 
+      {[
+        { account: primaryAccount, runtime: primaryRuntime, blocked: primaryBlocked },
+        { account: secondaryAccount, runtime: secondaryRuntime, blocked: secondaryBlocked }
+      ].map(
+        ({ account, runtime, blocked }) =>
+          account &&
+          !blocked && (
+            <NetworkNoticeBar
+              key={account.id}
+              account={account}
+              proxySlot={account.proxySlotId ? proxyMap.get(account.proxySlotId) : undefined}
+              runtime={runtime}
+              onReload={() => void getMuseIsleApi()?.views.reload(account.id).catch(() => undefined)}
+              onChangeProxy={() => openEditAccountModal(account.id)}
+            />
+          )
+      )}
+
       {/* Native Electron WebContentsView Host Area */}
       <div ref={viewportContainerRef} className="relative flex min-h-0 flex-1">
         {/* Primary Pane */}
@@ -379,6 +461,9 @@ export function MuseViewportHost() {
           {primaryBlocked ? (
             <BlockingBanner
               account={primaryAccount}
+              proxySlot={
+                primaryAccount.proxySlotId ? proxyMap.get(primaryAccount.proxySlotId) : undefined
+              }
               runtime={primaryRuntime}
               alertMessage={primaryAlert?.message}
               verifying={verifyingId === primaryAccount.id}
@@ -411,6 +496,11 @@ export function MuseViewportHost() {
             {secondaryBlocked ? (
               <BlockingBanner
                 account={secondaryAccount}
+                proxySlot={
+                  secondaryAccount.proxySlotId
+                    ? proxyMap.get(secondaryAccount.proxySlotId)
+                    : undefined
+                }
                 runtime={secondaryRuntime}
                 alertMessage={secondaryAlert?.message}
                 verifying={verifyingId === secondaryAccount.id}

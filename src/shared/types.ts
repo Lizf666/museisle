@@ -698,6 +698,8 @@ export interface NetworkAuditSnapshot {
   proxyStatus: 'standby' | 'connected' | 'blocked_fail_closed' | 'direct' | 'error'
   /** Set while the connected node no longer answers; traffic stays on the node, never on the host network. */
   nodeUnreachable?: { since: number; message: string }
+  /** The Muse page failed to load over a connected route. `nodeOk` is set once the node was checked and works. */
+  pageLoadError?: { message: string; nodeOk?: boolean }
   proxyProtocol?: ProxyProtocol
   coreTunnelActive?: boolean
   localBridgeUrl?: string

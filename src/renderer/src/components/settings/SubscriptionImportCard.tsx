@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   ShieldCheck
 } from 'lucide-react'
+import { describeNodeError } from '@shared/nodeError'
 import { DEFAULT_PROXY_POOL_ID } from '@shared/proxyPool'
 import type {
   ParsedSubscriptionNodeSummary,
@@ -762,7 +763,7 @@ export function SubscriptionImportCard({
                           title={probe.error}
                           className="max-w-[180px] truncate rounded bg-status-error/12 px-1.5 py-0.5 text-[10.5px] text-status-error-ink"
                         >
-                          不可用 · {probe.error}
+                          不可用 · {describeNodeError(probe.error)}
                         </span>
                       ) : (
                         <>
