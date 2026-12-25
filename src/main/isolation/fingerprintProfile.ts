@@ -191,6 +191,27 @@ function buildWorkerPreludeScript(workerConfig: {
 }
 
 /**
+ * Build a self-contained Worker/ServiceWorker/SharedWorker fingerprint prelude evaluated
+ * via CDP `Runtime.evaluate` on paused worker targets (without calling `Runtime.enable`
+ * and without hijacking `window.Worker` or `URL.createObjectURL`).
+ */
+export function buildWorkerFingerprintPrelude(profile: FingerprintProfile): string {
+  const webgl = resolveEffectiveWebglProfile(profile)
+  const webgpu = resolveEffectiveWebgpuInfo(profile)
+  const languages = buildLanguagesList(profile.locale, profile.acceptLanguage)
+  const deviceMemory = clampRealChromeDeviceMemory(profile.deviceMemory)
+  return buildWorkerPreludeScript({
+    platform: mapPlatformToNavigatorPlatform(profile.userAgentMetadata.platform),
+    hardwareConcurrency: profile.hardwareConcurrency,
+    deviceMemory,
+    locale: profile.locale,
+    languages,
+    webgl,
+    webgpu
+  })
+}
+
+/**
  * Build a minimal, deterministic, Proxy-free init script for
  * `Page.addScriptToEvaluateOnNewDocument`.
  *
@@ -199,17 +220,18 @@ function buildWorkerPreludeScript(workerConfig: {
  * - `window.screen` (`width`, `height`, `availWidth`, `availHeight`, `availTop`, `availLeft`,
  *   `colorDepth`, `pixelDepth`) and `window.devicePixelRatio`
  * - WebGL1 & WebGL2 `UNMASKED_VENDOR_WEBGL` / `UNMASKED_RENDERER_WEBGL` coherent with device OS
- * - 2D Canvas readback (`getImageData`, `toDataURL`, `toBlob`) deterministic 1-bit micro-perturbation
- *   anchored on non-transparent content pixels
+ * - 2D Canvas readback (`getImageData`, `toDataURL`, `toBlob`) deterministic, mathematically
+ *   idempotent 1-bit LSB encoding (zero cumulative drift across repeated read/write edit cycles)
  * - `AudioBuffer` (`getChannelData`, `copyFromChannel`) and `AnalyserNode` deterministic sub-audible
  *   perturbation (preserving exact silence)
  * - Battery API fixed desktop AC profile (`charging: true, level: 1`)
- * - `MediaDevices.enumerateDevices()` virtualized 3-device desktop baseline (hiding host OBS/BlackHole/etc.)
+ * - `MediaDevices.enumerateDevices()` pre-permission 3-device baseline (zero own properties;
+ *   passes real devices through if permission is explicitly granted so selection never throws OverconstrainedError)
  * - WebGPU (`GPUAdapterInfo` / `GPU.requestAdapter`) alignment with OS/WebGL GPU
- * - Safe `blob:` Worker prelude syncing hardware/locale/OffscreenCanvas WebGL/WebGPU
  * - Clean `[native code]` masking for `Function.prototype.toString` without JS Proxy traps
  *
- * Strictly avoids noisy JS Proxy traps and NEVER touches `__museIsleTeamBridge`.
+ * Strictly avoids noisy JS Proxy traps, never hijacks `window.Worker` / `URL.createObjectURL`,
+ * and NEVER touches `__museIsleTeamBridge`.
  */
 export function buildFingerprintInitScript(profile: FingerprintProfile): string {
   const os = inferDeviceOsFromFingerprint(profile)
@@ -229,23 +251,13 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
     webgl,
     webgpu
   }
-  const workerPrelude = buildWorkerPreludeScript({
-    platform: mapPlatformToNavigatorPlatform(profile.userAgentMetadata.platform),
-    hardwareConcurrency: config.hardwareConcurrency,
-    deviceMemory: config.deviceMemory,
-    locale: config.locale,
-    languages: config.languages,
-    webgl: config.webgl,
-    webgpu: config.webgpu
-  })
 
   return `(() => {
-  const GUARD = Symbol.for('museisle.cdp.fp.v3');
+  const GUARD = Symbol.for('museisle.cdp.fp.v4');
   if (globalThis[GUARD]) return;
   Object.defineProperty(globalThis, GUARD, { value: true, configurable: false, enumerable: false });
 
   const cfg = ${JSON.stringify(config)};
-  const workerPrelude = ${JSON.stringify(workerPrelude)};
 
   // Lightweight Function.prototype.toString masking (no JS Proxy).
   const nativeMap = new WeakMap();
@@ -367,6 +379,15 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
     return val + delta;
   };
 
+  // Mathematically idempotent 1-bit LSB quantization: f(f(x)) === f(x).
+  // Repeated getImageData -> putImageData edit cycles can never drift more than 1/255.
+  const forceLsbBit = (val, targetBit) => {
+    if ((val & 1) === targetBit) return val;
+    if (val === 255) return 254;
+    if (val === 0) return 1;
+    return targetBit === 1 ? val + 1 : val - 1;
+  };
+
   const findVisiblePixel = (data, pixelCount, startPixel) => {
     if (pixelCount <= 0) return -1;
     const step = pixelCount > 4096 ? Math.max(1, Math.floor(pixelCount / 4096)) : 1;
@@ -389,11 +410,13 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
     const pixelCount = Math.floor(data.length / 4);
     const p1 = findVisiblePixel(data, pixelCount, seed % pixelCount);
     if (p1 < 0) return false;
-    data[p1 * 4 + channel1] = nudgeByte(data[p1 * 4 + channel1], delta1);
+    // Lock p1 to odd (bit=1) and p2 to even (bit=0) so every uniform color is perturbed
+    // deterministically by seed while remaining 100% idempotent on repeated read-write cycles.
+    data[p1 * 4 + channel1] = forceLsbBit(data[p1 * 4 + channel1], 1);
     if (pixelCount > 1) {
       const p2 = findVisiblePixel(data, pixelCount, (p1 + stride) % pixelCount);
-      if (p2 >= 0) {
-        data[p2 * 4 + channel2] = nudgeByte(data[p2 * 4 + channel2], delta2);
+      if (p2 >= 0 && p2 !== p1) {
+        data[p2 * 4 + channel2] = forceLsbBit(data[p2 * 4 + channel2], 0);
       }
     }
     return true;
@@ -547,19 +570,6 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
     MediaDevices.prototype &&
     typeof MediaDevices.prototype.enumerateDevices === 'function'
   ) {
-    const makeHexId = (tag) => {
-      let out = '';
-      let h = (seed ^ 0x9e3779b9) >>> 0;
-      for (let i = 0; i < tag.length; i += 1) {
-        h = Math.imul(h ^ tag.charCodeAt(i), 0x01000193) >>> 0;
-      }
-      for (let i = 0; i < 8; i += 1) {
-        h = Math.imul(h ^ (0x85ebca6b + i * 0x27d4eb2d), 0x01000193) >>> 0;
-        out += h.toString(16).padStart(8, '0');
-      }
-      return out;
-    };
-
     const virtualDeviceData = new WeakMap();
     const hasMediaDeviceProto =
       typeof MediaDeviceInfo !== 'undefined' && Boolean(MediaDeviceInfo.prototype);
@@ -667,33 +677,10 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
       };
     };
 
-    const audioGroupId = makeHexId('audio-group');
-    const videoGroupId = makeHexId('video-group');
-    const isMac = cfg.os === 'macos';
     const prePermSpecs = [
       { deviceId: '', kind: 'audioinput', label: '', groupId: '' },
       { deviceId: '', kind: 'videoinput', label: '', groupId: '' },
       { deviceId: '', kind: 'audiooutput', label: '', groupId: '' }
-    ];
-    const postPermSpecs = [
-      {
-        deviceId: makeHexId('audio-in'),
-        kind: 'audioinput',
-        label: isMac ? 'MacBook Microphone (Built-in)' : 'Microphone Array (Realtek(R) Audio)',
-        groupId: audioGroupId
-      },
-      {
-        deviceId: makeHexId('video-in'),
-        kind: 'videoinput',
-        label: isMac ? 'FaceTime HD Camera' : 'Integrated Webcam',
-        groupId: videoGroupId
-      },
-      {
-        deviceId: makeHexId('audio-out'),
-        kind: 'audiooutput',
-        label: isMac ? 'MacBook Speakers (Built-in)' : 'Speakers (Realtek(R) Audio)',
-        groupId: audioGroupId
-      }
     ];
 
     const origEnumerateDevices = MediaDevices.prototype.enumerateDevices;
@@ -704,8 +691,10 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
           const hasPermission =
             Array.isArray(realList) &&
             realList.some((d) => Boolean(d && (d.label || d.deviceId)));
-          const specs = hasPermission ? postPermSpecs : prePermSpecs;
-          return specs.map(makeVirtualDevice);
+          // If media permission was explicitly granted, pass real devices through so
+          // getUserMedia({ deviceId: { exact } }) never fails with OverconstrainedError.
+          if (hasPermission) return realList;
+          return prePermSpecs.map(makeVirtualDevice);
         });
       }
       return promise;
@@ -839,118 +828,6 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
       }, 'getFloatTimeDomainData');
     }
   }
-
-  // 10. Safe blob: Worker prelude (syncs hardwareConcurrency, deviceMemory, language(s),
-  // OffscreenCanvas WebGL, and WebGPU into blob: Workers without breaking HTTP/relative Workers).
-  if (
-    typeof Worker === 'function' &&
-    typeof URL === 'function' &&
-    typeof URL.createObjectURL === 'function' &&
-    typeof Blob === 'function'
-  ) {
-    const blobRegistry = new Map();
-    const MAX_TRACKED_BLOBS = 64;
-    const MAX_TRACKED_BLOB_BYTES = 4 * 1024 * 1024;
-    const origCreateObjectURL = URL.createObjectURL;
-    const origRevokeObjectURL = URL.revokeObjectURL;
-    const origWorker = Worker;
-
-    const isCandidateWorkerBlob = (obj) => {
-      if (!obj || typeof obj !== 'object') return false;
-      const isBlob =
-        obj instanceof Blob || Object.prototype.toString.call(obj) === '[object Blob]';
-      if (!isBlob) return false;
-      if (typeof obj.size === 'number' && obj.size > MAX_TRACKED_BLOB_BYTES) return false;
-      const mime = typeof obj.type === 'string' ? obj.type.toLowerCase().trim() : '';
-      if (!mime) return true;
-      return (
-        mime.includes('javascript') ||
-        mime.includes('ecmascript') ||
-        mime.startsWith('text/plain')
-      );
-    };
-
-    URL.createObjectURL = markNative(function createObjectURL(obj) {
-      const url = origCreateObjectURL.apply(this, arguments);
-      if (typeof url === 'string' && isCandidateWorkerBlob(obj)) {
-        if (blobRegistry.size >= MAX_TRACKED_BLOBS) {
-          const oldestKey = blobRegistry.keys().next().value;
-          if (oldestKey !== undefined) blobRegistry.delete(oldestKey);
-        }
-        blobRegistry.set(url, obj);
-      }
-      return url;
-    }, 'createObjectURL');
-
-    if (typeof origRevokeObjectURL === 'function') {
-      URL.revokeObjectURL = markNative(function revokeObjectURL(url) {
-        if (typeof url === 'string') blobRegistry.delete(url);
-        return origRevokeObjectURL.apply(this, arguments);
-      }, 'revokeObjectURL');
-    }
-
-    const WrappedWorker = markNative(function Worker(scriptURL) {
-      if (!new.target) {
-        return origWorker.apply(this, arguments);
-      }
-      let resolvedUrl = scriptURL;
-      let tempWrappedUrl = null;
-      try {
-        const urlStr = typeof scriptURL === 'string' ? scriptURL : String(scriptURL);
-        if (urlStr.startsWith('blob:')) {
-          const origBlob = blobRegistry.get(urlStr);
-          if (origBlob) {
-            const wrappedBlob = new Blob([workerPrelude, '\\n', origBlob], {
-              type: origBlob.type || 'application/javascript'
-            });
-            tempWrappedUrl = origCreateObjectURL.call(URL, wrappedBlob);
-            resolvedUrl = tempWrappedUrl;
-          }
-        }
-      } catch {
-        // Fall back cleanly to original scriptURL.
-      }
-
-      const worker =
-        arguments.length > 1
-          ? new origWorker(resolvedUrl, arguments[1])
-          : new origWorker(resolvedUrl);
-
-      if (tempWrappedUrl && typeof origRevokeObjectURL === 'function' && typeof setTimeout === 'function') {
-        const urlToClean = tempWrappedUrl;
-        setTimeout(() => {
-          try {
-            origRevokeObjectURL.call(URL, urlToClean);
-          } catch {}
-        }, 30000);
-      }
-      return worker;
-    }, 'Worker');
-
-    WrappedWorker.prototype = origWorker.prototype;
-    try {
-      const origWorkerProto = Object.getPrototypeOf(origWorker);
-      if (
-        origWorkerProto &&
-        typeof origWorkerProto === 'function' &&
-        origWorkerProto !== Function.prototype &&
-        origWorkerProto.name
-      ) {
-        Object.setPrototypeOf(WrappedWorker, origWorkerProto);
-      }
-    } catch {}
-
-    try {
-      Object.defineProperty(globalThis, 'Worker', {
-        value: WrappedWorker,
-        writable: true,
-        configurable: true,
-        enumerable: false
-      });
-    } catch {
-      // Ignore restricted realm.
-    }
-  }
 })();`
 }
 
@@ -977,6 +854,7 @@ export function buildLanguagesList(locale: string, acceptLanguage: string): stri
 }
 
 const DEFAULT_CDP_COMMAND_TIMEOUT_MS = 5_000
+const WORKER_TARGET_TYPES = new Set(['worker', 'shared_worker', 'service_worker'])
 const WORKER_OR_FRAME_TARGET_TYPES = new Set([
   'worker',
   'shared_worker',
@@ -987,6 +865,7 @@ const WORKER_OR_FRAME_TARGET_TYPES = new Set([
 interface AutoAttachState {
   profile: FingerprintProfile
   source: string
+  workerSource: string
   scriptIdentifier?: string
   timeoutMs: number
   listener: CdpMessageListener
@@ -1050,6 +929,7 @@ async function handleAttachedChildTarget(
   childSessionId: string,
   profile: FingerprintProfile,
   initScriptSource: string,
+  workerPreludeSource: string,
   targetType: string,
   waitingForDebugger: boolean,
   timeoutMs: number
@@ -1088,6 +968,19 @@ async function handleAttachedChildTarget(
           childSessionId
         )
       ]
+      if (WORKER_TARGET_TYPES.has(targetType)) {
+        // Inject worker hardware/platform/WebGL/WebGPU overrides natively via CDP BEFORE
+        // the worker script executes, without calling Runtime.enable or hijacking window.Worker.
+        tasks.push(
+          sendCdpCommandWithTimeout(
+            dbg,
+            'Runtime.evaluate',
+            { expression: workerPreludeSource, silent: true },
+            childTimeoutMs,
+            childSessionId
+          )
+        )
+      }
       if (targetType === 'iframe') {
         tasks.push(
           sendCdpCommandWithTimeout(
@@ -1135,8 +1028,8 @@ async function handleAttachedChildTarget(
  * - `Emulation.setLocaleOverride`
  * - `Network.setUserAgentOverride` (with full `userAgentMetadata` Client Hints)
  * - `Page.addScriptToEvaluateOnNewDocument` (deterministic micro-perturbation script)
- * - `Target.setAutoAttach` (propagates UA/Client Hints/timezone/locale to Web Workers & OOPIFs
- *   without calling `Runtime.enable`)
+ * - `Target.setAutoAttach` (propagates UA/Client Hints/timezone/locale and worker prelude
+ *   to Web Workers, ServiceWorkers & OOPIFs without calling `Runtime.enable`)
  */
 export async function applyFingerprintViaCdp(
   host: DebuggerHost,
@@ -1191,6 +1084,7 @@ export async function applyFingerprintViaCdp(
     }
 
     const source = buildFingerprintInitScript(profile)
+    const workerSource = buildWorkerFingerprintPrelude(profile)
     const addRes = (await sendCdpCommandWithTimeout(
       dbg,
       'Page.addScriptToEvaluateOnNewDocument',
@@ -1206,12 +1100,14 @@ export async function applyFingerprintViaCdp(
       if (existing) {
         existing.profile = profile
         existing.source = source
+        existing.workerSource = workerSource
         existing.scriptIdentifier = addRes?.identifier
         existing.timeoutMs = timeoutMs
       } else {
         const state: AutoAttachState = {
           profile,
           source,
+          workerSource,
           scriptIdentifier: addRes?.identifier,
           timeoutMs,
           listener: (_event, method, params) => {
@@ -1226,6 +1122,7 @@ export async function applyFingerprintViaCdp(
               childSessionId,
               state.profile,
               state.source,
+              state.workerSource,
               targetType,
               waitingForDebugger,
               state.timeoutMs

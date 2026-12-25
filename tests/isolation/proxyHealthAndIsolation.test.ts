@@ -458,9 +458,22 @@ describe('fingerprintProfile & oauthGuard', () => {
       sandbox: true
     })
 
+    // External URLs must NEVER open silently without user confirmation (would leak real IP outside proxy).
+    const unconfirmedRes = evaluatePopupOpenRequest('https://docs.example.com/guide', {
+      partition,
+      fingerprint: acc.fingerprint,
+      confirmExternalOpen: () => false,
+      openExternal: (u) => {
+        openedExternal.push(u)
+      }
+    })
+    expect(unconfirmedRes.action).toBe('deny')
+    expect(openedExternal).toEqual([])
+
     const externalRes = evaluatePopupOpenRequest('https://docs.example.com/guide', {
       partition,
       fingerprint: acc.fingerprint,
+      confirmExternalOpen: () => true,
       openExternal: (u) => {
         openedExternal.push(u)
       }

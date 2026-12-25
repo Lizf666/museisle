@@ -16,7 +16,7 @@
 
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, BrowserWindow, nativeTheme, protocol, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, nativeTheme, protocol, safeStorage, session, shell } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipc'
 import type { MuseAccount, RuntimeStatusSnapshot, TaskRecord, ThemeMode } from '@shared/types'
 import { registerIpcHandlers } from './ipc/registerIpcHandlers'
@@ -26,6 +26,7 @@ import {
   createAvatarProtocolHandler
 } from './isolation/accountAvatarService'
 import { LocalProxyBridgeManager } from './isolation/localProxyBridge'
+import { installSessionPermissionGuard, isSafeExternalHttpUrl } from './isolation/oauthGuard'
 import { ProxyCoreManager } from './isolation/proxyCoreManager'
 import { closeProxyDispatchers } from './isolation/proxyTransport'
 import type { BrowserWindowLike } from './isolation/runtimeProvider'
@@ -145,7 +146,7 @@ function createMainWindow(theme: ThemeMode): BrowserWindow {
   })
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
+    if (isSafeExternalHttpUrl(url)) {
       void shell.openExternal(url)
     }
     return { action: 'deny' }
@@ -162,6 +163,11 @@ function createMainWindow(theme: ThemeMode): BrowserWindow {
 }
 
 async function bootstrap(): Promise<void> {
+  // Replace Electron's allow-all default on defaultSession as defense-in-depth.
+  installSessionPermissionGuard(
+    session.defaultSession as unknown as Parameters<typeof installSessionPermissionGuard>[0]
+  )
+
   const userDataDir = app.getPath('userData')
 
   const secretStore = new SecretStore({

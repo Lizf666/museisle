@@ -17,6 +17,7 @@ import type { FingerprintProfile, MuseAccount } from '@shared/types'
 import {
   applyFingerprintViaCdp,
   buildFingerprintInitScript,
+  buildWorkerFingerprintPrelude,
   detachFingerprintDebugger,
   type CdpDebuggerLike,
   type CdpMessageListener
@@ -25,6 +26,8 @@ import {
   attachOAuthPopupGuard,
   evaluatePopupOpenRequest,
   installSessionHeaderGuard,
+  installSessionPermissionGuard,
+  isAllowedAccountWebPermission,
   isLoopbackHostUrl,
   isSafeExternalHttpUrl,
   shouldBlockLoopbackProbe,
@@ -383,6 +386,22 @@ describe('hardened CDP fingerprint init script execution', () => {
       blobB = b.bytes
     })
     expect(Buffer.from(blobA).equals(Buffer.from(blobB))).toBe(false)
+
+    // 3b. Repeated getImageData -> putImageData edit cycles (50x) must NOT accumulate pixel drift!
+    const editCanvas = realmA.makeCanvas()
+    const editCtx = editCanvas.getContext('2d')!
+    const originalPixels = new Uint8ClampedArray(editCtx._rawPixels())
+    for (let cycle = 0; cycle < 50; cycle += 1) {
+      const frame = editCtx.getImageData(0, 0, editCanvas.width, editCanvas.height)
+      editCtx.putImageData(frame)
+    }
+    const finalPixels = editCtx._rawPixels()
+    let maxDrift = 0
+    for (let i = 0; i < originalPixels.length; i += 1) {
+      const diff = Math.abs(finalPixels[i]! - originalPixels[i]!)
+      if (diff > maxDrift) maxDrift = diff
+    }
+    expect(maxDrift).toBeLessThanOrEqual(1)
 
     // 4. AudioBuffer deterministic, idempotent, and affects classic [4500..5000] slice
     const bufA = realmA.makeAudioBuffer(5000)
@@ -830,7 +849,6 @@ describe('hardened CDP fingerprint init script execution', () => {
     const macRealmA = runExtendedRealm(macFpA)
     const macRealmB = runExtendedRealm(macFpB)
     const macPermRealmA = runExtendedRealm(macFpA, { grantMediaPerm: true })
-    const macPermRealmB = runExtendedRealm(macFpB, { grantMediaPerm: true })
     const winPermRealm = runExtendedRealm(winFp, { grantMediaPerm: true })
 
     // 1. Battery API returns fixed desktop AC profile (100%, charging)
@@ -865,21 +883,16 @@ describe('hardened CDP fingerprint init script execution', () => {
     ).toBe(true)
 
     const macPostA = await macPermRealmA.mediaDevices.enumerateDevices()
-    const macPostB = await macPermRealmB.mediaDevices.enumerateDevices()
     const winPost = await winPermRealm.mediaDevices.enumerateDevices()
-    expect(macPostA.map((d) => d.label)).toEqual([
-      'MacBook Microphone (Built-in)',
-      'FaceTime HD Camera',
-      'MacBook Speakers (Built-in)'
+    // When media permission IS explicitly granted, real devices pass through untouched so
+    // selecting a mic/cam in UI never fails with OverconstrainedError.
+    expect(macPostA.map((d) => d.deviceId)).toEqual(['host-obs-1', 'host-bh-1'])
+    expect(winPost.map((d) => d.deviceId)).toEqual(['host-obs-1', 'host-bh-1'])
+    expect(JSON.parse(JSON.stringify(preDevices))).toEqual([
+      { deviceId: '', kind: 'audioinput', label: '', groupId: '' },
+      { deviceId: '', kind: 'videoinput', label: '', groupId: '' },
+      { deviceId: '', kind: 'audiooutput', label: '', groupId: '' }
     ])
-    expect(winPost.map((d) => d.label)).toEqual([
-      'Microphone Array (Realtek(R) Audio)',
-      'Integrated Webcam',
-      'Speakers (Realtek(R) Audio)'
-    ])
-    expect(macPostA[0]!.deviceId).toMatch(/^[0-9a-f]{64}$/)
-    expect(macPostA[0]!.deviceId).not.toBe(macPostB[0]!.deviceId)
-    expect(JSON.parse(JSON.stringify(macPostA))[1].label).toBe('FaceTime HD Camera')
 
     // 3. WebGPU aligns Windows profile away from Apple Metal while preserving null adapters.
     const winAdapter = await winPermRealm.gpu.requestAdapter()
@@ -925,34 +938,23 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(macRealmA.evalInRealm('AnalyserNode.prototype.getByteFrequencyData.length')).toBe(1)
     expect(macRealmA.evalInRealm('AnalyserNode.prototype.getFloatTimeDomainData.length')).toBe(1)
 
-    // 5. Safe blob: Worker prelude wraps tracked JS blob: Workers, skips media Blobs, and leaves HTTP Workers untouched.
-    const workerChecks = winPermRealm.evalInRealm(`(() => {
-      const b = new Blob(['globalThis.__userRan = true;'], { type: 'application/javascript' });
-      const blobUrl = URL.createObjectURL(b);
-      const imgBlob = new Blob(['PNGDATA'], { type: 'image/png' });
-      const imgBlobUrl = URL.createObjectURL(imgBlob);
-      const w1 = new Worker(blobUrl, { type: 'module' });
-      const w2 = new Worker('https://muse.ai/worker.js');
-      const w3 = new Worker(imgBlobUrl);
+    // 5. window.Worker & URL.createObjectURL are NOT hijacked, so class X extends Worker,
+    //    Trusted Types, and "use strict" work 100% natively!
+    const subclassCheck = winPermRealm.evalInRealm(`(() => {
+      class CustomWorker extends Worker {
+        customPing() { return 42; }
+      }
+      const w = new CustomWorker('https://muse.ai/worker.js');
       return {
-        isWorkerInstance: w1 instanceof Worker && w2 instanceof Worker && w3 instanceof Worker,
-        workerLen: Worker.length,
-        workerStr: Worker.toString(),
-        imgBlobUrl
+        isCustom: w instanceof CustomWorker,
+        isWorker: w instanceof Worker,
+        ping: typeof w.customPing === 'function' ? w.customPing() : -1
       };
-    })()`) as { isWorkerInstance: boolean; workerLen: number; workerStr: string; imgBlobUrl: string }
-    expect(workerChecks.isWorkerInstance).toBe(true)
-    expect(workerChecks.workerLen).toBe(1)
-    expect(workerChecks.workerStr).toBe('function Worker() { [native code] }')
-    expect(winPermRealm.spawnedWorkers).toHaveLength(3)
-    expect(winPermRealm.spawnedWorkers[0]!.options).toEqual({ type: 'module' })
-    expect(winPermRealm.spawnedWorkers[1]!.url).toBe('https://muse.ai/worker.js')
-    // Non-JS image/png Blob must NOT be retained or wrapped by the worker blob registry!
-    expect(winPermRealm.spawnedWorkers[2]!.url).toBe(workerChecks.imgBlobUrl)
+    })()`) as { isCustom: boolean; isWorker: boolean; ping: number }
+    expect(subclassCheck).toEqual({ isCustom: true, isWorker: true, ping: 42 })
 
-    // Execute the generated wrapped blob script inside a mock Worker realm to verify its overrides!
-    const wrappedWorkerSource = winPermRealm.spawnedWorkers[0]!.blobText!
-    expect(wrappedWorkerSource).toContain('globalThis.__userRan = true;')
+    // Verify the standalone CDP worker prelude sets platform/cores/memory/locale/WebGL cleanly.
+    const workerPreludeSource = buildWorkerFingerprintPrelude(winFp)
     class MockWorkerNavigator {}
     class MockWorkerWebGL {
       getParameter(pname: number) {
@@ -968,9 +970,8 @@ describe('hardened CDP fingerprint init script execution', () => {
     workerSandbox.globalThis = workerSandbox
     workerSandbox.navigator = new MockWorkerNavigator()
     const workerCtx = vm.createContext(workerSandbox)
-    vm.runInContext(wrappedWorkerSource, workerCtx)
+    vm.runInContext(workerPreludeSource, workerCtx)
     const workerNav = workerSandbox.navigator as Record<string, unknown>
-    expect(workerSandbox.__userRan).toBe(true)
     expect(workerNav.platform).toBe('Win32')
     expect(workerNav.hardwareConcurrency).toBe(winFp.hardwareConcurrency)
     expect(workerNav.deviceMemory).toBe(clampRealChromeDeviceMemory(winFp.deviceMemory))
@@ -979,7 +980,7 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(workerGl.getParameter(37446)).toContain('Direct3D11')
   })
 
-  it('propagates CDP overrides to Workers & OOPIFs via Target.setAutoAttach without Runtime.enable, cleans up prior scripts, and hardens OAuth popups', async () => {
+  it('propagates CDP overrides & worker prelude via Target.setAutoAttach without Runtime.enable, enforces default-deny permissions, and guards external popups', async () => {
     const macFp = createDeterministicFingerprint('cdp-worker-mac', { regionCode: 'JP' }, {
       deviceOs: 'macos'
     })
@@ -1036,7 +1037,7 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(commands.some((c) => c.method === 'Runtime.enable')).toBe(false)
 
     // Simulate a DedicatedWorker attaching paused while Emulation.setLocaleOverride fails:
-    // overrides must still run and Runtime.runIfWaitingForDebugger MUST still execute!
+    // overrides + Runtime.evaluate(workerPrelude) must run and Runtime.runIfWaitingForDebugger MUST still execute!
     failLocaleOnChild = true
     for (const listener of listeners) {
       listener(
@@ -1044,7 +1045,7 @@ describe('hardened CDP fingerprint init script execution', () => {
         'Target.attachedToTarget',
         {
           sessionId: 'worker-sess-1',
-          targetInfo: { type: 'worker', url: 'blob:https://muse.ai/abc' },
+          targetInfo: { type: 'worker', url: 'https://muse.ai/worker.js' },
           waitingForDebugger: true
         },
         ''
@@ -1056,6 +1057,14 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(workerCmds.some((c) => c.method === 'Emulation.setTimezoneOverride')).toBe(true)
     expect(workerCmds.some((c) => c.method === 'Network.setUserAgentOverride')).toBe(true)
     expect(workerCmds.some((c) => c.method === 'Emulation.setUserAgentOverride')).toBe(true)
+    expect(
+      workerCmds.some(
+        (c) =>
+          c.method === 'Runtime.evaluate' &&
+          typeof c.params?.expression === 'string' &&
+          c.params.expression.includes('museisle.cdp.worker.fp.v1')
+      )
+    ).toBe(true)
     expect(workerCmds.some((c) => c.method === 'Runtime.runIfWaitingForDebugger')).toBe(true)
     expect(workerCmds.some((c) => c.method === 'Runtime.enable')).toBe(false)
 
@@ -1073,7 +1082,6 @@ describe('hardened CDP fingerprint init script execution', () => {
     ).toBe(true)
 
     // Simulate a cross-origin OOPIF iframe (e.g. Turnstile / Google Sign-In) attaching paused:
-    // must receive Page.addScriptToEvaluateOnNewDocument, recursive Target.setAutoAttach, and resume!
     for (const listener of listeners) {
       listener(
         {},
@@ -1095,19 +1103,107 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(oopifCmds.some((c) => c.method === 'Runtime.runIfWaitingForDebugger')).toBe(true)
     expect(oopifCmds.some((c) => c.method === 'Runtime.enable')).toBe(false)
 
-    // Loopback URLs (including ::ffff:0.0.0.0) must NEVER be opened externally via shell.openExternal.
+    // Default-deny session permissions: geolocation, media, clipboard-read, notifications, etc. MUST be denied.
+    let checkHandler: ((wc: unknown, perm: string, origin: string) => boolean) | null = null
+    let reqHandler: ((wc: unknown, perm: string, cb: (allow: boolean) => void) => void) | null = null
+    let devHandler: ((details: unknown) => boolean) | null = null
+    let displayHandler: ((req: unknown, cb: (streams: Record<string, never>) => void) => void) | null = null
+    installSessionPermissionGuard({
+      setPermissionCheckHandler: (h) => {
+        checkHandler = h
+      },
+      setPermissionRequestHandler: (h) => {
+        reqHandler = h
+      },
+      setDevicePermissionHandler: (h) => {
+        devHandler = h
+      },
+      setDisplayMediaRequestHandler: (h) => {
+        displayHandler = h
+      }
+    })
+
+    for (const deniedPerm of [
+      'geolocation',
+      'media',
+      'display-capture',
+      'clipboard-read',
+      'deprecated-sync-clipboard-read',
+      'notifications',
+      'hid',
+      'usb',
+      'serial',
+      'midi',
+      'openExternal',
+      'idle-detection',
+      'window-management',
+      'fileSystem'
+    ]) {
+      expect(isAllowedAccountWebPermission(deniedPerm)).toBe(false)
+      expect(checkHandler!(null, deniedPerm, 'https://muse.ai')).toBe(false)
+      let granted: boolean | undefined
+      reqHandler!(null, deniedPerm, (allow) => {
+        granted = allow
+      })
+      expect(granted).toBe(false)
+    }
+    for (const allowedPerm of ['fullscreen', 'clipboard-sanitized-write', 'mediaKeySystem']) {
+      expect(checkHandler!(null, allowedPerm, 'https://muse.ai')).toBe(true)
+      let granted: boolean | undefined
+      reqHandler!(null, allowedPerm, (allow) => {
+        granted = allow
+      })
+      expect(granted).toBe(true)
+    }
+    expect(devHandler!({})).toBe(false)
+    let displayStreams: Record<string, unknown> | undefined
+    displayHandler!({}, (s) => {
+      displayStreams = s
+    })
+    expect(displayStreams).toEqual({})
+
+    // Loopback URLs (including ::ffff:0.0.0.0) must NEVER trigger external open or confirm dialog.
     expect(isLoopbackHostUrl('http://[::ffff:0.0.0.0]:7890')).toBe(true)
     expect(isSafeExternalHttpUrl('http://127.0.0.1:7890/')).toBe(false)
     const openedExternals: string[] = []
+    let confirmCalls = 0
     const deniedLoopbackPopup = evaluatePopupOpenRequest('http://127.0.0.1:7890/api', {
       partition: 'persist:test',
       fingerprint: macFp,
+      confirmExternalOpen: () => {
+        confirmCalls += 1
+        return true
+      },
       openExternal: (u) => {
         openedExternals.push(u)
       }
     })
     expect(deniedLoopbackPopup.action).toBe('deny')
+    expect(confirmCalls).toBe(0)
     expect(openedExternals).toHaveLength(0)
+
+    // External non-loopback URLs require explicit confirmation before shell.openExternal runs.
+    evaluatePopupOpenRequest('https://external.example.com/tracker', {
+      partition: 'persist:test',
+      fingerprint: macFp,
+      confirmExternalOpen: async () => false,
+      openExternal: (u) => {
+        openedExternals.push(u)
+      }
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(openedExternals).toHaveLength(0)
+
+    evaluatePopupOpenRequest('https://external.example.com/approved', {
+      partition: 'persist:test',
+      fingerprint: macFp,
+      confirmExternalOpen: async () => true,
+      openExternal: (u) => {
+        openedExternals.push(u)
+      }
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(openedExternals).toEqual(['https://external.example.com/approved'])
 
     // OAuth popups created via did-create-window must inherit disable_non_proxied_udp WebRTC policy.
     const parentEvents = new Map<string, (...args: unknown[]) => void>()

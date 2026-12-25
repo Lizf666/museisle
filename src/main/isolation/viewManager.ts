@@ -46,7 +46,11 @@ import type { SecretStore } from '../store/secretStore'
 import { applyFingerprintViaCdp, detachFingerprintDebugger } from './fingerprintProfile'
 import { LocalProxyBridgeManager } from './localProxyBridge'
 import { detectHostTunInterface, listPhysicalNetworkInterfaces } from './networkInterface'
-import { attachOAuthPopupGuard, installSessionHeaderGuard } from './oauthGuard'
+import {
+  attachOAuthPopupGuard,
+  installSessionHeaderGuard,
+  installSessionPermissionGuard
+} from './oauthGuard'
 import type { ProxyCoreManager } from './proxyCoreManager'
 import {
   checkProxyReachable,
@@ -240,8 +244,11 @@ interface AccountRuntimeState {
 
 function defaultElectronDeps(): ElectronRuntimeDependencies {
   return {
-    fromPartition: (partition: string) =>
-      electronSession.fromPartition(partition) as unknown as SessionLike,
+    fromPartition: (partition: string) => {
+      const ses = electronSession.fromPartition(partition) as unknown as SessionLike
+      installSessionPermissionGuard(ses)
+      return ses
+    },
     createView: ({ partition, preloadPath }: CreateViewParams) => {
       const view = new WebContentsView({
         webPreferences: {

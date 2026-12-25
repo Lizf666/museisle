@@ -7,7 +7,7 @@
  * exact isolated partition, proxy bridge, and User-Agent.
  */
 
-import { shell } from 'electron'
+import { BrowserWindow, clipboard, dialog, shell } from 'electron'
 import {
   DEFAULT_CHROME_MAJOR,
   DEFAULT_CHROME_VERSION,
@@ -40,6 +40,26 @@ const OAUTH_SUBDOMAIN_PREFIXES = ['auth.', 'login.', 'oauth.', 'sso.', 'id.', 'a
 
 const LOOPBACK_PROBED_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:', 'ftp:'])
 
+/**
+ * Strict minimal allowlist for isolated account web views (Default-Deny for everything else).
+ *
+ * Permanently DENIED (never granted):
+ * - `geolocation` (would expose real physical coordinates and break IP/geo isolation)
+ * - `media` (camera/mic), `display-capture`, `speaker-selection`
+ * - `clipboard-read`, `deprecated-sync-clipboard-read`
+ * - `notifications`, `idle-detection`, `window-management`, `openExternal`, `fileSystem`
+ * - `hid`, `serial`, `usb`, `midi`, `midiSysex`, `pointerLock`, `keyboardLock`, etc.
+ */
+export const ALLOWED_ACCOUNT_WEB_PERMISSIONS: ReadonlySet<string> = new Set([
+  'fullscreen',
+  'clipboard-sanitized-write',
+  'mediaKeySystem'
+])
+
+export function isAllowedAccountWebPermission(permission: string): boolean {
+  return ALLOWED_ACCOUNT_WEB_PERMISSIONS.has(permission)
+}
+
 export interface BeforeRequestDetailsLike {
   url: string
   resourceType?: string
@@ -68,6 +88,27 @@ export interface SessionHeaderGuardTarget {
     ): void
   }
   setUserAgent?(userAgent: string, acceptLanguages?: string): void
+  setPermissionCheckHandler?(
+    handler:
+      | ((wc: unknown, permission: string, requestingOrigin: string, details?: unknown) => boolean)
+      | null
+  ): void
+  setPermissionRequestHandler?(
+    handler:
+      | ((
+          wc: unknown,
+          permission: string,
+          callback: (allow: boolean) => void,
+          details?: unknown
+        ) => void)
+      | null
+  ): void
+  setDevicePermissionHandler?(handler: ((details: unknown) => boolean) | null): void
+  setDisplayMediaRequestHandler?(
+    handler:
+      | ((request: unknown, callback: (streams: Record<string, never>) => void) => void)
+      | null
+  ): void
 }
 
 export interface WindowOpenHandlerResult {
@@ -89,6 +130,11 @@ export interface OAuthPopupGuardOptions {
   fingerprint: FingerprintProfile
   /** Injectable external opener (defaults to Electron `shell.openExternal`). */
   openExternal?: (url: string) => void | Promise<void>
+  /**
+   * Injectable confirmation prompt before launching an external URL in the host browser.
+   * Defaults to a rate-limited native Electron warning dialog explaining the real-IP risk.
+   */
+  confirmExternalOpen?: (url: string) => boolean | Promise<boolean>
 }
 
 export function normalizeChromeUserAgent(userAgent: string): string {
@@ -270,6 +316,34 @@ export function isSafeExternalHttpUrl(rawUrl: string): boolean {
   }
 }
 
+/**
+ * Enforce strict default-deny web permissions on an Electron Session.
+ *
+ * Permanently blocks `geolocation`, `media`, `display-capture`, `clipboard-read`,
+ * `notifications`, `hid`/`usb`/`serial`/`midi`, `openExternal`, etc., replacing Electron's
+ * unsafe allow-all default.
+ */
+export function installSessionPermissionGuard(
+  ses: Pick<
+    SessionHeaderGuardTarget,
+    | 'setPermissionCheckHandler'
+    | 'setPermissionRequestHandler'
+    | 'setDevicePermissionHandler'
+    | 'setDisplayMediaRequestHandler'
+  >
+): void {
+  ses.setPermissionCheckHandler?.((_webContents, permission) =>
+    isAllowedAccountWebPermission(permission)
+  )
+  ses.setPermissionRequestHandler?.((_webContents, permission, callback) => {
+    callback(isAllowedAccountWebPermission(permission))
+  })
+  ses.setDevicePermissionHandler?.(() => false)
+  ses.setDisplayMediaRequestHandler?.((_request, callback) => {
+    callback({})
+  })
+}
+
 function setHeaderCaseInsensitive(
   headers: Record<string, string>,
   name: string,
@@ -285,9 +359,10 @@ function setHeaderCaseInsensitive(
 }
 
 /**
- * Install unified per-partition network guards (`onBeforeRequest` + `onBeforeSendHeaders`).
+ * Install unified per-partition network & permission guards (`permissions` + `onBeforeRequest` + `onBeforeSendHeaders`).
  *
  * Ensures:
+ * - Default-deny web permissions (`geolocation`, `media`, `clipboard-read`, `notifications`, etc. denied).
  * - Remote / cross-port localhost port-scan probes (`127.0.0.1`, `localhost`, `[::1]`, `0.0.0.0`)
  *   are cancelled before hitting local Clash/mihomo/bridge/CDP ports.
  * - Zero `Electron` brand leakage in `User-Agent` or `Sec-CH-UA*` headers (including Google OAuth).
@@ -298,6 +373,8 @@ export function installSessionHeaderGuard(
   ses: SessionHeaderGuardTarget,
   fingerprint: FingerprintProfile
 ): void {
+  installSessionPermissionGuard(ses)
+
   const ua = normalizeChromeUserAgent(fingerprint.userAgent)
   const meta = fingerprint.userAgentMetadata
   const deviceMemoryHeader = String(clampRealChromeDeviceMemory(fingerprint.deviceMemory))
@@ -362,9 +439,78 @@ export function installSessionHeaderGuard(
   })
 }
 
+const EXTERNAL_OPEN_COOLDOWN_MS = 1_500
+let externalConfirmDialogInFlight = false
+let lastExternalConfirmEndedAt = 0
+
+async function promptConfirmExternalOpen(url: string): Promise<boolean> {
+  // Prevent a hostile page from spamming modal dialogs or chaining silent external launches.
+  const now = Date.now()
+  if (externalConfirmDialogInFlight || now - lastExternalConfirmEndedAt < EXTERNAL_OPEN_COOLDOWN_MS) {
+    return false
+  }
+  if (!dialog || typeof dialog.showMessageBox !== 'function') {
+    return false
+  }
+
+  externalConfirmDialogInFlight = true
+  try {
+    const displayUrl = url.length > 260 ? `${url.slice(0, 257)}...` : url
+    const parentWindow =
+      typeof BrowserWindow?.getFocusedWindow === 'function'
+        ? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows?.()?.[0]
+        : undefined
+    const dialogOptions = {
+      type: 'warning' as const,
+      title: '在系统默认浏览器中打开外部链接？',
+      message: '隔离账号页面请求在系统默认浏览器中打开外部链接',
+      detail: `目标链接：\n${displayUrl}\n\n注意：系统默认浏览器不走当前账号的代理池与指纹隔离，直接打开可能会暴露你的本机真实 IP 或关联账号。`,
+      buttons: ['取消', '仅复制链接', '仍在系统浏览器打开'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true
+    }
+    const res = parentWindow
+      ? await dialog.showMessageBox(parentWindow, dialogOptions)
+      : await dialog.showMessageBox(dialogOptions)
+
+    if (res.response === 1) {
+      try {
+        clipboard?.writeText?.(url)
+      } catch {
+        // Ignore clipboard errors in headless environments.
+      }
+      return false
+    }
+    return res.response === 2
+  } catch {
+    return false
+  } finally {
+    externalConfirmDialogInFlight = false
+    lastExternalConfirmEndedAt = Date.now()
+  }
+}
+
+function invokeExternalOpenerSafely(
+  opener: (targetUrl: string) => void | Promise<void>,
+  url: string
+): void {
+  try {
+    const maybePromise = opener(url)
+    if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
+      ;(maybePromise as Promise<void>).catch(() => undefined)
+    }
+  } catch {
+    // Ignore shell.openExternal errors on restricted hosts.
+  }
+}
+
 /**
  * Evaluate a `setWindowOpenHandler` decision for an isolated Muse account view.
- * Exported as a pure-ish helper for direct unit testing.
+ *
+ * External URLs outside Muse & OAuth providers are NEVER opened silently in the host browser
+ * (which would bypass the account proxy and expose the user's real IP); they always require
+ * explicit confirmation first.
  */
 export function evaluatePopupOpenRequest(
   url: string,
@@ -391,13 +537,22 @@ export function evaluatePopupOpenRequest(
 
   if (isSafeExternalHttpUrl(url)) {
     const opener = options.openExternal ?? ((targetUrl: string) => shell.openExternal(targetUrl))
+    const confirmer = options.confirmExternalOpen ?? promptConfirmExternalOpen
     try {
-      const maybePromise = opener(url)
-      if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
-        ;(maybePromise as Promise<void>).catch(() => undefined)
+      const decision = confirmer(url)
+      if (decision === true) {
+        invokeExternalOpenerSafely(opener, url)
+      } else if (decision && typeof (decision as Promise<boolean>).then === 'function') {
+        void (decision as Promise<boolean>)
+          .then((approved) => {
+            if (approved) {
+              invokeExternalOpenerSafely(opener, url)
+            }
+          })
+          .catch(() => undefined)
       }
     } catch {
-      // Ignore shell.openExternal errors on restricted hosts.
+      // Fail closed: never launch host browser if confirmation fails.
     }
   }
 
