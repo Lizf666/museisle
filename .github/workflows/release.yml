@@ -7,16 +7,34 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional GitHub Release tag to publish/attach assets to (e.g. v0.1.0). Leave empty to only upload workflow artifacts.'
+        description: 'Optional GitHub Release tag to publish/attach assets to (e.g. v0.2.0). Leave empty to only upload workflow artifacts.'
         required: false
         default: ''
         type: string
+      platforms:
+        description: 'Target platforms to build (all, win-linux, mac-only)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - win-linux
+          - mac-only
+      mac_runner:
+        description: 'macOS runner label (default macos-15-intel avoids arm64 queue outages)'
+        required: false
+        default: 'macos-15-intel'
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-latest
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}-${{ inputs.release_tag || 'manual' }}
+  group: release-${{ github.ref }}-${{ inputs.release_tag || 'manual' }}-${{ inputs.platforms || 'all' }}
   cancel-in-progress: false
 
 jobs:
@@ -42,9 +60,10 @@ jobs:
       - name: Run unit tests
         run: npm test
 
-  build:
+  build-win-linux:
     name: Package (${{ matrix.name }})
     needs: verify
+    if: ${{ (inputs.platforms || 'all') != 'mac-only' }}
     strategy:
       fail-fast: false
       matrix:
@@ -55,12 +74,6 @@ jobs:
             builder_args: --win
             artifact_paths: |
               release/*.exe
-          - name: macOS arm64 & x64
-            os: macos-latest
-            platform: mac
-            builder_args: --mac
-            artifact_paths: |
-              release/*.dmg
           - name: Linux x64
             os: ubuntu-latest
             platform: linux
@@ -107,50 +120,134 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  publish:
-    name: Publish GitHub Release
-    needs: [verify, build]
-    if: >-
-      (startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '') &&
-      always() &&
-      needs.verify.result == 'success' &&
-      (needs.build.result == 'success' || needs.build.result == 'failure' || needs.build.result == 'cancelled')
+  publish-win-linux:
+    name: Publish Release (Windows & Linux)
+    needs: [verify, build-win-linux]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download all platform artifacts
+      - name: Download Windows & Linux artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: museisle-*
           path: dist-release
           merge-multiple: true
 
-      - name: Generate SHA256SUMS.txt
+      - name: Upload assets & merge SHA256SUMS.txt
         working-directory: dist-release
         shell: bash
-        run: |
-          shopt -s nullglob
-          files=(*.exe *.dmg *.AppImage *.deb)
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "No packaged installer artifacts found" >&2
-            exit 1
-          fi
-          ls -lh "${files[@]}"
-          sha256sum "${files[@]}" > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Upload assets to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
         run: |
-          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            echo "Release $TAG_NAME already exists — uploading/updating assets..."
-            gh release upload "$TAG_NAME" dist-release/* --clobber
-          else
-            echo "Creating new Release $TAG_NAME..."
-            gh release create "$TAG_NAME" dist-release/* \
-              --title "MuseIsle $TAG_NAME" \
-              --generate-notes
+          shopt -s nullglob
+          files=(*.exe *.AppImage *.deb)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No Windows/Linux artifacts found" >&2
+            exit 1
           fi
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" --title "MuseIsle $TAG_NAME" --generate-notes || true
+          fi
+          gh release download "$TAG_NAME" -p SHA256SUMS.txt -D . 2>/dev/null || true
+          sha256sum "${files[@]}" > SHA256SUMS.new
+          if [ -f SHA256SUMS.txt ]; then
+            awk 'NR==FNR{seen[$2]=1; print; next} !seen[$2]' SHA256SUMS.new SHA256SUMS.txt | sort -k2 > SHA256SUMS.merged
+            mv SHA256SUMS.merged SHA256SUMS.txt
+          else
+            sort -k2 SHA256SUMS.new > SHA256SUMS.txt
+          fi
+          rm -f SHA256SUMS.new
+          ls -lh "${files[@]}" SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$TAG_NAME" "${files[@]}" SHA256SUMS.txt --clobber
+
+  build-mac:
+    name: Package (macOS arm64 & x64)
+    needs: verify
+    if: ${{ (inputs.platforms || 'all') != 'win-linux' }}
+    runs-on: ${{ inputs.mac_runner || 'macos-15-intel' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build & Package
+        shell: bash
+        env:
+          SIGN_CSC_LINK: ${{ secrets.CSC_LINK }}
+          SIGN_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGN_CSC_LINK" ]; then
+            export CSC_LINK="$SIGN_CSC_LINK"
+            export CSC_KEY_PASSWORD="$SIGN_CSC_KEY_PASSWORD"
+            export CSC_IDENTITY_AUTO_DISCOVERY=true
+          else
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            unset CSC_LINK CSC_KEY_PASSWORD
+          fi
+          npm run build
+          npx electron-builder --config electron-builder.yml --mac --publish never
+
+      - name: Upload platform artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: museisle-mac
+          path: release/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-mac:
+    name: Publish Release (macOS)
+    needs: [verify, build-mac]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: museisle-mac
+          path: dist-release
+
+      - name: Upload assets & merge SHA256SUMS.txt
+        working-directory: dist-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+        run: |
+          shopt -s nullglob
+          files=(*.dmg)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No macOS artifacts found" >&2
+            exit 1
+          fi
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" --title "MuseIsle $TAG_NAME" --generate-notes || true
+          fi
+          gh release download "$TAG_NAME" -p SHA256SUMS.txt -D . 2>/dev/null || true
+          sha256sum "${files[@]}" > SHA256SUMS.new
+          if [ -f SHA256SUMS.txt ]; then
+            awk 'NR==FNR{seen[$2]=1; print; next} !seen[$2]' SHA256SUMS.new SHA256SUMS.txt | sort -k2 > SHA256SUMS.merged
+            mv SHA256SUMS.merged SHA256SUMS.txt
+          else
+            sort -k2 SHA256SUMS.new > SHA256SUMS.txt
+          fi
+          rm -f SHA256SUMS.new
+          ls -lh "${files[@]}" SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$TAG_NAME" "${files[@]}" SHA256SUMS.txt --clobber
