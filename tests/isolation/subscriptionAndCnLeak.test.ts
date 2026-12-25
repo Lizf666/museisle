@@ -583,5 +583,82 @@ proxies:
     // No secretless zombie coreManaged slot may remain in proxy-pool.json.
     expect(appStore.listProxySlots()).toHaveLength(0)
   })
+
+  it('preserves leading-zero & scientific-looking REALITY short-id and numeric passwords in Clash YAML', () => {
+    const yamlInput = `
+proxies:
+  - name: Reality-LeadingZero
+    type: vless
+    server: 203.0.113.10
+    port: 443
+    uuid: 11111111-1111-1111-1111-111111111111
+    tls: true
+    servername: www.microsoft.com
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+      short-id: 01234567
+  - { name: Reality-SciHex, type: vless, server: 203.0.113.11, port: 443, uuid: 11111111-1111-1111-1111-111111111111, tls: true, reality-opts: { public-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA, short-id: 12e4 } }
+  - name: Numeric-Pass-AnyTLS
+    type: anytls
+    server: 203.0.113.12
+    port: 443
+    password: 00123456789012345678
+`
+    const parsed = parseSubscriptionContent(yamlInput)
+    expect(parsed.nodes).toHaveLength(3)
+    const r1 = parsed.nodes[0]!.coreNode!['reality-opts'] as Record<string, unknown>
+    const r2 = parsed.nodes[1]!.coreNode!['reality-opts'] as Record<string, unknown>
+    expect(r1['short-id']).toBe('01234567')
+    expect(r2['short-id']).toBe('12e4')
+    expect(parsed.nodes[2]!.coreNode!.password).toBe('00123456789012345678')
+  })
+
+  it('autoAssignProxyPool prioritizes clean nodes and skips CN-leaked nodes when blockCnLeakedProxy is enabled', async () => {
+    const dir = makeTempDir()
+    const store = new AppStore(dir)
+    await store.updateSettings({
+      isolation: {
+        ...store.getSettings().isolation,
+        maxAccountsPerProxy: 1,
+        blockCnLeakedProxy: true
+      }
+    })
+    await store.addProxySlots([
+      {
+        creds: { scheme: 'socks5h', host: '203.0.113.1', port: 1080 },
+        label: 'Leaked-Node',
+        lastCnLeakStatus: 'cn_leaked',
+        lastIgCountryCode: 'CN'
+      },
+      {
+        creds: { scheme: 'socks5h', host: '203.0.113.2', port: 1080 },
+        label: 'Unchecked-Node'
+      },
+      {
+        creds: { scheme: 'socks5h', host: '203.0.113.3', port: 1080 },
+        label: 'Clean-Node',
+        lastCnLeakStatus: 'clean',
+        lastIgCountryCode: 'JP'
+      }
+    ])
+
+    const acc1 = await store.createAccount({ name: 'Acc-1', visibility: 'team' })
+    const acc2 = await store.createAccount({ name: 'Acc-2', visibility: 'team' })
+    const acc3 = await store.createAccount({ name: 'Acc-3', visibility: 'team' })
+
+    await store.autoAssignProxyPool()
+
+    const slotsById = new Map(store.listProxySlots().map((s) => [s.id, s]))
+    const a1Slot = store.getAccount(acc1.id)?.proxySlotId
+    const a2Slot = store.getAccount(acc2.id)?.proxySlotId
+    const a3Slot = store.getAccount(acc3.id)?.proxySlotId
+
+    // First account gets the verified clean slot, second gets unchecked, third stays unassigned (NOT leaked).
+    expect(a1Slot && slotsById.get(a1Slot)?.label).toBe('Clean-Node')
+    expect(a2Slot && slotsById.get(a2Slot)?.label).toBe('Unchecked-Node')
+    expect(a3Slot).toBeNull()
+  })
 })
+
 

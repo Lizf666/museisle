@@ -176,8 +176,6 @@ export function SubscriptionImportCard() {
     try {
       const picked = await api.proxies.pickSubscriptionFile()
       if (picked.canceled || !picked.content) return
-      setInputMode('raw')
-      setRawText(picked.content)
       setRawSourceLabel(picked.fileName ?? '')
       setParsing(true)
       try {
@@ -530,6 +528,17 @@ export function SubscriptionImportCard() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {selectedIds.size > 0 && selectedIds.size < preview.supportedCount && (
+                <button
+                  type="button"
+                  disabled={checking}
+                  onClick={() => void handleCheckNodes(true)}
+                  className="press inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink hover:bg-hover disabled:opacity-50"
+                >
+                  <Activity className={cn('size-3.5 text-accent-500', checking && 'animate-pulse')} />
+                  仅检测选中 ({selectedIds.size})
+                </button>
+              )}
               <button
                 type="button"
                 disabled={checking || preview.supportedCount === 0}

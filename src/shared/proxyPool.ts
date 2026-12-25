@@ -3,7 +3,7 @@
  * `quarantined` state protection, and exit-IP collision checks.
  */
 
-import type { ExitIpCollisionCheck, ProxySlotStatus } from './types'
+import type { CnLeakStatus, ExitIpCollisionCheck, ProxySlotStatus } from './types'
 
 export const MIN_ACCOUNTS_PER_PROXY = 1
 export const MAX_ACCOUNTS_PER_PROXY = 3
@@ -15,6 +15,7 @@ export interface PoolSlotLike {
   assignedAccountId?: string
   assignedAccountIds?: string[]
   lastExitIp?: string
+  lastCnLeakStatus?: CnLeakStatus
   quarantinedAt?: number
   quarantinedReason?: string
 }
@@ -29,6 +30,8 @@ export interface ExitIpRecord {
 export interface PoolAssignmentOptions {
   /** Maximum accounts permitted per proxy slot (clamped 1..3). Defaults to 1 when omitted. */
   maxAccountsPerProxy?: number
+  /** Skip slots already known to be CN-leaked (`lastCnLeakStatus === 'cn_leaked'`) when assigning new accounts. */
+  excludeCnLeaked?: boolean
 }
 
 export interface PoolAssignmentPlan<T extends PoolSlotLike> {
@@ -117,7 +120,9 @@ export function normalizePoolSlot<T extends PoolSlotLike>(slot: T): T {
  * - Existing valid assignments for live accounts in `accountIds` (or kept via `keep`) are preserved
  *   up to `maxAccountsPerProxy` per slot.
  * - Duplicate assignments for the same account across multiple slots are deduplicated (first wins).
- * - Unassigned accounts are balanced least-loaded-first (0-used slots first, then 1-used, etc.).
+ * - Unassigned accounts are balanced least-loaded-first (0-used slots first, then 1-used, etc.),
+ *   preferring verified `clean` (non-CN-leaked) slots over unchecked slots over `cn_leaked` slots.
+ * - When `excludeCnLeaked` is true, slots marked `cn_leaked` are not newly assigned.
  * - If all healthy slots have reached `maxAccountsPerProxy`, remaining accounts stay unassigned.
  */
 export function planPoolAssignment<T extends PoolSlotLike>(
@@ -127,6 +132,7 @@ export function planPoolAssignment<T extends PoolSlotLike>(
   options?: PoolAssignmentOptions
 ): PoolAssignmentPlan<T> {
   const limit = clampMaxAccountsPerProxy(options?.maxAccountsPerProxy, 1)
+  const excludeCnLeaked = Boolean(options?.excludeCnLeaked)
   const listed = new Set(accountIds)
   const held = new Map<string, T>()
 
@@ -153,18 +159,31 @@ export function planPoolAssignment<T extends PoolSlotLike>(
   })
 
   const eligibleSlots = next.filter(
-    (slot) => slot.status !== 'quarantined' && slot.status !== 'error'
+    (slot) =>
+      slot.status !== 'quarantined' &&
+      slot.status !== 'error' &&
+      (!excludeCnLeaked || slot.lastCnLeakStatus !== 'cn_leaked')
   )
+
+  const cnRank = (status?: CnLeakStatus): number => {
+    if (status === 'clean') return 0
+    if (status === 'cn_leaked') return 2
+    return 1
+  }
 
   const pickLeastLoadedSlot = (): T | undefined => {
     let best: T | undefined
+    let bestRank = Number.POSITIVE_INFINITY
     let bestLoad = limit
     for (const slot of eligibleSlots) {
       const load = slot.assignedAccountIds?.length ?? 0
-      if (load < bestLoad) {
+      if (load >= limit) continue
+      const rank = cnRank(slot.lastCnLeakStatus)
+      if (load < bestLoad || (load === bestLoad && rank < bestRank)) {
         best = slot
         bestLoad = load
-        if (bestLoad === 0) break
+        bestRank = rank
+        if (bestLoad === 0 && bestRank === 0) break
       }
     }
     return best

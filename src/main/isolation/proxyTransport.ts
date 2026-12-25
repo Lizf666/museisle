@@ -270,6 +270,31 @@ export function closeProxySocket(socket: Duplex): Promise<void> {
   })
 }
 
+/**
+ * Evict and close any cached Undici dispatcher bound to a stopped/temporary proxy URL
+ * (e.g. ephemeral `http://127.0.0.1:<port>` listeners spun up by `ProxyCoreManager`).
+ */
+export async function evictProxyDispatcher(proxyUrl: string): Promise<void> {
+  const normalized = normalizeProxyUrl(proxyUrl)
+  if (!normalized) return
+  const matching: Array<[string, ProxyDispatcher]> = []
+  for (const [key, entry] of dispatchers.entries()) {
+    if (key.startsWith(`["${normalized}"`)) {
+      matching.push([key, entry])
+    }
+  }
+  for (const [key] of matching) {
+    dispatchers.delete(key)
+  }
+  await Promise.allSettled(
+    matching.map(async ([, { dispatcher, sockets }]) => {
+      const destroyed = dispatcher.destroy()
+      const socketClosures = [...sockets].map(closeProxySocket)
+      await Promise.all([destroyed, ...socketClosures])
+    })
+  )
+}
+
 export async function closeProxyDispatchers(): Promise<void> {
   const entries = [...dispatchers.values(), ...retiredDispatchers.keys()]
   const closing = [...retiredDispatchers.values()]

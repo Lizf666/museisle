@@ -27,6 +27,7 @@ import {
 } from './isolation/accountAvatarService'
 import { LocalProxyBridgeManager } from './isolation/localProxyBridge'
 import { ProxyCoreManager } from './isolation/proxyCoreManager'
+import { closeProxyDispatchers } from './isolation/proxyTransport'
 import type { BrowserWindowLike } from './isolation/runtimeProvider'
 import { SubscriptionService } from './isolation/subscriptionService'
 import { resolveConfiguredRelayProxy } from './isolation/systemProxy'
@@ -421,6 +422,7 @@ async function bootstrap(): Promise<void> {
     await runtime.dispose().catch(() => undefined)
     await coreManager.closeAll().catch(() => undefined)
     await bridgeManager.closeAll().catch(() => undefined)
+    await closeProxyDispatchers().catch(() => undefined)
   }
 }
 

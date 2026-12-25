@@ -1055,7 +1055,13 @@ export function parseSubscriptionContent(
 
   if (looksLikeYaml) {
     try {
-      const parsed = yamlLoad(trimmed)
+      // Preserve leading zeros, scientific-looking hex (e.g. `12e4`), hex literals (`0x...`),
+      // and >16-digit numeric strings on Clash fields that MUST remain strings (like REALITY `short-id`).
+      const sanitizedYaml = trimmed.replace(
+        /(^|[\s,{])((?:short-id|password|username|obfs-password|uuid|public-key|private-key)\s*:\s*)((?:0[xXoObB][0-9a-fA-F_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?))(?=\s*(?:[,}\r\n#]|$))/gm,
+        '$1$2"$3"'
+      )
+      const parsed = yamlLoad(sanitizedYaml)
       let proxyItems: unknown[] | undefined
       if (isRecord(parsed) && Array.isArray(parsed.proxies)) {
         proxyItems = parsed.proxies

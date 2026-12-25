@@ -27,6 +27,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync
 } from 'node:fs'
 import * as net from 'node:net'
@@ -36,10 +37,18 @@ import { gunzipSync, inflateRawSync } from 'node:zlib'
 import { dump as yamlDump } from 'js-yaml'
 import { normalizeProxyUrl, parseProxyLine, unbracketProxyHost } from '@shared/proxyUrl'
 import type { ProxyCoreStatus } from '@shared/types'
-import { proxyFetch } from './proxyTransport'
+import { evictProxyDispatcher, proxyFetch } from './proxyTransport'
 import { SUPPORTED_CORE_PROTOCOLS } from './subscriptionParser'
 
 const execFileAsync = promisify(execFile)
+
+function safeUnlink(filePath: string): void {
+  try {
+    rmSync(filePath, { force: true })
+  } catch {
+    // Ignore transient Windows EBUSY/EPERM locks (e.g. Defender scanning temp config).
+  }
+}
 
 export const DEFAULT_MIHOMO_VERSION = 'v1.19.36'
 const MAX_BATCH_LISTENERS_PER_PROCESS = 40
@@ -219,6 +228,19 @@ const UDP_ONLY_PROTOCOLS = new Set(['hysteria2', 'hysteria', 'tuic', 'wireguard'
  * - Enforces `remote-dns-resolve: true` + tunnel DNS for `openvpn` and `wireguard` to block ISP DNS leaks/poisoning.
  * - Optionally chains compatible nodes through `__museisle_relay__`.
  */
+const MIHOMO_STRING_FIELDS = [
+  'password',
+  'username',
+  'obfs-password',
+  'uuid',
+  'sni',
+  'servername',
+  'cipher',
+  'flow',
+  'public-key',
+  'private-key'
+] as const
+
 export function prepareMihomoProxyEntry(
   rawNode: Record<string, unknown>,
   internalName: string,
@@ -228,6 +250,27 @@ export function prepareMihomoProxyEntry(
     ...rawNode,
     name: internalName
   }
+
+  for (const field of MIHOMO_STRING_FIELDS) {
+    if (typeof copy[field] === 'number') {
+      copy[field] = String(copy[field])
+    }
+  }
+  if (
+    copy['reality-opts'] &&
+    typeof copy['reality-opts'] === 'object' &&
+    !Array.isArray(copy['reality-opts'])
+  ) {
+    const reality = { ...(copy['reality-opts'] as Record<string, unknown>) }
+    if (typeof reality['short-id'] === 'number') {
+      reality['short-id'] = String(reality['short-id'])
+    }
+    if (typeof reality['public-key'] === 'number') {
+      reality['public-key'] = String(reality['public-key'])
+    }
+    copy['reality-opts'] = reality
+  }
+
   const type = typeof copy.type === 'string' ? copy.type.toLowerCase() : ''
 
   // Ensure IP-layer tunnels (OpenVPN / WireGuard) resolve target domains inside the tunnel.
@@ -409,7 +452,7 @@ export class ProxyCoreManager {
   private readonly pendingStarts = new Map<string, Promise<SlotTunnelHandle>>()
   private readonly slotGenerations = new Map<string, number>()
   private readonly tempChildren = new Set<ChildProcess>()
-  private cachedVersion: { binaryPath: string; version: string } | undefined
+  private cachedVersion: { binaryPath: string; stamp: string; version: string } | undefined
   private inflightDownload: Promise<ProxyCoreStatus> | undefined
 
   constructor(opts: ProxyCoreManagerOptions) {
@@ -440,7 +483,7 @@ export class ProxyCoreManager {
       if (!existsSync(this.runtimeDir)) return
       for (const file of readdirSync(this.runtimeDir)) {
         if (file.endsWith('.yaml') || file.endsWith('.yml')) {
-          rmSync(join(this.runtimeDir, file), { force: true })
+          safeUnlink(join(this.runtimeDir, file))
         }
       }
     } catch {
@@ -486,7 +529,18 @@ export class ProxyCoreManager {
   }
 
   private async readBinaryVersion(binaryPath: string): Promise<string | undefined> {
-    if (this.cachedVersion && this.cachedVersion.binaryPath === binaryPath) {
+    let stamp = ''
+    try {
+      const st = statSync(binaryPath)
+      stamp = `${st.size}:${Math.trunc(st.mtimeMs)}`
+    } catch {
+      return undefined
+    }
+    if (
+      this.cachedVersion &&
+      this.cachedVersion.binaryPath === binaryPath &&
+      this.cachedVersion.stamp === stamp
+    ) {
       return this.cachedVersion.version
     }
     try {
@@ -495,7 +549,7 @@ export class ProxyCoreManager {
       const match = /v\d+\.\d+\.\d+[^\s]*/i.exec(output)
       const version = match?.[0] ?? output.trim().split(/\r?\n/)[0]?.slice(0, 64)
       if (version) {
-        this.cachedVersion = { binaryPath, version }
+        this.cachedVersion = { binaryPath, stamp, version }
       }
       return version
     } catch {
@@ -607,7 +661,7 @@ export class ProxyCoreManager {
       }
       return status
     } catch (err) {
-      rmSync(tempPath, { force: true })
+      safeUnlink(tempPath)
       return {
         available: false,
         engine: 'mihomo',
@@ -670,11 +724,7 @@ export class ProxyCoreManager {
           child.off('exit', onEarlyExit)
           // mihomo reads and closes `-f configPath` completely before binding listeners;
           // unlink immediately so decrypted proxy secrets do not linger on disk.
-          try {
-            rmSync(configPath, { force: true })
-          } catch {
-            // Fallback cleanup remains wired on exit/stop.
-          }
+          safeUnlink(configPath)
           return { child, configPath, stderrRef }
         }
         await new Promise((r) => setTimeout(r, LISTENER_POLL_INTERVAL_MS))
@@ -687,7 +737,7 @@ export class ProxyCoreManager {
     } catch (err) {
       child.off('exit', onEarlyExit)
       await terminateChildProcess(child)
-      rmSync(configPath, { force: true })
+      safeUnlink(configPath)
       throw err
     }
   }
@@ -772,7 +822,8 @@ export class ProxyCoreManager {
       previous.stopping = true
       this.slotTunnels.delete(slotId)
       await terminateChildProcess(previous.child)
-      rmSync(previous.configPath, { force: true })
+      await evictProxyDispatcher(previous.localUrl).catch(() => undefined)
+      safeUnlink(previous.configPath)
     }
 
     const binaryPath = await this.requireBinaryPath()
@@ -799,7 +850,7 @@ export class ProxyCoreManager {
     // If stopSlotTunnel() or closeAll() ran while mihomo was starting, terminate immediately.
     if (this.slotGenerations.get(slotId) !== startGen) {
       await terminateChildProcess(child)
-      rmSync(configPath, { force: true })
+      safeUnlink(configPath)
       throw new Error(`Proxy core tunnel startup cancelled for slot ${slotId}`)
     }
 
@@ -815,7 +866,8 @@ export class ProxyCoreManager {
     }
 
     child.once('exit', (code, signal) => {
-      rmSync(configPath, { force: true })
+      safeUnlink(configPath)
+      void evictProxyDispatcher(record.localUrl).catch(() => undefined)
       if (this.slotTunnels.get(slotId) === record) {
         this.slotTunnels.delete(slotId)
       }
@@ -850,7 +902,8 @@ export class ProxyCoreManager {
       active.stopping = true
       this.slotTunnels.delete(slotId)
       await terminateChildProcess(active.child)
-      rmSync(active.configPath, { force: true })
+      await evictProxyDispatcher(active.localUrl).catch(() => undefined)
+      safeUnlink(active.configPath)
     }
     if (inflight) {
       await inflight.catch(() => undefined)
@@ -859,7 +912,8 @@ export class ProxyCoreManager {
         afterInflight.stopping = true
         this.slotTunnels.delete(slotId)
         await terminateChildProcess(afterInflight.child)
-        rmSync(afterInflight.configPath, { force: true })
+        await evictProxyDispatcher(afterInflight.localUrl).catch(() => undefined)
+        safeUnlink(afterInflight.configPath)
       }
     }
   }
@@ -907,13 +961,14 @@ export class ProxyCoreManager {
 
       return await fn(localUrlByKey)
     } finally {
-      await Promise.allSettled(
-        spawned.map(async ({ child, configPath }) => {
+      await Promise.allSettled([
+        ...Array.from(localUrlByKey.values()).map((url) => evictProxyDispatcher(url)),
+        ...spawned.map(async ({ child, configPath }) => {
           this.tempChildren.delete(child)
           await terminateChildProcess(child)
-          rmSync(configPath, { force: true })
+          safeUnlink(configPath)
         })
-      )
+      ])
     }
   }
 

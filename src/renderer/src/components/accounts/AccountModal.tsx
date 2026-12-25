@@ -103,10 +103,15 @@ export function AccountModal() {
       const assignedIds = getSlotAssignedAccountIds(slot)
       return assignedIds.length < maxAccountsPerProxy
     })
+    const cnRank = (status?: ProxySlot['lastCnLeakStatus']) =>
+      status === 'clean' ? 0 : status === 'cn_leaked' ? 2 : 1
     return [...filtered].sort((a, b) => {
       const aIsCurrent = editingAccount?.proxySlotId === a.id ? 0 : 1
       const bIsCurrent = editingAccount?.proxySlotId === b.id ? 0 : 1
       if (aIsCurrent !== bIsCurrent) return aIsCurrent - bIsCurrent
+      const aCn = cnRank(a.lastCnLeakStatus)
+      const bCn = cnRank(b.lastCnLeakStatus)
+      if (aCn !== bCn) return aCn - bCn
       const aCount = getSlotAssignedAccountIds(a).length
       const bCount = getSlotAssignedAccountIds(b).length
       if (aCount !== bCount) return aCount - bCount

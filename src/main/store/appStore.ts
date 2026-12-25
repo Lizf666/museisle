@@ -1064,9 +1064,10 @@ export class AppStore {
         .filter((a) => a.health !== 'quarantined' && a.health !== 'banned')
         .map((a) => a.id)
 
-      const maxAccountsPerProxy = this.getSettings().isolation.maxAccountsPerProxy
+      const isolation = this.getSettings().isolation
       const plan = planPoolAssignment(this.listProxySlots(), activeAccountIds, undefined, {
-        maxAccountsPerProxy
+        maxAccountsPerProxy: isolation.maxAccountsPerProxy,
+        excludeCnLeaked: Boolean(isolation.blockCnLeakedProxy)
       })
       writeJsonAtomic(this.proxyPoolPath, plan.pool)
 
