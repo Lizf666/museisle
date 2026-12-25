@@ -4,10 +4,10 @@
   "private": true,
   "description": "MuseIsle — Muse-only, anti-chain-ban multi-account isolated desktop workstation",
   "author": "MuseIsle Contributors <noreply@github.com>",
-  "homepage": "https://github.com/Yu-jq/museisle",
+  "homepage": "https://github.com/Lizf666/museisle",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Yu-jq/museisle.git"
+    "url": "https://github.com/Lizf666/museisle.git"
   },
   "main": "./out/main/index.js",
   "license": "MIT",
