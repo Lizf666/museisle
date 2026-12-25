@@ -137,6 +137,15 @@ export function SettingsView() {
   const [chainCoreThroughRelay, setChainCoreThroughRelay] = useState(
     Boolean(settings.isolation.chainCoreThroughRelay)
   )
+  const [bypassHostTun, setBypassHostTun] = useState(
+    settings.isolation.bypassHostTun !== false
+  )
+  const [bypassTunInterface, setBypassTunInterface] = useState(
+    settings.isolation.bypassTunInterface ?? ''
+  )
+  const [detectedPhysicalInterface, setDetectedPhysicalInterface] = useState<string | undefined>(
+    undefined
+  )
   const [proxyCoreBinaryPath, setProxyCoreBinaryPath] = useState(
     settings.isolation.proxyCoreBinaryPath ?? ''
   )
@@ -181,6 +190,8 @@ export function SettingsView() {
     setRelayProxyEnabled(Boolean(settings.isolation.relayProxyEnabled))
     setRelayProxyUrl(settings.isolation.relayProxyUrl ?? '')
     setChainCoreThroughRelay(Boolean(settings.isolation.chainCoreThroughRelay))
+    setBypassHostTun(settings.isolation.bypassHostTun !== false)
+    setBypassTunInterface(settings.isolation.bypassTunInterface ?? '')
     setProxyCoreBinaryPath(settings.isolation.proxyCoreBinaryPath ?? '')
     setMcpPort(settings.mcp.port)
     setRoutingPolicy(settings.mcp.routingPolicy)
@@ -190,6 +201,16 @@ export function SettingsView() {
     setManualObserverMode(settings.memory.manualObserverMode)
     setAutoDailySummary(settings.memory.autoDailySummary)
   }, [settings])
+
+  useEffect(() => {
+    if (settingsTab !== 'proxies') return
+    const api = getMuseIsleApi()
+    if (!api) return
+    void api.proxies
+      .getCoreStatus()
+      .then((res) => setDetectedPhysicalInterface(res.detectedPhysicalInterface))
+      .catch(() => undefined)
+  }, [settingsTab])
 
   useEffect(() => {
     if (settingsTab !== 'mcp') return
@@ -307,6 +328,8 @@ export function SettingsView() {
       relayProxyEnabled,
       relayProxyUrl: relayProxyUrl.trim(),
       chainCoreThroughRelay,
+      bypassHostTun,
+      bypassTunInterface: bypassTunInterface.trim(),
       proxyCoreBinaryPath: proxyCoreBinaryPath.trim()
     }
   }
@@ -388,12 +411,16 @@ export function SettingsView() {
         draft.maxAccountsPerProxy === 0
           ? '单 IP/代理不限号数'
           : `单代理上限 ${draft.maxAccountsPerProxy} 账号`
+      const tunDesc =
+        draft.relayProxyEnabled && draft.chainCoreThroughRelay
+          ? '内置核心走前置中转'
+          : draft.bypassHostTun
+            ? `绕过宿主机 TUN (${draft.bypassTunInterface || detectedPhysicalInterface || '自动'})`
+            : '未开启绕过宿主机 TUN'
       pushToast({
         tone: 'success',
-        title: '前置中转与代理复用策略已保存',
-        detail: draft.relayProxyEnabled
-          ? `中转已启用 (${draft.relayProxyUrl}) · ${capDesc}`
-          : `中转已关闭 · ${capDesc}`
+        title: '代理出站与复用策略已保存',
+        detail: `${tunDesc} · ${capDesc}`
       })
     } catch (err) {
       pushToast({
@@ -925,6 +952,52 @@ export function SettingsView() {
                   </div>
                 </div>
 
+                {/* Host TUN Bypass (Physical NIC Binding) */}
+                <div className="space-y-2.5 rounded-xl border border-accent-500/25 bg-main p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex cursor-pointer items-center gap-2 text-[12.5px] font-medium text-ink">
+                      <input
+                        type="checkbox"
+                        checked={bypassHostTun}
+                        onChange={(e) => setBypassHostTun(e.target.checked)}
+                        className="accent-accent-600"
+                      />
+                      自动绕过宿主机 TUN（默认开启 · 物理网卡直出）
+                    </label>
+                    <span className="rounded-full border border-line-strong bg-surface px-2.5 py-0.5 font-mono text-[11px] text-ink-secondary">
+                      {detectedPhysicalInterface
+                        ? `自动识别网卡：${detectedPhysicalInterface}`
+                        : '未识别到物理网卡'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="shrink-0 text-[11.5px] text-ink-secondary">
+                      指定出站网卡（可选）：
+                    </span>
+                    <input
+                      value={bypassTunInterface}
+                      onChange={(e) => setBypassTunInterface(e.target.value)}
+                      disabled={!bypassHostTun || (relayProxyEnabled && chainCoreThroughRelay)}
+                      placeholder={
+                        detectedPhysicalInterface
+                          ? `留空自动使用 ${detectedPhysicalInterface}（Mac 如 en0 / Win 如 WLAN / Linux 如 eth0）`
+                          : '留空自动识别，或手动填写如 en0 / WLAN / Ethernet / eth0'
+                      }
+                      className="min-w-0 flex-1 rounded-xl border border-line-strong bg-surface px-3 py-1.5 font-mono text-[12px] text-ink placeholder:text-ink-faint focus:border-accent-500 disabled:opacity-55"
+                    />
+                  </div>
+
+                  <p className="text-[11px] leading-4 text-ink-muted">
+                    开启后，内置 Mihomo 核心与远端代理槽位会将出站 Socket 与 DoH 解析直接绑定到物理网卡（如 Mac 的{' '}
+                    <code className="font-mono">en0</code> / Windows 的 <code className="font-mono">WLAN</code>），
+                    自动绕过宿主机 Clash Verge / Surge / Mihomo 的系统代理与 TUN 虚拟网卡，避免双重代理、Fake-IP 劫持与串 IP。
+                    {relayProxyEnabled && chainCoreThroughRelay
+                      ? '（当前已勾选「内置核心走前置中转」，此时自动让位于本地中转链路。）'
+                      : ''}
+                  </p>
+                </div>
+
                 {/* Mainland Upstream Relay Proxy */}
                 <div className="space-y-2.5 rounded-xl border border-line bg-main p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -968,8 +1041,8 @@ export function SettingsView() {
                   </label>
 
                   <p className="text-[11px] leading-4 text-ink-muted">
-                    流量路径：Muse 隔离容器 → 本机回环桥接 →（可选前置中转 / 内置 Mihomo 核心）→ 账号专属节点 → muse.ai。
-                    内置核心已自动使用 DoH 解析节点域名以避开 DNS 污染与本机 Fake-IP；若电脑同时开启了 Clash Verge / TUN 模式，建议勾选上方「内置核心走前置中转」以避免双重代理劫持。启用后若地址不可用，将严格触发 Fail-Closed 断网保护，绝不静默直连。
+                    流量路径：Muse 隔离容器 → 本机回环桥接 → 内置 Mihomo 核心（默认绑定物理网卡绕过宿主机 TUN，或经可选前置中转）→ 账号专属节点 → muse.ai。
+                    仅当节点本身在大陆直连不通、必须先过本机梯子前置中转时才需要开启此项；启用后若地址不可用，将严格触发 Fail-Closed 断网保护，绝不静默直连。
                   </p>
 
                   {systemProxyHint && (
@@ -987,7 +1060,7 @@ export function SettingsView() {
                     className="press inline-flex items-center gap-1.5 rounded-xl bg-accent-600 px-4 py-1.5 text-[12.5px] font-medium text-accent-fg hover:bg-accent-700 disabled:opacity-50"
                   >
                     <Save className="size-3.5" />
-                    {savingRelay ? '保存中…' : '保存中转与复用策略'}
+                    {savingRelay ? '保存中…' : '保存出站与复用策略'}
                   </button>
                 </div>
               </div>

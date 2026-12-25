@@ -120,7 +120,12 @@ function buildManagedProxyKey(
   slot?: ProxySlot,
   isolation?: Pick<
     IsolationSettings,
-    'relayProxyEnabled' | 'relayProxyUrl' | 'chainCoreThroughRelay' | 'blockCnLeakedProxy'
+    | 'relayProxyEnabled'
+    | 'relayProxyUrl'
+    | 'chainCoreThroughRelay'
+    | 'blockCnLeakedProxy'
+    | 'bypassHostTun'
+    | 'bypassTunInterface'
   >
 ): string {
   const slotSig = slot
@@ -130,7 +135,11 @@ function buildManagedProxyKey(
     ? `1:${isolation.relayProxyUrl?.trim() ?? ''}:${isolation.chainCoreThroughRelay ? '1' : '0'}`
     : '0'
   const cnSig = isolation?.blockCnLeakedProxy ? '1' : '0'
-  return `${account.proxySlotId ?? ''}|${account.strictProxyOnly ? '1' : '0'}|${slotSig}|${relaySig}|${cnSig}`
+  const tunSig =
+    isolation?.bypassHostTun === false
+      ? '0'
+      : `1:${isolation?.bypassTunInterface?.trim() ?? ''}`
+  return `${account.proxySlotId ?? ''}|${account.strictProxyOnly ? '1' : '0'}|${slotSig}|${relaySig}|${cnSig}|${tunSig}`
 }
 
 interface AccountRuntimeState {

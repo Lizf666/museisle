@@ -1,10 +1,19 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import * as http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import { load as yamlLoad } from 'js-yaml'
+import {
+  isNonRoutableOrFakeIpv4,
+  isVirtualOrTunInterfaceName,
+  parseLinuxDefaultRouteInterfaces,
+  parseMacOsNetstatDefaultInterfaces,
+  parseWindowsDefaultRouteLocalIps,
+  resolveOutboundBypassInterface
+} from '../../src/main/isolation/networkInterface'
 import {
   buildMihomoConfigYaml,
   DEFAULT_MIHOMO_VERSION,
@@ -23,9 +32,11 @@ import {
   probeProxyUrl,
   verifyAccountEgress
 } from '../../src/main/isolation/proxyHealthCheck'
+import { directFetchWithDoH, resolveIpv4ViaDirectDoH } from '../../src/main/isolation/proxyTransport'
 import {
   computeCoreNodeFingerprint,
   INTERNAL_DIALER_CHAIN_KEY,
+  isLikelySubscriptionHttpUrl,
   parseOvpnContent,
   parseSubscriptionContent
 } from '../../src/main/isolation/subscriptionParser'
@@ -913,5 +924,307 @@ proxy-groups:
     expect(fpBase).not.toBe(fpDiffDialer)
   })
 })
+
+describe('Host TUN bypass, physical NIC detection, and resilient subscription fetching', () => {
+  it('detects physical NICs across macOS/Linux/Windows routing tables while filtering out TUN/Fake-IP adapters', async () => {
+    expect(isVirtualOrTunInterfaceName('utun4')).toBe(true)
+    expect(isVirtualOrTunInterfaceName('Meta')).toBe(true)
+    expect(isVirtualOrTunInterfaceName('Clash')).toBe(true)
+    expect(isVirtualOrTunInterfaceName('Tailscale')).toBe(true)
+    expect(isVirtualOrTunInterfaceName('vEthernet (WSL)')).toBe(true)
+    expect(isVirtualOrTunInterfaceName('en0')).toBe(false)
+    expect(isVirtualOrTunInterfaceName('WLAN')).toBe(false)
+    expect(isVirtualOrTunInterfaceName('eth0')).toBe(false)
+
+    expect(isNonRoutableOrFakeIpv4('198.18.0.1')).toBe(true)
+    expect(isNonRoutableOrFakeIpv4('198.19.255.254')).toBe(true)
+    expect(isNonRoutableOrFakeIpv4('127.0.0.1')).toBe(true)
+    expect(isNonRoutableOrFakeIpv4('169.254.10.2')).toBe(true)
+    expect(isNonRoutableOrFakeIpv4('192.168.1.50')).toBe(false)
+    expect(isNonRoutableOrFakeIpv4('203.0.113.10')).toBe(false)
+
+    // macOS netstat with Clash Verge TUN hijacking `0/1` & `128.0/1` + Fake-IP gateway on utun4,
+    // while real physical default route remains on `en0`.
+    const macNetstat = `
+Routing tables
+Internet:
+Destination        Gateway            Flags               Netif Expire
+0/1                198.18.0.1         UGScg               utun4
+default            192.168.50.1       UGScg                 en0
+default            link#22            UCSIg               utun4
+128.0/1            198.18.0.1         UGSc                utun4
+`
+    expect(parseMacOsNetstatDefaultInterfaces(macNetstat)).toEqual(['en0'])
+
+    const linuxIpRoute = `
+default dev Meta scope link
+default via 192.168.1.1 dev eth0 proto dhcp metric 100
+default via 10.0.0.1 dev wlan0 metric 600
+`
+    expect(parseLinuxDefaultRouteInterfaces(linuxIpRoute)).toEqual(['eth0', 'wlan0'])
+
+    const winRoutePrint = `
+IPv4 Route Table
+===========================================================================
+Active Routes:
+Network Destination        Netmask          Gateway       Interface  Metric
+          0.0.0.0          0.0.0.0      198.18.0.1      198.18.0.2       1
+          0.0.0.0          0.0.0.0     192.168.1.1    192.168.1.88      35
+          0.0.0.0          0.0.0.0     192.168.2.1    192.168.2.10      50
+`
+    expect(parseWindowsDefaultRouteLocalIps(winRoutePrint)).toEqual(['192.168.1.88', '192.168.2.10'])
+
+    // resolveOutboundBypassInterface respects disabled flag, relay override, and manual override.
+    expect(
+      await resolveOutboundBypassInterface({ bypassHostTun: false, bypassTunInterface: 'en0' })
+    ).toBeUndefined()
+    expect(
+      await resolveOutboundBypassInterface({
+        bypassHostTun: true,
+        bypassTunInterface: 'en0',
+        chainThroughRelay: true
+      })
+    ).toBeUndefined()
+    expect(
+      await resolveOutboundBypassInterface({
+        bypassHostTun: true,
+        bypassTunInterface: 'en0',
+        chainThroughRelay: false
+      })
+    ).toBe('en0')
+  })
+
+  it('emits top-level interface-name in Mihomo YAML when bypassing TUN, omits under relay, and avoids breaking loopback proxies', () => {
+    const remoteNode = {
+      name: 'JP-Test',
+      type: 'anytls',
+      server: 'jp.example.test',
+      port: 443,
+      password: 'pw'
+    }
+    const localNode = {
+      name: 'Local-HTTP',
+      type: 'http',
+      server: '127.0.0.1',
+      port: 8080
+    }
+
+    // 1. Remote node + outboundInterface -> top-level `interface-name: en0` (binds both sockets & DoH)
+    const directDoc = yamlLoad(
+      buildMihomoConfigYaml([{ key: 'k1', port: 32001, node: remoteNode }], {
+        outboundInterface: 'en0'
+      })
+    ) as Record<string, unknown>
+    expect(directDoc['interface-name']).toBe('en0')
+
+    // 2. Chained through local relay -> NO `interface-name` (would break 127.0.0.1 relay dial)
+    const relayDoc = yamlLoad(
+      buildMihomoConfigYaml([{ key: 'k1', port: 32001, node: remoteNode }], {
+        outboundInterface: 'en0',
+        chainThroughRelay: true,
+        relayProxyUrl: 'http://127.0.0.1:7890'
+      })
+    ) as Record<string, unknown>
+    expect(relayDoc['interface-name']).toBeUndefined()
+
+    // 3. Mixed batch with loopback proxy -> omit top-level, attach per-proxy only on remote proxies
+    const mixedDoc = yamlLoad(
+      buildMihomoConfigYaml(
+        [
+          { key: 'k1', port: 32001, node: remoteNode },
+          { key: 'k2', port: 32002, node: localNode }
+        ],
+        { outboundInterface: 'en0' }
+      )
+    ) as { 'interface-name'?: string; proxies: Array<Record<string, unknown>> }
+    expect(mixedDoc['interface-name']).toBeUndefined()
+    expect(mixedDoc.proxies.find((p) => p.server === 'jp.example.test')?.['interface-name']).toBe(
+      'en0'
+    )
+    expect(mixedDoc.proxies.find((p) => p.server === '127.0.0.1')?.['interface-name']).toBeUndefined()
+  })
+
+  it('rejects subscription URLs in URI-list parser and auto-fetches single subscription URL pasted into rawContent', async () => {
+    expect(isLikelySubscriptionHttpUrl('https://sub.example.test/sub-123.yaml')).toBe(true)
+    expect(isLikelySubscriptionHttpUrl('https://sub.example.test/?token=abc')).toBe(true)
+    expect(isLikelySubscriptionHttpUrl('http://127.0.0.1:7890')).toBe(false)
+    expect(isLikelySubscriptionHttpUrl('https://user:pass@proxy.example.test:8443/')).toBe(false)
+    expect(isLikelySubscriptionHttpUrl('https://proxy.example.test:8443')).toBe(false)
+
+    // Direct parser must NOT turn a subscription URL into a fake HTTPS-host:443 node.
+    const parsedDirect = parseSubscriptionContent('https://sub.example.test/sub-123.yaml')
+    expect(parsedDirect.nodes).toHaveLength(0)
+    expect(parsedDirect.warnings.some((w) => w.includes('订阅链接'))).toBe(true)
+
+    // SubscriptionService.preview() auto-fetches a single pasted URL in `rawContent`.
+    const dir = makeTempDir()
+    const appStore = new AppStore(dir)
+    const secretStore = makeMemorySecretStore(dir)
+    const coreManager = new ProxyCoreManager({ userDataDir: dir })
+
+    const sampleYaml = `
+proxies:
+  - name: Auto-Fetched-Node
+    type: anytls
+    server: node.example.test
+    port: 443
+    password: secret
+`
+    const fetchedUrls: string[] = []
+    const svc = new SubscriptionService({
+      appStore,
+      secretStore,
+      coreManager,
+      fetchImpl: async (_proxy, url) => {
+        fetchedUrls.push(url)
+        return new Response(sampleYaml, { status: 200 })
+      }
+    })
+
+    const preview = await svc.preview({
+      rawContent: '  https://sub.example.test/sub-123.yaml  '
+    })
+    expect(fetchedUrls).toEqual(['https://sub.example.test/sub-123.yaml'])
+    expect(preview.sourceType).toBe('url')
+    expect(preview.totalParsed).toBe(1)
+    expect(preview.nodes[0]?.name).toBe('Auto-Fetched-Node')
+  })
+
+  it('recovers from net::ERR_NAME_NOT_RESOLVED via DoH and local proxy fallbacks while keeping explicit proxy fail-closed', async () => {
+    const dir = makeTempDir()
+    const appStore = new AppStore(dir)
+    const secretStore = makeMemorySecretStore(dir)
+    const coreManager = new ProxyCoreManager({ userDataDir: dir })
+
+    const validYaml = `
+proxies:
+  - name: Recovered-Node
+    type: vless
+    server: 203.0.113.55
+    port: 443
+    uuid: 11111111-1111-1111-1111-111111111111
+`
+    // Case 1: Stage 1 (Electron net.fetch) & Stage 2 (directFetch) fail with DNS error; Stage 3 (DoH) succeeds.
+    const stagesHit: string[] = []
+    const svcDoh = new SubscriptionService({
+      appStore,
+      secretStore,
+      coreManager,
+      fetchImpl: async () => {
+        stagesHit.push('stage1-system')
+        throw new Error('net::ERR_NAME_NOT_RESOLVED')
+      },
+      fallbackResolvers: {
+        directFetch: async () => {
+          stagesHit.push('stage2-direct')
+          throw new Error('getaddrinfo ENOTFOUND sub.example.test')
+        },
+        dohFetch: async () => {
+          stagesHit.push('stage3-doh')
+          return new Response(validYaml, { status: 200 })
+        },
+        detectSystemProxy: async () => undefined,
+        probeLocalProxyUrls: async () => []
+      }
+    })
+
+    const dohRes = await svcDoh.preview({ url: 'https://sub.example.test/sub.yaml' })
+    expect(stagesHit).toEqual(['stage1-system', 'stage2-direct', 'stage3-doh'])
+    expect(dohRes.nodes[0]?.name).toBe('Recovered-Node')
+
+    // Case 2: All direct + DoH fail (e.g. blocked domain in TUN-only mode), Stage 5 local Clash port succeeds.
+    const proxyCalls: Array<string | undefined> = []
+    const svcLocalPort = new SubscriptionService({
+      appStore,
+      secretStore,
+      coreManager,
+      fetchImpl: async (proxyUrl) => {
+        proxyCalls.push(proxyUrl)
+        if (proxyUrl === 'http://127.0.0.1:7897') {
+          return new Response(validYaml, { status: 200 })
+        }
+        throw new Error('net::ERR_NAME_NOT_RESOLVED')
+      },
+      fallbackResolvers: {
+        directFetch: async () => {
+          throw new Error('fetch failed')
+        },
+        dohFetch: async () => {
+          throw new Error('ECONNRESET')
+        },
+        detectSystemProxy: async () => undefined,
+        probeLocalProxyUrls: async () => ['http://127.0.0.1:7897']
+      }
+    })
+    const localRes = await svcLocalPort.preview({ url: 'https://blocked.example.test/sub.yaml' })
+    expect(proxyCalls).toEqual([undefined, 'http://127.0.0.1:7897'])
+    expect(localRes.nodes[0]?.name).toBe('Recovered-Node')
+
+    // Case 3: Explicit fetchProxyUrl is strictly fail-closed (never invokes direct/DoH/local fallbacks).
+    let fallbackCalled = false
+    const svcExplicit = new SubscriptionService({
+      appStore,
+      secretStore,
+      coreManager,
+      fetchImpl: async () => {
+        throw new Error('ECONNREFUSED')
+      },
+      fallbackResolvers: {
+        directFetch: async () => {
+          fallbackCalled = true
+          return new Response(validYaml, { status: 200 })
+        },
+        dohFetch: async () => {
+          fallbackCalled = true
+          return new Response(validYaml, { status: 200 })
+        }
+      }
+    })
+    await expect(
+      svcExplicit.preview({
+        url: 'https://sub.example.test/sub.yaml',
+        fetchProxyUrl: 'http://127.0.0.1:19999'
+      })
+    ).rejects.toThrow(/ECONNREFUSED/)
+    expect(fallbackCalled).toBe(false)
+  })
+
+  it('resolveIpv4ViaDirectDoH filters Fake-IP 198.18.x.x and directFetchWithDoH preserves original Host header', async () => {
+    // Reject Fake-IP answers from poisoned/TUN DNS and keep only clean public IPv4.
+    const ips = await resolveIpv4ViaDirectDoH('sub.example.test', 2_000, async () =>
+      new Response(
+        JSON.stringify({
+          Status: 0,
+          Answer: [
+            { type: 1, data: '198.18.0.42' },
+            { type: 1, data: '203.0.113.77' }
+          ]
+        }),
+        { status: 200 }
+      )
+    )
+    expect(ips).toEqual(['203.0.113.77'])
+
+    // Verify directFetchWithDoH connects to resolved IP while keeping original Host header.
+    const srv = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' })
+      res.end(`host=${req.headers.host}`)
+    })
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()))
+    const addr = srv.address() as { port: number }
+    try {
+      const res = await directFetchWithDoH(
+        `http://nonexistent.example.invalid:${addr.port}/sub.yaml`,
+        { method: 'GET' },
+        { resolveIps: async () => ['127.0.0.1'] }
+      )
+      expect(res.status).toBe(200)
+      expect(await res.text()).toBe(`host=nonexistent.example.invalid:${addr.port}`)
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()))
+    }
+  })
+})
+
 
 

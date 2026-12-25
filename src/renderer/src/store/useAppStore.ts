@@ -64,7 +64,9 @@ const DEFAULT_SETTINGS: AppSettings = {
     checkCnLeakOnProbe: true,
     blockCnLeakedProxy: false,
     chainCoreThroughRelay: false,
-    proxyCoreBinaryPath: ''
+    proxyCoreBinaryPath: '',
+    bypassHostTun: true,
+    bypassTunInterface: ''
   },
   memory: {
     manualObserverMode: 'off',

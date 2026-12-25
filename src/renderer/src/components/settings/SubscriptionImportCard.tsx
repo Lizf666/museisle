@@ -46,6 +46,11 @@ export function SubscriptionImportCard() {
   const refreshProxies = useAppStore((s) => s.refreshProxies)
   const pushToast = useAppStore((s) => s.pushToast)
   const customCoreBinaryPath = useAppStore((s) => s.settings.isolation.proxyCoreBinaryPath ?? '')
+  const bypassHostTun = useAppStore((s) => s.settings.isolation.bypassHostTun !== false)
+  const bypassTunInterface = useAppStore((s) => s.settings.isolation.bypassTunInterface ?? '')
+  const chainCoreThroughRelay = useAppStore(
+    (s) => Boolean(s.settings.isolation.relayProxyEnabled && s.settings.isolation.chainCoreThroughRelay)
+  )
 
   const [coreStatus, setCoreStatus] = useState<ProxyCoreStatus | null>(null)
   const [loadingCore, setLoadingCore] = useState(false)
@@ -53,6 +58,7 @@ export function SubscriptionImportCard() {
 
   const [inputMode, setInputMode] = useState<'url' | 'raw'>('url')
   const [subUrl, setSubUrl] = useState('')
+  const [subFetchProxy, setSubFetchProxy] = useState('')
   const [rawText, setRawText] = useState('')
   const [rawSourceLabel, setRawSourceLabel] = useState('')
 
@@ -136,7 +142,10 @@ export function SubscriptionImportCard() {
     if (!api || !subUrl.trim()) return
     setParsing(true)
     try {
-      const res = await api.proxies.previewSubscription({ url: subUrl.trim() })
+      const res = await api.proxies.previewSubscription({
+        url: subUrl.trim(),
+        fetchProxyUrl: subFetchProxy.trim() || undefined
+      })
       applyPreview(res)
     } catch (err) {
       pushToast({
@@ -156,7 +165,8 @@ export function SubscriptionImportCard() {
     try {
       const res = await api.proxies.previewSubscription({
         rawContent: rawText,
-        sourceLabel: rawSourceLabel.trim() || undefined
+        sourceLabel: rawSourceLabel.trim() || undefined,
+        fetchProxyUrl: subFetchProxy.trim() || undefined
       })
       applyPreview(res)
     } catch (err) {
@@ -374,7 +384,17 @@ export function SubscriptionImportCard() {
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {bypassHostTun &&
+            !chainCoreThroughRelay &&
+            (bypassTunInterface.trim() || coreStatus?.detectedPhysicalInterface) && (
+              <span
+                title="内置代理核心已绑定至物理网卡直出，自动绕过宿主机 Clash/Surge TUN"
+                className="inline-flex items-center gap-1 rounded-full border border-accent-500/30 bg-accent-50/70 px-2.5 py-1 font-mono text-[10.5px] font-medium text-accent-700"
+              >
+                绕 TUN: {bypassTunInterface.trim() || coreStatus?.detectedPhysicalInterface}
+              </span>
+            )}
           <button
             type="button"
             disabled={loadingCore}
@@ -455,22 +475,33 @@ export function SubscriptionImportCard() {
 
       {/* URL Input Mode */}
       {inputMode === 'url' ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            value={subUrl}
-            onChange={(e) => setSubUrl(e.target.value)}
-            placeholder="https://example.com/sub.yaml（支持 Clash / Mihomo YAML 与 Base64 订阅链接，仅本机使用不落仓库）"
-            className="min-w-0 flex-1 rounded-xl border border-line-strong bg-main px-3 py-2 font-mono text-[12px] text-ink placeholder:text-ink-faint focus:border-accent-500"
-          />
-          <button
-            type="button"
-            disabled={parsing || !subUrl.trim()}
-            onClick={() => void handlePreviewUrl()}
-            className="press inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-accent-600 px-4 py-2 text-[12px] font-medium text-accent-fg hover:bg-accent-700 disabled:opacity-45"
-          >
-            <RefreshCw className={cn('size-3.5', parsing && 'animate-spin')} />
-            {parsing ? '拉取解析中…' : '拉取并解析'}
-          </button>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              value={subUrl}
+              onChange={(e) => setSubUrl(e.target.value)}
+              placeholder="https://example.com/sub.yaml（支持 Clash / Mihomo YAML 与 Base64 订阅链接，仅本机使用不落仓库）"
+              className="min-w-0 flex-1 rounded-xl border border-line-strong bg-main px-3 py-2 font-mono text-[12px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+            />
+            <button
+              type="button"
+              disabled={parsing || !subUrl.trim()}
+              onClick={() => void handlePreviewUrl()}
+              className="press inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-accent-600 px-4 py-2 text-[12px] font-medium text-accent-fg hover:bg-accent-700 disabled:opacity-45"
+            >
+              <RefreshCw className={cn('size-3.5', parsing && 'animate-spin')} />
+              {parsing ? '拉取解析中…' : '拉取并解析'}
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+            <span className="shrink-0">拉取订阅临时代理（可选）：</span>
+            <input
+              value={subFetchProxy}
+              onChange={(e) => setSubFetchProxy(e.target.value)}
+              placeholder="留空自动依次尝试：直连 → DoH防污染 → 系统代理/本机Clash端口（也可手动填如 http://127.0.0.1:7897）"
+              className="min-w-0 flex-1 rounded-lg border border-line bg-main px-2.5 py-1 font-mono text-[11px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+            />
+          </div>
         </div>
       ) : (
         <div className="space-y-2">
@@ -478,7 +509,7 @@ export function SubscriptionImportCard() {
             rows={4}
             value={rawText}
             onChange={(e) => setRawText(e.target.value)}
-            placeholder={`粘贴 Clash/Mihomo YAML（含 openvpn / vless / hysteria2 / anytls 等）、.ovpn 文件内容，或节点链接：\nvless://uuid@host:443?security=reality&pbk=...&flow=xtls-rprx-vision#JP\nhysteria2://pass@host:443?sni=...#SG\nanytls://pass@host:443?sni=...#US`}
+            placeholder={`粘贴 Clash/Mihomo YAML（含 openvpn / vless / hysteria2 / anytls 等）、.ovpn 文件内容、节点链接，或直接粘贴单条订阅 URL（将自动拉取）：\nvless://uuid@host:443?security=reality&pbk=...&flow=xtls-rprx-vision#JP\nhysteria2://pass@host:443?sni=...#SG\nanytls://pass@host:443?sni=...#US`}
             className="w-full resize-y rounded-xl border border-line-strong bg-main p-3 font-mono text-[11.5px] text-ink placeholder:text-ink-faint focus:border-accent-500"
           />
           <div className="flex justify-end">

@@ -12,7 +12,7 @@ import { basename } from 'node:path'
 import { dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, type McpServerStatus } from '@shared/ipc'
 import { getSlotAssignedAccountIds } from '@shared/proxyPool'
-import { proxyEndpointIdentity } from '@shared/proxyUrl'
+import { isLoopbackProxyUrl, proxyEndpointIdentity } from '@shared/proxyUrl'
 import type {
   AppSettings,
   CreateAccountInput,
@@ -39,9 +39,14 @@ import type {
   ViewBounds
 } from '@shared/types'
 import type { AccountAvatarService } from '../isolation/accountAvatarService'
+import { resolveOutboundBypassInterface } from '../isolation/networkInterface'
 import type { ProxyCoreManager } from '../isolation/proxyCoreManager'
 import { probeProxyUrl, runWithConcurrency } from '../isolation/proxyHealthCheck'
-import { loadSlotCoreNode, resolveStandardSlotProxyUrl } from '../isolation/slotResolver'
+import {
+  buildMihomoNodeFromStandardUrl,
+  loadSlotCoreNode,
+  resolveStandardSlotProxyUrl
+} from '../isolation/slotResolver'
 import { parseSubscriptionContent } from '../isolation/subscriptionParser'
 import type { SubscriptionService } from '../isolation/subscriptionService'
 import { detectSystemProxy, resolveConfiguredRelayProxy } from '../isolation/systemProxy'
@@ -156,41 +161,86 @@ async function probeAndPersistSlot(
 
   let result: ProxyProbeResult
   try {
-    if (slot.coreManaged) {
-      if (preboundLocalUrl) {
-        result = await probeProxyUrl(preboundLocalUrl, { checkCnLeak, timeoutMs: 12_000 })
+    if (preboundLocalUrl) {
+      result = await probeProxyUrl(preboundLocalUrl, { checkCnLeak, timeoutMs: 12_000 })
+    } else if (slot.coreManaged) {
+      const liveUrl = coreManager?.getSlotTunnelUrl(slot.id)
+      if (liveUrl) {
+        result = await probeProxyUrl(liveUrl, { checkCnLeak, timeoutMs: 12_000 })
       } else {
-        const liveUrl = coreManager?.getSlotTunnelUrl(slot.id)
-        if (liveUrl) {
-          result = await probeProxyUrl(liveUrl, { checkCnLeak, timeoutMs: 12_000 })
-        } else {
-          if (!coreManager) {
-            throw new Error(`Built-in proxy core unavailable for ${slot.protocol ?? 'core'} slot ${slot.id}`)
+        if (!coreManager) {
+          throw new Error(`Built-in proxy core unavailable for ${slot.protocol ?? 'core'} slot ${slot.id}`)
+        }
+        const coreNode = await loadSlotCoreNode(slot, secretStore)
+        const relayProxyUrl = isolation.chainCoreThroughRelay
+          ? resolveConfiguredRelayProxy(isolation)
+          : undefined
+        const chainThroughRelay = Boolean(isolation.chainCoreThroughRelay && relayProxyUrl)
+        const outboundInterface = await resolveOutboundBypassInterface({
+          bypassHostTun: isolation.bypassHostTun,
+          bypassTunInterface: isolation.bypassTunInterface,
+          chainThroughRelay
+        })
+        result = await coreManager.withTempListeners(
+          [{ key: slot.id, node: coreNode }],
+          async (urlMap, startupErrorMap) => {
+            const startupErr = startupErrorMap.get(slot.id)
+            if (startupErr) {
+              return { ok: false, error: startupErr, checkedAt: Date.now() }
+            }
+            const tempUrl = urlMap.get(slot.id)
+            if (!tempUrl) {
+              return { ok: false, error: '未能启动内置代理核心临时监听端口', checkedAt: Date.now() }
+            }
+            return await probeProxyUrl(tempUrl, { checkCnLeak, timeoutMs: 12_000 })
+          },
+          {
+            relayProxyUrl,
+            chainThroughRelay,
+            outboundInterface
           }
-          const coreNode = await loadSlotCoreNode(slot, secretStore)
-          const relayProxyUrl = isolation.chainCoreThroughRelay
-            ? resolveConfiguredRelayProxy(isolation)
-            : undefined
+        )
+      }
+    } else {
+      const proxyUrl = await resolveStandardSlotProxyUrl(slot, secretStore)
+      const relayProxyUrl = resolveConfiguredRelayProxy(isolation)
+      const liveUrl = coreManager?.getSlotTunnelUrl(slot.id)
+      if (liveUrl) {
+        result = await probeProxyUrl(liveUrl, { checkCnLeak, timeoutMs: 12_000 })
+      } else if (
+        isolation.bypassHostTun !== false &&
+        !relayProxyUrl &&
+        !isLoopbackProxyUrl(proxyUrl) &&
+        coreManager?.resolveCoreBinary()
+      ) {
+        const outboundInterface = await resolveOutboundBypassInterface({
+          bypassHostTun: isolation.bypassHostTun,
+          bypassTunInterface: isolation.bypassTunInterface,
+          chainThroughRelay: false
+        })
+        const stdCoreNode = outboundInterface ? buildMihomoNodeFromStandardUrl(slot.id, proxyUrl) : null
+        if (outboundInterface && stdCoreNode) {
           result = await coreManager.withTempListeners(
-            [{ key: slot.id, node: coreNode }],
-            async (urlMap) => {
+            [{ key: slot.id, node: stdCoreNode }],
+            async (urlMap, startupErrorMap) => {
+              const startupErr = startupErrorMap.get(slot.id)
+              if (startupErr) {
+                return { ok: false, error: startupErr, checkedAt: Date.now() }
+              }
               const tempUrl = urlMap.get(slot.id)
               if (!tempUrl) {
                 return { ok: false, error: '未能启动内置代理核心临时监听端口', checkedAt: Date.now() }
               }
               return await probeProxyUrl(tempUrl, { checkCnLeak, timeoutMs: 12_000 })
             },
-            {
-              relayProxyUrl,
-              chainThroughRelay: Boolean(isolation.chainCoreThroughRelay && relayProxyUrl)
-            }
+            { outboundInterface }
           )
+        } else {
+          result = await probeProxyUrl(proxyUrl, { relayProxyUrl, checkCnLeak })
         }
+      } else {
+        result = await probeProxyUrl(proxyUrl, { relayProxyUrl, checkCnLeak })
       }
-    } else {
-      const proxyUrl = await resolveStandardSlotProxyUrl(slot, secretStore)
-      const relayProxyUrl = resolveConfiguredRelayProxy(isolation)
-      result = await probeProxyUrl(proxyUrl, { relayProxyUrl, checkCnLeak })
     }
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err)
@@ -656,6 +706,12 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
         } catch {
           relayProxyUrl = undefined
         }
+        const chainThroughRelay = Boolean(isolation.chainCoreThroughRelay && relayProxyUrl)
+        const outboundInterface = await resolveOutboundBypassInterface({
+          bypassHostTun: isolation.bypassHostTun,
+          bypassTunInterface: isolation.bypassTunInterface,
+          chainThroughRelay
+        })
         try {
           await coreManager.withTempListeners(
             batchNodes.map((b) => ({ key: b.slot.id, node: b.coreNode })),
@@ -693,7 +749,8 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
             },
             {
               relayProxyUrl,
-              chainThroughRelay: Boolean(isolation.chainCoreThroughRelay && relayProxyUrl)
+              chainThroughRelay,
+              outboundInterface
             }
           )
         } catch (err) {
@@ -1112,6 +1169,8 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
       Boolean(prev.isolation.relayProxyEnabled) !== Boolean(next.isolation.relayProxyEnabled) ||
       (prev.isolation.relayProxyUrl ?? '') !== (next.isolation.relayProxyUrl ?? '') ||
       Boolean(prev.isolation.chainCoreThroughRelay) !== Boolean(next.isolation.chainCoreThroughRelay) ||
+      Boolean(prev.isolation.bypassHostTun ?? true) !== Boolean(next.isolation.bypassHostTun ?? true) ||
+      (prev.isolation.bypassTunInterface ?? '') !== (next.isolation.bypassTunInterface ?? '') ||
       (prev.isolation.proxyCoreBinaryPath ?? '') !== (next.isolation.proxyCoreBinaryPath ?? '') ||
       Boolean(prev.isolation.blockCnLeakedProxy) !== Boolean(next.isolation.blockCnLeakedProxy)
     ) {

@@ -75,7 +75,9 @@ export function createDefaultSettings(): AppSettings {
       checkCnLeakOnProbe: true,
       blockCnLeakedProxy: false,
       chainCoreThroughRelay: false,
-      proxyCoreBinaryPath: ''
+      proxyCoreBinaryPath: '',
+      bypassHostTun: true,
+      bypassTunInterface: ''
     },
     memory: {
       manualObserverMode: 'off',
@@ -379,7 +381,15 @@ function mergeSettings(raw: unknown): AppSettings {
       proxyCoreBinaryPath:
         typeof isolation.proxyCoreBinaryPath === 'string'
           ? isolation.proxyCoreBinaryPath.trim()
-          : (defaults.isolation.proxyCoreBinaryPath ?? '')
+          : (defaults.isolation.proxyCoreBinaryPath ?? ''),
+      bypassHostTun:
+        typeof isolation.bypassHostTun === 'boolean'
+          ? isolation.bypassHostTun
+          : Boolean(defaults.isolation.bypassHostTun ?? true),
+      bypassTunInterface:
+        typeof isolation.bypassTunInterface === 'string'
+          ? isolation.bypassTunInterface.trim()
+          : (defaults.isolation.bypassTunInterface ?? '')
     },
     memory: {
       manualObserverMode:

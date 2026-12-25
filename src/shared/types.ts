@@ -267,6 +267,8 @@ export interface ProxyCoreStatus {
   version?: string
   source?: 'custom' | 'bundled' | 'userData' | 'path'
   supportedProtocols: CoreProxyProtocol[]
+  /** Auto-detected active physical outbound NIC (e.g. `en0`, `WLAN`, `eth0`) for bypassing host TUN. */
+  detectedPhysicalInterface?: string
   error?: string
 }
 
@@ -555,6 +557,10 @@ export interface IsolationSettings {
   chainCoreThroughRelay?: boolean
   /** Optional custom path to local `mihomo` binary (overrides bundled/userData core). */
   proxyCoreBinaryPath?: string
+  /** Bind built-in Mihomo outbound sockets directly to the host physical NIC (`interface-name`) to bypass host TUN (default `true`). */
+  bypassHostTun?: boolean
+  /** Optional explicit physical interface name for TUN bypass (e.g. `en0`, `WLAN`, `eth0`; empty = auto-detect). */
+  bypassTunInterface?: string
 }
 
 export type ThemeMode = 'system' | 'light' | 'dark'

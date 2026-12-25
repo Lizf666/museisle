@@ -3,9 +3,16 @@
  * (`viewManager.ts`, `registerIpcHandlers.ts`, `subscriptionService.ts`).
  */
 
-import { buildProxyUrl, normalizeProxyUrl } from '@shared/proxyUrl'
+import {
+  buildProxyUrl,
+  isLoopbackProxyUrl,
+  normalizeProxyUrl,
+  parseProxyLine,
+  unbracketProxyHost
+} from '@shared/proxyUrl'
 import type { IsolationSettings, ProxySlot } from '@shared/types'
 import type { SecretStore } from '../store/secretStore'
+import { resolveOutboundBypassInterface } from './networkInterface'
 import type { ProxyCoreManager } from './proxyCoreManager'
 import { resolveConfiguredRelayProxy } from './systemProxy'
 
@@ -97,11 +104,32 @@ export async function resolveStandardSlotProxyUrl(
   return normalized
 }
 
+export function buildMihomoNodeFromStandardUrl(
+  slotId: string,
+  proxyUrl: string
+): Record<string, unknown> | null {
+  const creds = parseProxyLine(proxyUrl)
+  if (!creds) return null
+  const isSocks = creds.scheme === 'socks5' || creds.scheme === 'socks5h'
+  return {
+    name: slotId,
+    type: isSocks ? 'socks5' : 'http',
+    server: unbracketProxyHost(creds.host),
+    port: creds.port,
+    ...(creds.scheme === 'https' ? { tls: true } : {}),
+    ...(isSocks ? { udp: true } : {}),
+    ...(creds.username ? { username: creds.username } : {}),
+    ...(creds.password ? { password: creds.password } : {})
+  }
+}
+
 /**
  * Resolve a live proxy URL for an active account slot:
- * - Standard slots (`http`/`https`/`socks5`/`socks5h`): returns normalized upstream URL + optional Mainland relay.
  * - Core-managed slots (`vless`/`hysteria2`/`anytls`/`openvpn`/etc.): starts or reuses a per-slot `mihomo`
- *   tunnel and returns its loopback HTTP URL (`http://127.0.0.1:<port>`).
+ *   tunnel (with physical `interface-name` TUN bypass when enabled) and returns its loopback HTTP URL.
+ * - Standard remote slots (`http`/`https`/`socks5`/`socks5h`): when `bypassHostTun` is active, no relay is
+ *   configured, and a `mihomo` binary is available, tunnels through `mihomo` with `interface-name` so even
+ *   static proxies bypass host TUN cleanly; otherwise returns the normalized upstream URL + optional relay.
  */
 export async function resolveSlotForRuntime(params: {
   slot: ProxySlot
@@ -120,9 +148,16 @@ export async function resolveSlotForRuntime(params: {
     const relayProxyUrl = isolation?.chainCoreThroughRelay
       ? resolveConfiguredRelayProxy(isolation)
       : undefined
+    const chainThroughRelay = Boolean(isolation?.chainCoreThroughRelay && relayProxyUrl)
+    const outboundInterface = await resolveOutboundBypassInterface({
+      bypassHostTun: isolation?.bypassHostTun,
+      bypassTunInterface: isolation?.bypassTunInterface,
+      chainThroughRelay
+    })
     const handle = await coreManager.ensureSlotTunnel(slot.id, coreNode, {
       relayProxyUrl,
-      chainThroughRelay: Boolean(isolation?.chainCoreThroughRelay && relayProxyUrl),
+      chainThroughRelay,
+      outboundInterface,
       onTunnelError
     })
     return {
@@ -134,6 +169,32 @@ export async function resolveSlotForRuntime(params: {
 
   const proxyUrl = await resolveStandardSlotProxyUrl(slot, secretStore)
   const relayProxyUrl = resolveConfiguredRelayProxy(isolation)
+
+  if (
+    isolation?.bypassHostTun !== false &&
+    !relayProxyUrl &&
+    !isLoopbackProxyUrl(proxyUrl) &&
+    coreManager?.resolveCoreBinary()
+  ) {
+    const outboundInterface = await resolveOutboundBypassInterface({
+      bypassHostTun: isolation?.bypassHostTun,
+      bypassTunInterface: isolation?.bypassTunInterface,
+      chainThroughRelay: false
+    })
+    const stdCoreNode = outboundInterface ? buildMihomoNodeFromStandardUrl(slot.id, proxyUrl) : null
+    if (outboundInterface && stdCoreNode) {
+      const handle = await coreManager.ensureSlotTunnel(slot.id, stdCoreNode, {
+        outboundInterface,
+        onTunnelError
+      })
+      return {
+        proxyUrl: handle.localUrl,
+        isManagedCoreTunnel: true,
+        relayProxyUrl: undefined
+      }
+    }
+  }
+
   return {
     proxyUrl,
     isManagedCoreTunnel: false,

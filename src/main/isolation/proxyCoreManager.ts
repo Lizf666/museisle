@@ -38,6 +38,7 @@ import { gunzipSync, inflateRawSync } from 'node:zlib'
 import { dump as yamlDump } from 'js-yaml'
 import { normalizeProxyUrl, parseProxyLine, unbracketProxyHost } from '@shared/proxyUrl'
 import type { ProxyCoreStatus } from '@shared/types'
+import { detectPhysicalNetworkInterface } from './networkInterface'
 import { evictProxyDispatcher, proxyFetch } from './proxyTransport'
 import { INTERNAL_DIALER_CHAIN_KEY, SUPPORTED_CORE_PROTOCOLS } from './subscriptionParser'
 
@@ -49,6 +50,18 @@ function safeUnlink(filePath: string): void {
   } catch {
     // Ignore transient Windows EBUSY/EPERM locks (e.g. Defender scanning temp config).
   }
+}
+
+function isLoopbackHost(host: unknown): boolean {
+  if (typeof host !== 'string') return false
+  const normalized = unbracketProxyHost(host).trim().toLowerCase()
+  return (
+    normalized === 'localhost' ||
+    normalized === '::1' ||
+    normalized === '0:0:0:0:0:0:0:1' ||
+    normalized === '127.0.0.1' ||
+    /^127(?:\.\d{1,3}){3}$/.test(normalized)
+  )
 }
 
 export const DEFAULT_MIHOMO_VERSION = 'v1.19.36'
@@ -91,6 +104,12 @@ export interface MihomoConfigBuildOptions {
   relayProxyUrl?: string
   /** Chain compatible outbound nodes via `dialer-proxy: __museisle_relay__`. */
   chainThroughRelay?: boolean
+  /**
+   * Bind Mihomo outbound sockets & DNS directly to a physical network interface
+   * (e.g. `en0`, `WLAN`, `eth0`) to bypass host Clash/Surge/Mihomo TUN virtual adapters.
+   * Ignored automatically when `chainThroughRelay` is active or any proxy targets loopback.
+   */
+  outboundInterface?: string
 }
 
 export interface SlotTunnelStartOptions extends MihomoConfigBuildOptions {
@@ -438,11 +457,25 @@ export function buildMihomoConfigYaml(
     })
   }
 
+  const outboundInterface = opts?.outboundInterface?.trim() || undefined
+  const hasLoopbackProxy = proxies.some((proxy) => isLoopbackHost(proxy.server))
+  const effectiveTopLevelInterface =
+    outboundInterface && !relay && !hasLoopbackProxy ? outboundInterface : undefined
+
+  if (outboundInterface && !relay && hasLoopbackProxy) {
+    for (const proxy of proxies) {
+      if (!isLoopbackHost(proxy.server) && !proxy['interface-name']) {
+        proxy['interface-name'] = outboundInterface
+      }
+    }
+  }
+
   const doc: Record<string, unknown> = {
     'log-level': 'warning',
     'allow-lan': false,
     ipv6: false,
     mode: 'global',
+    ...(effectiveTopLevelInterface ? { 'interface-name': effectiveTopLevelInterface } : {}),
     // Resolve proxy server domains via clean DoH/public DNS (no `listen` port bound)
     // to bypass Mainland ISP DNS poisoning and host Clash Verge Fake-IP (198.18.x.x) loops.
     dns: {
@@ -722,11 +755,15 @@ export class ProxyCoreManager {
   }
 
   async getStatus(): Promise<ProxyCoreStatus> {
+    const detectedPhysicalInterface = await detectPhysicalNetworkInterface()
+      .then((res) => res?.name)
+      .catch(() => undefined)
     const resolved = this.resolveCoreBinary()
     if (!resolved) {
       return {
         available: false,
         engine: 'mihomo',
+        detectedPhysicalInterface,
         supportedProtocols: [...SUPPORTED_CORE_PROTOCOLS],
         error: '尚未安装内置代理核心（mihomo），请点击「一键安装内置核心」或指定本地核心路径'
       }
@@ -738,6 +775,7 @@ export class ProxyCoreManager {
         engine: 'mihomo',
         binaryPath: resolved.binaryPath,
         source: resolved.source,
+        detectedPhysicalInterface,
         supportedProtocols: [...SUPPORTED_CORE_PROTOCOLS],
         error: `代理核心无法执行：${resolved.binaryPath}`
       }
@@ -748,6 +786,7 @@ export class ProxyCoreManager {
       binaryPath: resolved.binaryPath,
       version,
       source: resolved.source,
+      detectedPhysicalInterface,
       supportedProtocols: [...SUPPORTED_CORE_PROTOCOLS]
     }
   }
@@ -934,7 +973,8 @@ export class ProxyCoreManager {
         JSON.stringify([
           coreNode,
           Boolean(opts?.chainThroughRelay),
-          opts?.chainThroughRelay ? (opts?.relayProxyUrl ?? '') : ''
+          opts?.chainThroughRelay ? (opts?.relayProxyUrl ?? '') : '',
+          opts?.chainThroughRelay ? '' : (opts?.outboundInterface?.trim() ?? '')
         ])
       )
       .digest('hex')
@@ -1014,7 +1054,8 @@ export class ProxyCoreManager {
       [{ key: slotId, port: port!, node: coreNode }],
       {
         relayProxyUrl: opts?.relayProxyUrl,
-        chainThroughRelay: opts?.chainThroughRelay
+        chainThroughRelay: opts?.chainThroughRelay,
+        outboundInterface: opts?.outboundInterface
       }
     )
 

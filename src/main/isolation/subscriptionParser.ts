@@ -1072,6 +1072,27 @@ function parseTuicUri(line: string): ParsedProxyNode | null {
   }
 }
 
+/**
+ * Detect whether a single `http://` or `https://` line looks like a remote subscription link
+ * (e.g. `https://provider.example/sub.yaml` or `https://provider.example/api?token=...`)
+ * rather than a static HTTP/HTTPS proxy server endpoint (`http://user:pass@1.2.3.4:8080`).
+ */
+export function isLikelySubscriptionHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!/^https?:\/\//i.test(trimmed) || /\s/.test(trimmed)) return false
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+  if (parsed.username || parsed.password) return false
+  const hasNonRootPath = parsed.pathname.length > 1
+  const hasQuery = parsed.search.length > 1
+  return hasNonRootPath || hasQuery
+}
+
 function parseShareUriLine(
   rawLine: string,
   defaultScheme: ProxyScheme = 'socks5h'
@@ -1091,6 +1112,7 @@ function parseShareUriLine(
   // Fallback to standard static proxy line (http://, https://, socks5://, socks5h://, host:port:user:pass)
   const hashIdx = line.indexOf('#')
   const lineNoHash = hashIdx > 0 ? line.slice(0, hashIdx).trim() : line
+  if (isLikelySubscriptionHttpUrl(lineNoHash)) return null
   const labelFromHash = hashIdx > 0 ? safeDecode(line.slice(hashIdx + 1)).trim() : ''
   const creds = parseProxyLine(lineNoHash, defaultScheme)
   if (!creds) return null
@@ -1391,6 +1413,10 @@ export function parseSubscriptionContent(
         if (node.coreNode) node.coreNode.name = node.name
       }
       nodes.push(node)
+    } else if (isLikelySubscriptionHttpUrl(line)) {
+      warnings.push(
+        `第 ${lineIdx + 1} 行是订阅链接而非代理节点，请切到「订阅链接 (URL)」标签拉取，或单行粘贴以自动拉取`
+      )
     } else {
       const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(line)
       const safeHint = schemeMatch ? `协议 ${schemeMatch[1]!.toLowerCase()}://` : '格式不受支持'
