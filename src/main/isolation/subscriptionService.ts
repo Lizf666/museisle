@@ -11,6 +11,11 @@
 import { randomUUID } from 'node:crypto'
 import * as net from 'node:net'
 import {
+  DEFAULT_PROXY_POOL_ID,
+  getSlotAssignedAccountIds,
+  normalizeSlotPoolId
+} from '@shared/proxyPool'
+import {
   buildProxyUrl,
   isLoopbackProxyUrl,
   normalizeProxyUrl,
@@ -24,7 +29,9 @@ import type {
   SubscriptionImportInput,
   SubscriptionImportResult,
   SubscriptionPreviewInput,
-  SubscriptionPreviewResult
+  SubscriptionPreviewResult,
+  SyncProxyPoolOptions,
+  SyncProxyPoolResult
 } from '@shared/types'
 import type { AppStore } from '../store/appStore'
 import type { SecretStore } from '../store/secretStore'
@@ -32,7 +39,7 @@ import { resolveOutboundBypassInterface } from './networkInterface'
 import type { ProxyCoreManager } from './proxyCoreManager'
 import { probeProxyUrl, runWithConcurrency } from './proxyHealthCheck'
 import { directFetch, directFetchWithDoH, proxyFetch } from './proxyTransport'
-import { buildMihomoNodeFromStandardUrl } from './slotResolver'
+import { buildMihomoNodeFromStandardUrl, loadSlotCoreNode, resolveStandardSlotProxyUrl } from './slotResolver'
 import {
   isLikelySubscriptionHttpUrl,
   parseSubscriptionContent,
@@ -50,6 +57,8 @@ interface PreviewSession {
   id: string
   sourceType: SubscriptionPreviewResult['sourceType']
   sourceLabel?: string
+  sourceUrl?: string
+  fetchProxyUrl?: string
   nodes: ParsedProxyNode[]
   probes: Map<string, ProxyProbeResult>
   warnings: string[]
@@ -325,6 +334,8 @@ export class SubscriptionService {
       id: sessionId,
       sourceType,
       sourceLabel,
+      sourceUrl: url || undefined,
+      fetchProxyUrl: input.fetchProxyUrl?.trim() || undefined,
       nodes: parsed.nodes,
       probes: new Map(),
       warnings: parsed.warnings,
@@ -531,6 +542,20 @@ export class SubscriptionService {
       throw new Error('订阅预览会话已过期，请重新解析订阅链接或文件')
     }
 
+    let targetPoolId = normalizeSlotPoolId(input.poolId)
+    if (input.newPoolName?.trim()) {
+      const createdPool = await this.appStore.createProxyPool({
+        name: input.newPoolName.trim(),
+        autoFailover: Boolean(input.autoFailover),
+        subscriptionUrl: input.saveSubscriptionToPool && session.sourceUrl ? session.sourceUrl : undefined,
+        subscriptionFetchProxy:
+          input.saveSubscriptionToPool && session.fetchProxyUrl ? session.fetchProxyUrl : undefined
+      })
+      targetPoolId = createdPool.id
+    } else if (!this.appStore.getProxyPool(targetPoolId)) {
+      targetPoolId = DEFAULT_PROXY_POOL_ID
+    }
+
     const selectedSet = input.tempIds?.length ? new Set(input.tempIds) : null
     let candidates = session.nodes.filter(
       (node) => node.supported && (!selectedSet || selectedSet.has(node.tempId))
@@ -575,6 +600,7 @@ export class SubscriptionService {
 
       if (node.coreManaged && node.coreNode) {
         entries.push({
+          poolId: targetPoolId,
           creds: {
             scheme: 'socks5h',
             host: node.host,
@@ -596,6 +622,7 @@ export class SubscriptionService {
       } else if (node.standardCreds) {
         const idKey = proxyEndpointIdentity(node.standardCreds)
         entries.push({
+          poolId: targetPoolId,
           creds: node.standardCreds,
           label: node.name,
           protocol: node.standardCreds.scheme,
@@ -636,13 +663,348 @@ export class SubscriptionService {
       )
     }
 
+    if (input.saveSubscriptionToPool && session.sourceUrl) {
+      const now = Date.now()
+      await this.appStore
+        .updateProxyPool(targetPoolId, {
+          subscriptionUrl: session.sourceUrl,
+          ...(session.fetchProxyUrl ? { subscriptionFetchProxy: session.fetchProxyUrl } : {}),
+          lastSyncedAt: now,
+          lastSyncSummary: `已导入 ${res.added.length} 个节点`,
+          lastSyncError: ''
+        })
+        .catch(() => undefined)
+    }
+
     const items: ProxySlot[] = this.appStore.listProxySlots()
+    const pools = this.appStore.listProxyPools()
     return {
+      poolId: targetPoolId,
       added: res.added.length,
       skippedDuplicates: Math.max(0, candidates.length - res.added.length),
       skippedCnLeaked,
       total: items.length,
-      items
+      items,
+      pools
+    }
+  }
+
+  /**
+   * One-click refresh of a proxy pool's saved subscription URL:
+   * - Fetches and parses the latest subscription nodes
+   * - Adds new nodes into `poolId` and updates matching existing nodes' credentials/labels in place
+   *   (without disconnecting accounts bound to those slots)
+   * - Optionally prunes stale unbound nodes removed from upstream (`pruneUnboundRemoved: true`)
+   * - Optionally probes & CN-leak checks the pool's nodes (`probeAfterSync: true`)
+   */
+  async syncPoolSubscription(
+    poolId: string,
+    opts?: SyncProxyPoolOptions
+  ): Promise<SyncProxyPoolResult> {
+    const pool = this.appStore.getProxyPool(poolId)
+    if (!pool) {
+      throw new Error(`代理池不存在: ${poolId}`)
+    }
+    const subUrl = pool.subscriptionUrl?.trim()
+    if (!subUrl) {
+      throw new Error(`代理池「${pool.name}」尚未绑定订阅链接，请先在代理池设置中填写并保存`)
+    }
+
+    let payloadText: string
+    try {
+      payloadText = await this.fetchSubscriptionText(
+        subUrl,
+        opts?.fetchProxyUrl ?? pool.subscriptionFetchProxy
+      )
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      await this.appStore.updateProxyPool(pool.id, { lastSyncError: msg }).catch(() => undefined)
+      throw err
+    }
+
+    const sourceLabel = safeHostnameLabel(subUrl) || pool.name
+    const parsed = parseSubscriptionContent(payloadText, { sourceLabel })
+    const supported = parsed.nodes.filter((n) => n.supported)
+    if (supported.length === 0) {
+      const msg = parsed.warnings[0] || '订阅中未解析到任何受支持的代理节点'
+      await this.appStore.updateProxyPool(pool.id, { lastSyncError: msg }).catch(() => undefined)
+      throw new Error(msg)
+    }
+
+    const existingPoolSlots = this.appStore
+      .listProxySlots()
+      .filter((s) => normalizeSlotPoolId(s.poolId) === pool.id)
+    const existingByIdentity = new Map<string, ProxySlot>()
+    for (const slot of existingPoolSlots) {
+      const idKey = slot.nodeFingerprint || proxyEndpointIdentity(slot)
+      existingByIdentity.set(idKey, slot)
+    }
+
+    const seenFreshIdentities = new Set<string>()
+    const newEntries: Parameters<AppStore['addProxySlots']>[0] = []
+    const secretPayloadByIdentity = new Map<string, string>()
+    let updated = 0
+
+    for (const node of supported) {
+      if (node.coreManaged && node.coreNode) {
+        const idKey = node.nodeFingerprint
+        seenFreshIdentities.add(idKey)
+        const payload = JSON.stringify({ coreNode: node.coreNode })
+        const existing = existingByIdentity.get(idKey)
+        if (existing) {
+          const secretRef = existing.secretRef || `proxy.${existing.id}`
+          await this.secretStore.setSecret(secretRef, payload)
+          await this.appStore.updateProxySlot(existing.id, {
+            label: node.name,
+            protocol: node.protocol,
+            protocolDetail: node.protocolDetail,
+            sourceLabel,
+            secretRef,
+            hasPassword: true
+          })
+          updated += 1
+        } else {
+          newEntries.push({
+            poolId: pool.id,
+            creds: {
+              scheme: 'socks5h',
+              host: node.host,
+              port: node.port,
+              password: 'core'
+            },
+            label: node.name,
+            protocol: node.protocol,
+            coreManaged: true,
+            protocolDetail: node.protocolDetail,
+            sourceLabel,
+            nodeFingerprint: idKey
+          })
+          secretPayloadByIdentity.set(idKey, payload)
+        }
+      } else if (node.standardCreds) {
+        const idKey = proxyEndpointIdentity(node.standardCreds)
+        seenFreshIdentities.add(idKey)
+        const existing = existingByIdentity.get(idKey)
+        if (existing) {
+          let secretRef = existing.secretRef
+          if (node.standardCreds.password) {
+            secretRef = secretRef || `proxy.${existing.id}`
+            await this.secretStore.setSecret(secretRef, node.standardCreds.password)
+          }
+          await this.appStore.updateProxySlot(existing.id, {
+            label: node.name,
+            protocol: node.standardCreds.scheme,
+            sourceLabel,
+            secretRef,
+            hasPassword: Boolean(node.standardCreds.password)
+          })
+          updated += 1
+        } else {
+          newEntries.push({
+            poolId: pool.id,
+            creds: node.standardCreds,
+            label: node.name,
+            protocol: node.standardCreds.scheme,
+            coreManaged: false,
+            sourceLabel,
+            nodeFingerprint: idKey
+          })
+          if (node.standardCreds.password) {
+            secretPayloadByIdentity.set(idKey, node.standardCreds.password)
+          }
+        }
+      }
+    }
+
+    let added = 0
+    if (newEntries.length > 0) {
+      const addRes = await this.appStore.addProxySlots(newEntries)
+      const persistedSecretRefs: string[] = []
+      try {
+        for (const slot of addRes.added) {
+          const lookupKey = slot.nodeFingerprint || proxyEndpointIdentity(slot)
+          const payload = secretPayloadByIdentity.get(lookupKey)
+          if (payload) {
+            const secretRef = `proxy.${slot.id}`
+            await this.secretStore.setSecret(secretRef, payload)
+            persistedSecretRefs.push(secretRef)
+            await this.appStore.updateProxySlot(slot.id, { secretRef })
+          }
+        }
+      } catch (err) {
+        for (const slot of addRes.added) {
+          await this.appStore.removeProxySlot(slot.id).catch(() => undefined)
+        }
+        for (const ref of persistedSecretRefs) {
+          await this.secretStore.deleteSecret(ref).catch(() => undefined)
+        }
+        throw new Error(
+          `刷新订阅保存凭据失败，已回滚新增节点：${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+      added = addRes.added.length
+    }
+
+    let removed = 0
+    if (opts?.pruneUnboundRemoved) {
+      for (const [idKey, slot] of existingByIdentity.entries()) {
+        if (seenFreshIdentities.has(idKey)) continue
+        if (getSlotAssignedAccountIds(slot).length > 0) continue
+        await this.coreManager.stopSlotTunnel(slot.id).catch(() => undefined)
+        await this.appStore.removeProxySlot(slot.id)
+        if (slot.secretRef) {
+          await this.secretStore.deleteSecret(slot.secretRef).catch(() => undefined)
+        }
+        removed += 1
+      }
+    }
+
+    let probed: number | undefined
+    let cleanCount: number | undefined
+    let cnLeakedCount: number | undefined
+
+    if (opts?.probeAfterSync) {
+      const poolSlots = this.appStore
+        .listProxySlots()
+        .filter((s) => normalizeSlotPoolId(s.poolId) === pool.id && s.status !== 'quarantined')
+      const checkCnLeak = opts.checkCnLeak !== false
+      const isolation = this.appStore.getSettings().isolation
+      let relayProxyUrl: string | undefined
+      try {
+        relayProxyUrl = resolveConfiguredRelayProxy(isolation)
+      } catch {
+        relayProxyUrl = undefined
+      }
+      const chainCoreThroughRelay = Boolean(isolation.chainCoreThroughRelay && relayProxyUrl)
+      const outboundInterface = await resolveOutboundBypassInterface({
+        bypassHostTun: isolation.bypassHostTun,
+        bypassTunInterface: isolation.bypassTunInterface,
+        chainThroughRelay: chainCoreThroughRelay
+      })
+
+      probed = poolSlots.length
+      cleanCount = 0
+      cnLeakedCount = 0
+
+      const coreBatch: Array<{ slot: ProxySlot; coreNode: Record<string, unknown> }> = []
+      const stdSlots: ProxySlot[] = []
+      for (const slot of poolSlots) {
+        if (slot.coreManaged) {
+          try {
+            const coreNode = await loadSlotCoreNode(slot, this.secretStore)
+            coreBatch.push({ slot, coreNode })
+          } catch (err) {
+            await this.appStore.updateProxySlot(slot.id, {
+              lastCheckedAt: Date.now(),
+              lastError: err instanceof Error ? err.message : String(err)
+            })
+          }
+        } else {
+          stdSlots.push(slot)
+        }
+      }
+
+      const persistSlotProbe = async (slot: ProxySlot, probe: ProxyProbeResult): Promise<void> => {
+        if (probe.ok) {
+          if (probe.cnLeakStatus === 'clean') cleanCount = (cleanCount ?? 0) + 1
+          else if (probe.cnLeakStatus === 'cn_leaked') cnLeakedCount = (cnLeakedCount ?? 0) + 1
+        }
+        await this.appStore.updateProxySlot(slot.id, {
+          lastCheckedAt: probe.checkedAt,
+          lastLatencyMs: probe.latencyMs,
+          lastExitIp: probe.exitIp ?? slot.lastExitIp,
+          lastCountry: probe.country ?? slot.lastCountry,
+          lastError: probe.ok ? undefined : probe.error,
+          ...(probe.cnLeakStatus
+            ? {
+                lastCnLeakStatus: probe.cnLeakStatus,
+                lastIgCountryCode: probe.igCountryCode,
+                lastCnLeakError: probe.cnLeakError,
+                lastCnLeakCheckedAt: probe.checkedAt
+              }
+            : {})
+        })
+      }
+
+      if (stdSlots.length > 0) {
+        await runWithConcurrency(
+          stdSlots,
+          async (slot) => {
+            let probe: ProxyProbeResult
+            try {
+              const url = await resolveStandardSlotProxyUrl(slot, this.secretStore)
+              probe = await probeProxyUrl(url, {
+                relayProxyUrl,
+                checkCnLeak,
+                timeoutMs: 12_000,
+                cnLeakTimeoutMs: 20_000,
+                fetchImpl: this.fetchImpl
+              })
+            } catch (err) {
+              probe = {
+                ok: false,
+                error: err instanceof Error ? err.message : String(err),
+                checkedAt: Date.now()
+              }
+            }
+            await persistSlotProbe(slot, probe)
+          },
+          5
+        )
+      }
+
+      if (coreBatch.length > 0) {
+        await this.coreManager.withTempListeners(
+          coreBatch.map((b) => ({ key: b.slot.id, node: b.coreNode })),
+          async (urlMap, errMap) => {
+            await runWithConcurrency(
+              coreBatch,
+              async ({ slot }) => {
+                const startupErr = errMap.get(slot.id)
+                const localUrl = urlMap.get(slot.id)
+                const probe: ProxyProbeResult = localUrl
+                  ? await probeProxyUrl(localUrl, {
+                      checkCnLeak,
+                      timeoutMs: 12_000,
+                      cnLeakTimeoutMs: 20_000,
+                      fetchImpl: this.fetchImpl
+                    })
+                  : { ok: false, error: startupErr || '未能启动核心监听端口', checkedAt: Date.now() }
+                await persistSlotProbe(slot, probe)
+              },
+              5
+            )
+          },
+          { relayProxyUrl, chainThroughRelay: chainCoreThroughRelay, outboundInterface }
+        )
+      }
+    }
+
+    const items = this.appStore.listProxySlots()
+    const totalInPool = items.filter((s) => normalizeSlotPoolId(s.poolId) === pool.id).length
+    const summaryParts = [`新增 ${added}`, `更新 ${updated}`]
+    if (removed > 0) summaryParts.push(`清理失效 ${removed}`)
+    if (probed !== undefined) {
+      summaryParts.push(`已检测 ${probed}（未送中 ${cleanCount ?? 0} / 送中 ${cnLeakedCount ?? 0}）`)
+    }
+    const updatedPool = await this.appStore.updateProxyPool(pool.id, {
+      lastSyncedAt: Date.now(),
+      lastSyncSummary: summaryParts.join(' · '),
+      lastSyncError: ''
+    })
+    const pools = this.appStore.listProxyPools()
+
+    return {
+      pool: updatedPool,
+      added,
+      updated,
+      removed,
+      totalInPool,
+      probed,
+      cleanCount,
+      cnLeakedCount,
+      items,
+      pools
     }
   }
 }

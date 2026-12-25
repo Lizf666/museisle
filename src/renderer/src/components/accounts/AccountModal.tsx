@@ -19,12 +19,16 @@ import {
 } from '@shared/geoProfiles'
 import {
   clampMaxAccountsPerProxy,
+  DEFAULT_PROXY_POOL_ID,
   getSlotAssignedAccountIds,
-  getSlotIpUsage
+  getSlotIpUsage,
+  normalizeSlotPoolId
 } from '@shared/proxyPool'
 import type { AccountVisibility, FingerprintGeoMode, ProxySlot } from '@shared/types'
 import { cn } from '@/lib/cn'
 import { useAppStore } from '@/store/useAppStore'
+
+const POOL_OPTION_PREFIX = 'pool:'
 
 const ROLE_NOTE_EXAMPLES = [
   '负责代码审查、架构拆解与边界条件核查',
@@ -96,6 +100,7 @@ export function AccountModal() {
   const closeAccountModal = useAppStore((s) => s.closeAccountModal)
   const accounts = useAppStore((s) => s.accounts)
   const proxies = useAppStore((s) => s.proxies)
+  const proxyPools = useAppStore((s) => s.proxyPools)
   const runtimeStatus = useAppStore((s) => s.runtimeStatus)
   const settings = useAppStore((s) => s.settings)
   const createAccount = useAppStore((s) => s.createAccount)
@@ -146,10 +151,44 @@ export function AccountModal() {
     })
   }, [proxies, editingAccount, maxAccountsPerProxy, ipUsageBySlotId])
 
+  const groupedSlotsByPool = useMemo(() => {
+    const poolOrder =
+      proxyPools.length > 0
+        ? proxyPools
+        : [{ id: DEFAULT_PROXY_POOL_ID, name: '默认代理池', autoFailover: false, createdAt: 0, updatedAt: 0 }]
+    const byPool = new Map<string, ProxySlot[]>()
+    for (const slot of availableSlots) {
+      const pid = normalizeSlotPoolId(slot.poolId)
+      const list = byPool.get(pid) ?? []
+      list.push(slot)
+      byPool.set(pid, list)
+    }
+    return poolOrder
+      .map((pool) => ({
+        pool,
+        slots: byPool.get(pool.id) ?? []
+      }))
+      .filter((group) => group.slots.length > 0)
+  }, [proxyPools, availableSlots])
+
+  const poolStatsById = useMemo(() => {
+    const map = new Map<string, { healthy: number; clean: number }>()
+    for (const slot of proxies) {
+      if (slot.status === 'quarantined' || slot.status === 'error') continue
+      const pid = normalizeSlotPoolId(slot.poolId)
+      const cur = map.get(pid) ?? { healthy: 0, clean: 0 }
+      cur.healthy += 1
+      if (slot.lastCnLeakStatus === 'clean') cur.clean += 1
+      map.set(pid, cur)
+    }
+    return map
+  }, [proxies])
+
   const [name, setName] = useState('')
   const [roleNote, setRoleNote] = useState('')
   const [visibility, setVisibility] = useState<AccountVisibility>('team')
   const [proxySelection, setProxySelection] = useState<string>('auto')
+  const [autoFailoverOverride, setAutoFailoverOverride] = useState<boolean | null>(null)
   const [strictProxyOnly, setStrictProxyOnly] = useState(true)
   const [pinned, setPinned] = useState(false)
   const [geoMode, setGeoMode] = useState<FingerprintGeoMode>('auto_proxy')
@@ -166,7 +205,16 @@ export function AccountModal() {
       setName(editingAccount.name)
       setRoleNote(editingAccount.roleNote)
       setVisibility(editingAccount.visibility)
-      setProxySelection(editingAccount.proxySlotId ?? 'none')
+      if (editingAccount.proxyPoolId) {
+        setProxySelection(`${POOL_OPTION_PREFIX}${editingAccount.proxyPoolId}`)
+      } else {
+        setProxySelection(editingAccount.proxySlotId ?? 'none')
+      }
+      setAutoFailoverOverride(
+        editingAccount.autoFailoverInPool !== undefined
+          ? Boolean(editingAccount.autoFailoverInPool)
+          : null
+      )
       setStrictProxyOnly(editingAccount.strictProxyOnly)
       setPinned(editingAccount.pinned)
       setGeoMode(editingAccount.fingerprint.geoMode ?? 'auto_proxy')
@@ -181,6 +229,7 @@ export function AccountModal() {
       setRoleNote('')
       setVisibility(accountModal.defaultVisibility ?? 'team')
       setProxySelection(availableSlots.length > 0 ? 'auto' : 'none')
+      setAutoFailoverOverride(null)
       setStrictProxyOnly(true)
       setPinned(false)
       setGeoMode('auto_proxy')
@@ -199,18 +248,35 @@ export function AccountModal() {
 
   if (!accountModal.open) return null
 
+  const isPoolBindingSelection = proxySelection.startsWith(POOL_OPTION_PREFIX)
+  const selectedPoolIdForBinding = isPoolBindingSelection
+    ? proxySelection.slice(POOL_OPTION_PREFIX.length)
+    : null
+
   const resolvedProxySlotId = (): string | null => {
-    if (proxySelection === 'none') return null
+    if (proxySelection === 'none' || isPoolBindingSelection) return null
     if (proxySelection === 'auto') {
       return availableSlots[0]?.id ?? null
     }
     return proxySelection
   }
 
-  const effectiveSlotId = resolvedProxySlotId()
+  const effectiveSlotId = isPoolBindingSelection
+    ? editingAccount && editingAccount.proxyPoolId === selectedPoolIdForBinding
+      ? editingAccount.proxySlotId
+      : availableSlots.find((s) => normalizeSlotPoolId(s.poolId) === selectedPoolIdForBinding)?.id ??
+        null
+    : resolvedProxySlotId()
   const selectedSlot = effectiveSlotId
     ? proxies.find((slot) => slot.id === effectiveSlotId) ?? null
     : null
+  const effectivePoolIdForPolicy =
+    selectedPoolIdForBinding ?? (selectedSlot ? normalizeSlotPoolId(selectedSlot.poolId) : null)
+  const effectivePoolObj = effectivePoolIdForPolicy
+    ? proxyPools.find((p) => p.id === effectivePoolIdForPolicy) ?? null
+    : null
+  const effectiveAutoFailoverChecked =
+    autoFailoverOverride !== null ? autoFailoverOverride : Boolean(effectivePoolObj?.autoFailover)
   const selectedSlotUsage = selectedSlot ? ipUsageBySlotId.get(selectedSlot.id) : undefined
   const selectedSlotPeerNames = selectedSlotUsage
     ? selectedSlotUsage.accountNames.filter(
@@ -298,7 +364,22 @@ export function AccountModal() {
           name: trimmedName,
           roleNote: roleNote.trim(),
           visibility,
-          proxySlotId: slotId,
+          ...(isPoolBindingSelection
+            ? {
+                proxyPoolId: selectedPoolIdForBinding,
+                autoFailoverInPool: autoFailoverOverride
+              }
+            : proxySelection === 'none'
+              ? {
+                  proxySlotId: null,
+                  proxyPoolId: null,
+                  autoFailoverInPool: null
+                }
+              : {
+                  proxySlotId: slotId,
+                  proxyPoolId: null,
+                  autoFailoverInPool: autoFailoverOverride
+                }),
           strictProxyOnly,
           pinned,
           fingerprint: fingerprintPatch
@@ -312,7 +393,19 @@ export function AccountModal() {
           name: trimmedName,
           roleNote: roleNote.trim(),
           visibility,
-          proxySlotId: slotId,
+          ...(isPoolBindingSelection
+            ? {
+                proxyPoolId: selectedPoolIdForBinding,
+                ...(autoFailoverOverride !== null
+                  ? { autoFailoverInPool: autoFailoverOverride }
+                  : {})
+              }
+            : {
+                proxySlotId: slotId,
+                ...(proxySelection !== 'none' && autoFailoverOverride !== null
+                  ? { autoFailoverInPool: autoFailoverOverride }
+                  : {})
+              }),
           strictProxyOnly,
           pinned,
           fingerprint: fingerprintPatch
@@ -494,17 +587,47 @@ export function AccountModal() {
                   </option>
                 )}
                 <option value="none">暂不绑定代理（仅限测试或稍后绑定）</option>
-                {availableSlots.map((slot) => (
-                  <option key={slot.id} value={slot.id}>
-                    {formatProxyOption(
-                      slot,
-                      maxAccountsPerProxy,
-                      ipUsageBySlotId.get(slot.id)?.count ?? 0,
-                      editingAccount?.id
-                    )}
-                  </option>
+
+                {proxyPools.length > 0 && (
+                  <optgroup label="按代理池绑定（从该池内自动择优分配）">
+                    {proxyPools.map((pool) => {
+                      const st = poolStatsById.get(pool.id) ?? { healthy: 0, clean: 0 }
+                      return (
+                        <option key={`${POOL_OPTION_PREFIX}${pool.id}`} value={`${POOL_OPTION_PREFIX}${pool.id}`}>
+                          [代理池] {pool.name}（{st.healthy} 可用
+                          {st.clean > 0 ? ` · ${st.clean} 未送中` : ''}
+                          {pool.autoFailover ? ' · 池自动切换已开' : ''}）
+                        </option>
+                      )
+                    })}
+                  </optgroup>
+                )}
+
+                {groupedSlotsByPool.map(({ pool, slots }) => (
+                  <optgroup key={pool.id} label={`代理池：${pool.name}（${slots.length} 节点）`}>
+                    {slots.map((slot) => (
+                      <option key={slot.id} value={slot.id}>
+                        {formatProxyOption(
+                          slot,
+                          maxAccountsPerProxy,
+                          ipUsageBySlotId.get(slot.id)?.count ?? 0,
+                          editingAccount?.id
+                        )}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
+
+              {isPoolBindingSelection && (
+                <div className="mt-2 rounded-lg border border-accent-500/25 bg-accent-50/50 px-2.5 py-1.5 text-[11px] leading-4 text-ink-secondary">
+                  已按代理池「{effectivePoolObj?.name ?? selectedPoolIdForBinding}」绑定
+                  {selectedSlot
+                    ? `，当前池内选用节点：${selectedSlot.label || `${selectedSlot.host}:${selectedSlot.port}`}`
+                    : '（启动时将自动从池内挑选最优未送中节点）'}
+                  。
+                </div>
+              )}
 
               {selectedSlotOtherCount > 0 && (
                 <div className="mt-2 rounded-lg border border-line bg-sunken/70 px-2.5 py-1.5 text-[11px] leading-4 text-ink-secondary">
@@ -512,6 +635,31 @@ export function AccountModal() {
                   {selectedSlotPeerNames.join('、')}）
                   {maxAccountsPerProxy > 0 ? `，上限 ${maxAccountsPerProxy} 个` : '，已不限号数'}
                   。各账号 Cookie / 存储与浏览器指纹完全隔离；若该代理被熔断隔离，同代理账号将同步断网保护。
+                </div>
+              )}
+
+              {proxySelection !== 'none' && effectivePoolObj && (
+                <div className="mt-3 flex items-start justify-between gap-3">
+                  <label className="flex cursor-pointer items-start gap-2 text-[12px] text-ink-secondary">
+                    <input
+                      type="checkbox"
+                      checked={effectiveAutoFailoverChecked}
+                      onChange={(e) => setAutoFailoverOverride(e.target.checked)}
+                      className="mt-0.5 accent-accent-600"
+                    />
+                    <span>
+                      <strong className="font-medium text-ink">
+                        节点不可用或送中时，自动切换同池下一个未送中节点（可选）
+                      </strong>
+                      <span className="block text-[11px] text-ink-muted">
+                        {autoFailoverOverride === null
+                          ? effectivePoolObj.autoFailover
+                            ? `当前继承自代理池「${effectivePoolObj.name}」（已开启）；池内无可用未送中节点时仍严格 Fail-Closed 断网。`
+                            : `当前继承自代理池「${effectivePoolObj.name}」（默认关闭）；勾选可单独为此账号启用，无备用未送中节点时仍严格断网。`
+                          : `已为此账号单独设为「${autoFailoverOverride ? '开启' : '关闭'}」；仅在代理池「${effectivePoolObj.name}」内切换未送中节点，无可用节点时仍严格断网。`}
+                      </span>
+                    </span>
+                  </label>
                 </div>
               )}
 

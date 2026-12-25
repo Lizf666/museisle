@@ -14,7 +14,8 @@ import {
 import {
   clampMaxAccountsPerProxy,
   getAccountIpUsage,
-  getSlotAssignedAccountIds
+  getSlotAssignedAccountIds,
+  normalizeSlotPoolId
 } from '@shared/proxyPool'
 import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/types'
 import { MuseAvatar } from '@/components/common/BrandIcons'
@@ -40,6 +41,7 @@ export function MuseViewportHeader({
 }: MuseViewportHeaderProps) {
   const accounts = useAppStore((s) => s.accounts)
   const proxies = useAppStore((s) => s.proxies)
+  const proxyPools = useAppStore((s) => s.proxyPools)
   const runtimeStatus = useAppStore((s) => s.runtimeStatus)
   const updateAccount = useAppStore((s) => s.updateAccount)
   const openVisibilityModal = useAppStore((s) => s.openVisibilityModal)
@@ -315,6 +317,26 @@ export function MuseViewportHeader({
               </div>
 
               <div className="grid grid-cols-[68px_1fr] gap-x-2 gap-y-1.5 text-[11.5px]">
+                {(() => {
+                  const poolId =
+                    runtime?.network.proxyPoolId ||
+                    account.proxyPoolId ||
+                    (proxySlot ? normalizeSlotPoolId(proxySlot.poolId) : null)
+                  const poolName =
+                    runtime?.network.proxyPoolName ||
+                    (poolId ? proxyPools.find((p) => p.id === poolId)?.name : undefined)
+                  if (!poolName) return null
+                  return (
+                    <>
+                      <span className="text-ink-muted">所属代理池</span>
+                      <span className="truncate text-ink">
+                        {poolName}
+                        {account.proxyPoolId ? '（池绑定）' : ''}
+                      </span>
+                    </>
+                  )
+                })()}
+
                 <span className="text-ink-muted">出口 IP</span>
                 <span className="truncate font-mono text-[11px] text-ink">
                   {proxyBadge.exitIp || (proxySlot ? `${proxySlot.host}:${proxySlot.port}` : '未绑定')}

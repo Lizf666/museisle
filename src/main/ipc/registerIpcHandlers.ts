@@ -11,11 +11,12 @@ import { readFileSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, type McpServerStatus } from '@shared/ipc'
-import { getSlotAssignedAccountIds } from '@shared/proxyPool'
+import { getSlotAssignedAccountIds, normalizeSlotPoolId } from '@shared/proxyPool'
 import { isLoopbackProxyUrl, proxyEndpointIdentity } from '@shared/proxyUrl'
 import type {
   AppSettings,
   CreateAccountInput,
+  CreateProxyPoolInput,
   McpApprovalDecision,
   McpSettings,
   MemorySettings,
@@ -33,9 +34,11 @@ import type {
   SubscriptionCheckInput,
   SubscriptionImportInput,
   SubscriptionPreviewInput,
+  SyncProxyPoolOptions,
   TaskRecord,
   ThemeMode,
   UpdateAccountInput,
+  UpdateProxyPoolInput,
   ViewBounds
 } from '@shared/types'
 import type { AccountAvatarService } from '../isolation/accountAvatarService'
@@ -362,6 +365,8 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
       ) {
         await runtime.destroyAccountView(accountId)
         runtime.clearBlockedState(accountId)
+      } else if (prev && prev.proxyPoolId !== updated.proxyPoolId) {
+        runtime.clearBlockedState(accountId)
       }
 
       emitAccountUpdated(updated)
@@ -449,9 +454,81 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
 
   handle(IPC_CHANNELS.proxies.list, () => appStore.listProxySlots())
 
+  handle(IPC_CHANNELS.proxies.listPools, () => appStore.listProxyPools())
+
+  handle(IPC_CHANNELS.proxies.createPool, async (_event, input: CreateProxyPoolInput) => {
+    const pool = await appStore.createProxyPool(input)
+    emitRuntimeUpdated()
+    return pool
+  })
+
+  handle(
+    IPC_CHANNELS.proxies.updatePool,
+    async (_event, poolId: string, patch: UpdateProxyPoolInput) => {
+      const pool = await appStore.updateProxyPool(poolId, patch)
+      emitRuntimeUpdated()
+      return pool
+    }
+  )
+
+  handle(
+    IPC_CHANNELS.proxies.deletePool,
+    async (_event, poolId: string, opts?: { deleteSlots?: boolean }) => {
+      const res = await appStore.deleteProxyPool(poolId, opts)
+      for (const slot of res.removedSlots) {
+        await coreManager?.stopSlotTunnel(slot.id).catch(() => undefined)
+        if (slot.secretRef) {
+          await secretStore.deleteSecret(slot.secretRef).catch(() => undefined)
+        }
+      }
+      for (const accountId of res.affectedAccountIds) {
+        await runtime.destroyAccountView(accountId).catch(() => undefined)
+        const updatedAccount = appStore.getAccount(accountId)
+        if (updatedAccount) emitAccountUpdated(updatedAccount)
+      }
+      emitRuntimeUpdated()
+      return { pools: res.pools, items: res.items }
+    }
+  )
+
+  handle(
+    IPC_CHANNELS.proxies.syncPool,
+    async (_event, poolId: string, opts?: SyncProxyPoolOptions) => {
+      if (!subscriptionService) {
+        throw new Error('订阅同步服务未初始化')
+      }
+      const res = await subscriptionService.syncPoolSubscription(poolId, opts)
+      emitRuntimeUpdated()
+      return res
+    }
+  )
+
+  handle(
+    IPC_CHANNELS.proxies.moveSlotsToPool,
+    async (_event, slotIds: string[], targetPoolId: string) => {
+      const items = await appStore.moveProxySlotsToPool(slotIds, targetPoolId)
+      emitRuntimeUpdated()
+      return items
+    }
+  )
+
   handle(
     IPC_CHANNELS.proxies.import,
-    async (_event, rawText: string, defaultScheme?: ProxyScheme) => {
+    async (
+      _event,
+      rawText: string,
+      defaultScheme?: ProxyScheme,
+      poolId?: string,
+      newPoolName?: string
+    ) => {
+      let targetPoolId = normalizeSlotPoolId(poolId)
+      if (newPoolName?.trim()) {
+        const created = await appStore.createProxyPool({ name: newPoolName.trim() })
+        targetPoolId = created.id
+      } else if (!appStore.getProxyPool(targetPoolId)) {
+        throw new Error(`Proxy pool not found: ${poolId}`)
+      }
+
       const parsedPayload = parseSubscriptionContent(rawText, { defaultScheme })
       const supportedNodes = parsedPayload.nodes.filter((n) => n.supported)
 
@@ -461,6 +538,7 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
       for (const node of supportedNodes) {
         if (node.coreManaged && node.coreNode) {
           entries.push({
+            poolId: targetPoolId,
             creds: {
               scheme: 'socks5h',
               host: node.host,
@@ -480,6 +558,7 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
         } else if (node.standardCreds) {
           const identity = proxyEndpointIdentity(node.standardCreds)
           entries.push({
+            poolId: targetPoolId,
             creds: node.standardCreds,
             label: node.name !== `${node.standardCreds.scheme.toUpperCase()}-${node.host}:${node.port}` ? node.name : undefined,
             protocol: node.standardCreds.scheme,
@@ -519,25 +598,30 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
       }
 
       const items = appStore.listProxySlots()
+      const pools = appStore.listProxyPools()
       emitRuntimeUpdated()
       return {
         added: res.added.length,
         total: items.length,
-        items
+        poolId: targetPoolId,
+        items,
+        pools
       }
     }
   )
 
   handle(
     IPC_CHANNELS.proxies.add,
-    async (_event, input: ProxyCredentials & { label?: string }) => {
-      const { label, ...creds } = input
+    async (_event, input: ProxyCredentials & { label?: string; poolId?: string }) => {
+      const { label, poolId, ...creds } = input
       const secretRef = creds.password ? `proxy.${randomUUID()}` : undefined
       if (secretRef && creds.password) {
         await secretStore.setSecret(secretRef, creds.password)
       }
 
-      const res = await appStore.addProxySlots([{ creds, label, secretRef }])
+      const res = await appStore.addProxySlots([
+        { creds, label, secretRef, poolId: normalizeSlotPoolId(poolId) }
+      ])
       const added = res.added[0]
       if (!added) {
         if (secretRef) {
@@ -605,9 +689,9 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
     return account
   })
 
-  handle(IPC_CHANNELS.proxies.autoAssign, async () => {
+  handle(IPC_CHANNELS.proxies.autoAssign, async (_event, poolId?: string) => {
     const before = new Map(appStore.listAccounts().map((a) => [a.id, a]))
-    const result = await appStore.autoAssignProxyPool()
+    const result = await appStore.autoAssignProxyPool(poolId)
     for (const account of appStore.listAccounts()) {
       const prev = before.get(account.id)
       if (

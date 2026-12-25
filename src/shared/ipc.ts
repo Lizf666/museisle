@@ -2,6 +2,7 @@ import type {
   AccountRuntimeSnapshot,
   AppSettings,
   CreateAccountInput,
+  CreateProxyPoolInput,
   DiaryEntrySummary,
   ExitIpCollisionCheck,
   McpApprovalDecision,
@@ -17,6 +18,7 @@ import type {
   OrchestratorTestResult,
   ProxyCoreStatus,
   ProxyCredentials,
+  ProxyPool,
   ProxyProbeResult,
   ProxyScheme,
   ProxySlot,
@@ -31,9 +33,12 @@ import type {
   SubscriptionImportResult,
   SubscriptionPreviewInput,
   SubscriptionPreviewResult,
+  SyncProxyPoolOptions,
+  SyncProxyPoolResult,
   SystemProxyDetectionResult,
   TaskRecord,
   UpdateAccountInput,
+  UpdateProxyPoolInput,
   ViewBounds
 } from './types'
 
@@ -52,6 +57,12 @@ export const IPC_CHANNELS = {
   },
   proxies: {
     list: 'museisle:proxies:list',
+    listPools: 'museisle:proxies:pools-list',
+    createPool: 'museisle:proxies:pools-create',
+    updatePool: 'museisle:proxies:pools-update',
+    deletePool: 'museisle:proxies:pools-delete',
+    syncPool: 'museisle:proxies:pools-sync',
+    moveSlotsToPool: 'museisle:proxies:move-to-pool',
     import: 'museisle:proxies:import',
     add: 'museisle:proxies:add',
     remove: 'museisle:proxies:remove',
@@ -164,6 +175,7 @@ export interface IsolationAlertEvent {
     | 'direct_ip_leak_blocked'
     | 'cn_leak_blocked'
     | 'proxy_fail_closed'
+    | 'proxy_failover_switched'
     | 'account_quarantined'
     | 'shared_proxy_quarantined'
     | 'adapter_degraded'
@@ -222,14 +234,28 @@ export interface MuseIsleApi {
   }
   proxies: {
     list: () => Promise<ProxySlot[]>
-    import: (rawText: string, defaultScheme?: ProxyScheme) => Promise<{ added: number; total: number; items: ProxySlot[] }>
-    add: (input: ProxyCredentials & { label?: string }) => Promise<ProxySlot>
+    listPools: () => Promise<ProxyPool[]>
+    createPool: (input: CreateProxyPoolInput) => Promise<ProxyPool>
+    updatePool: (poolId: string, patch: UpdateProxyPoolInput) => Promise<ProxyPool>
+    deletePool: (
+      poolId: string,
+      opts?: { deleteSlots?: boolean }
+    ) => Promise<{ pools: ProxyPool[]; items: ProxySlot[] }>
+    syncPool: (poolId: string, opts?: SyncProxyPoolOptions) => Promise<SyncProxyPoolResult>
+    moveSlotsToPool: (slotIds: string[], targetPoolId: string) => Promise<ProxySlot[]>
+    import: (
+      rawText: string,
+      defaultScheme?: ProxyScheme,
+      poolId?: string,
+      newPoolName?: string
+    ) => Promise<{ added: number; total: number; poolId: string; items: ProxySlot[]; pools: ProxyPool[] }>
+    add: (input: ProxyCredentials & { label?: string; poolId?: string }) => Promise<ProxySlot>
     remove: (slotId: string) => Promise<ProxySlot[]>
     quarantine: (slotId: string, reason?: string) => Promise<ProxySlot>
     unquarantine: (slotId: string) => Promise<ProxySlot>
     assign: (accountId: string, slotId: string) => Promise<{ account: MuseAccount; slot: ProxySlot }>
     release: (accountId: string) => Promise<MuseAccount>
-    autoAssign: () => Promise<{ assignedCount: number; items: ProxySlot[] }>
+    autoAssign: (poolId?: string) => Promise<{ assignedCount: number; items: ProxySlot[] }>
     probe: (slotId: string) => Promise<ProxyProbeResult>
     probeAll: (slotIds?: string[]) => Promise<Record<string, ProxyProbeResult>>
     detectSystem: () => Promise<SystemProxyDetectionResult>

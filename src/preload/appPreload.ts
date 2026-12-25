@@ -44,8 +44,17 @@ const api: MuseIsleApi = {
   },
   proxies: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.proxies.list),
-    import: (rawText, defaultScheme) =>
-      ipcRenderer.invoke(IPC_CHANNELS.proxies.import, rawText, defaultScheme),
+    listPools: () => ipcRenderer.invoke(IPC_CHANNELS.proxies.listPools),
+    createPool: (input) => ipcRenderer.invoke(IPC_CHANNELS.proxies.createPool, input),
+    updatePool: (poolId, patch) =>
+      ipcRenderer.invoke(IPC_CHANNELS.proxies.updatePool, poolId, patch),
+    deletePool: (poolId, opts) =>
+      ipcRenderer.invoke(IPC_CHANNELS.proxies.deletePool, poolId, opts),
+    syncPool: (poolId, opts) => ipcRenderer.invoke(IPC_CHANNELS.proxies.syncPool, poolId, opts),
+    moveSlotsToPool: (slotIds, targetPoolId) =>
+      ipcRenderer.invoke(IPC_CHANNELS.proxies.moveSlotsToPool, slotIds, targetPoolId),
+    import: (rawText, defaultScheme, poolId, newPoolName) =>
+      ipcRenderer.invoke(IPC_CHANNELS.proxies.import, rawText, defaultScheme, poolId, newPoolName),
     add: (input) => ipcRenderer.invoke(IPC_CHANNELS.proxies.add, input),
     remove: (slotId) => ipcRenderer.invoke(IPC_CHANNELS.proxies.remove, slotId),
     quarantine: (slotId, reason) =>
@@ -53,7 +62,7 @@ const api: MuseIsleApi = {
     unquarantine: (slotId) => ipcRenderer.invoke(IPC_CHANNELS.proxies.unquarantine, slotId),
     assign: (accountId, slotId) => ipcRenderer.invoke(IPC_CHANNELS.proxies.assign, accountId, slotId),
     release: (accountId) => ipcRenderer.invoke(IPC_CHANNELS.proxies.release, accountId),
-    autoAssign: () => ipcRenderer.invoke(IPC_CHANNELS.proxies.autoAssign),
+    autoAssign: (poolId) => ipcRenderer.invoke(IPC_CHANNELS.proxies.autoAssign, poolId),
     probe: (slotId) => ipcRenderer.invoke(IPC_CHANNELS.proxies.probe, slotId),
     probeAll: (slotIds) => ipcRenderer.invoke(IPC_CHANNELS.proxies.probeAll, slotIds),
     detectSystem: () => ipcRenderer.invoke(IPC_CHANNELS.proxies.detectSystem),

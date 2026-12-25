@@ -142,6 +142,14 @@ export interface MuseAccount {
   pinned: boolean
   /** Bound proxy slot ID from the proxy pool (`null` only when direct/unassigned). */
   proxySlotId: string | null
+  /** Optional proxy pool binding (`pool_xxx`): account prefers/draws nodes from this pool. */
+  proxyPoolId?: string | null
+  /**
+   * Optional per-account auto-failover override: when `true`, automatically switches to the next
+   * healthy non-CN-leaked node in the same pool if the active node fails or is CN-leaked.
+   * When `undefined`, inherits `ProxyPool.autoFailover` (which defaults to `false`).
+   */
+  autoFailoverInPool?: boolean
   /** Fail-closed default `true`: refuse to load `muse.ai` without a verified proxy. */
   strictProxyOnly: boolean
   /** Permanently frozen per-account fingerprint profile. */
@@ -164,6 +172,8 @@ export interface CreateAccountInput {
   visibility?: AccountVisibility
   pinned?: boolean
   proxySlotId?: string | null
+  proxyPoolId?: string | null
+  autoFailoverInPool?: boolean
   strictProxyOnly?: boolean
   fingerprint?: Partial<FingerprintProfile>
 }
@@ -178,6 +188,9 @@ export interface UpdateAccountInput {
   visibility?: AccountVisibility
   pinned?: boolean
   proxySlotId?: string | null
+  proxyPoolId?: string | null
+  /** Pass `null` to clear per-account override and inherit the pool's `autoFailover` toggle. */
+  autoFailoverInPool?: boolean | null
   strictProxyOnly?: boolean
   /** Update fingerprint geo strategy (auto-follow proxy vs locked region) or timezone/locale. */
   fingerprint?: FingerprintGeoPatch
@@ -193,9 +206,74 @@ export interface UpdateAccountInput {
   eraseHistoryOnStandalone?: boolean
 }
 
+/** Named proxy pool grouping slots, optional subscription URL, and optional auto-failover policy. */
+export interface ProxyPool {
+  id: string
+  name: string
+  note?: string
+  /** True for the built-in default pool (`pool_default`), which cannot be deleted. */
+  isDefault?: boolean
+  /**
+   * Optional auto-failover toggle (default `false`): when enabled, accounts using this pool
+   * automatically switch to the next healthy non-CN-leaked node in this pool on failure/CN-leak.
+   */
+  autoFailover?: boolean
+  /** Local subscription URL bound to this pool for one-click refresh (stored locally in userData). */
+  subscriptionUrl?: string
+  /** Optional proxy URL used only when refreshing this pool's subscription. */
+  subscriptionFetchProxy?: string
+  lastSyncedAt?: number
+  lastSyncSummary?: string
+  lastSyncError?: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface CreateProxyPoolInput {
+  name: string
+  note?: string
+  autoFailover?: boolean
+  /** Optional subscription URL bound to this pool for one-click refresh. */
+  subscriptionUrl?: string
+  subscriptionFetchProxy?: string
+}
+
+export interface UpdateProxyPoolInput {
+  name?: string
+  note?: string
+  autoFailover?: boolean
+  /** Provide a URL string to save/replace, empty string or `null` to clear, or `undefined` to keep unchanged. */
+  subscriptionUrl?: string | null
+  subscriptionFetchProxy?: string
+}
+
+export interface SyncProxyPoolOptions {
+  /** Probe synced nodes & run CN-leak check after refreshing (default `false` for fast sync; UI offers quick check). */
+  probeAfterSync?: boolean
+  checkCnLeak?: boolean
+  /** Remove stale nodes in this pool that are no longer in the subscription and have 0 bound accounts. */
+  pruneUnboundRemoved?: boolean
+  fetchProxyUrl?: string
+}
+
+export interface SyncProxyPoolResult {
+  pool: ProxyPool
+  added: number
+  updated: number
+  removed: number
+  totalInPool: number
+  probed?: number
+  cleanCount?: number
+  cnLeakedCount?: number
+  items: ProxySlot[]
+  pools: ProxyPool[]
+}
+
 /** Public view of a proxy slot (never exposes plaintext password or private keys to renderer). */
 export interface ProxySlot {
   id: string
+  /** Owning proxy pool ID (defaults to `pool_default` for backward compatibility). */
+  poolId?: string
   label?: string
   scheme: ProxyScheme
   /** Underlying protocol (e.g. `vless`, `hysteria2`, `anytls`, `openvpn`, `ss`, `vmess`, `trojan`, `tuic`, `wireguard`). */
@@ -337,14 +415,24 @@ export interface SubscriptionImportInput {
   excludeCnLeaked?: boolean
   /** Only import nodes whose probe succeeded. */
   onlyReachable?: boolean
+  /** Target proxy pool ID (defaults to `pool_default`). */
+  poolId?: string
+  /** When provided, creates a new proxy pool with this name and imports into it. */
+  newPoolName?: string
+  /** Optional auto-failover toggle when creating a new pool during import. */
+  autoFailover?: boolean
+  /** Save the previewed subscription URL (encrypted) onto the target pool for future one-click refresh. */
+  saveSubscriptionToPool?: boolean
 }
 
 export interface SubscriptionImportResult {
+  poolId: string
   added: number
   skippedDuplicates: number
   skippedCnLeaked: number
   total: number
   items: ProxySlot[]
+  pools: ProxyPool[]
 }
 
 export interface SystemProxyDetectionResult {
@@ -597,6 +685,8 @@ export interface NetworkAuditSnapshot {
   accountId: string
   partition: string
   proxySlotId: string | null
+  proxyPoolId?: string | null
+  proxyPoolName?: string
   proxyStatus: 'standby' | 'connected' | 'blocked_fail_closed' | 'direct' | 'error'
   proxyProtocol?: ProxyProtocol
   coreTunnelActive?: boolean

@@ -21,11 +21,15 @@ import {
 } from '@shared/geoProfiles'
 import {
   DEFAULT_MAX_ACCOUNTS_PER_PROXY,
+  DEFAULT_PROXY_POOL_ID,
+  DEFAULT_PROXY_POOL_NAME,
   assignSpecificPoolSlot,
   clampMaxAccountsPerProxy,
   createMutex,
   getSlotAssignedAccountIds,
   normalizePoolSlot,
+  normalizeSlotPoolId,
+  pickBestSlotInPool,
   planPoolAssignment,
   quarantinePoolSlot,
   releasePoolSlot,
@@ -35,6 +39,7 @@ import { parseProxyLine, proxyEndpointIdentity } from '@shared/proxyUrl'
 import type {
   AppSettings,
   CreateAccountInput,
+  CreateProxyPoolInput,
   FingerprintGeoMode,
   FingerprintGeoPatch,
   FingerprintProfile,
@@ -44,13 +49,15 @@ import type {
   OrchestratorConfig,
   OrchestratorMessage,
   ProxyCredentials,
+  ProxyPool,
   ProxyScheme,
   ProxySlot,
   Room,
   RoomMessage,
   RoomMode,
   TaskRecord,
-  UpdateAccountInput
+  UpdateAccountInput,
+  UpdateProxyPoolInput
 } from '@shared/types'
 import { sanitizeRoomMembers, stripStandaloneFromRooms } from '../security/visibilityGuard'
 import { readJsonFile, writeJsonAtomic } from './jsonFile'
@@ -505,6 +512,7 @@ function mergeSettings(raw: unknown): AppSettings {
 export class AppStore {
   private readonly accountsPath: string
   private readonly proxyPoolPath: string
+  private readonly proxyPoolsPath: string
   private readonly roomsPath: string
   private readonly roomMessagesPath: string
   private readonly tasksPath: string
@@ -515,6 +523,7 @@ export class AppStore {
   constructor(private readonly dataDir: string) {
     this.accountsPath = join(dataDir, 'accounts.json')
     this.proxyPoolPath = join(dataDir, 'proxy-pool.json')
+    this.proxyPoolsPath = join(dataDir, 'proxy-pools.json')
     this.roomsPath = join(dataDir, 'rooms.json')
     this.roomMessagesPath = join(dataDir, 'room-messages.json')
     this.tasksPath = join(dataDir, 'tasks.json')
@@ -627,14 +636,29 @@ export class AppStore {
       const accounts = this.listAccounts()
       const now = Date.now()
       const id = randomUUID()
-      const proxySlotId = input.proxySlotId ?? null
+      const rawPoolId = input.proxyPoolId?.trim() || null
+      if (rawPoolId && !this.getProxyPool(rawPoolId)) {
+        throw new Error(`Proxy pool not found: ${rawPoolId}`)
+      }
+
+      let proxySlotId = input.proxySlotId ?? null
+      const isolation = this.getSettings().isolation
+      if (!proxySlotId && rawPoolId) {
+        const picked = pickBestSlotInPool(this.listProxySlots(), rawPoolId, {
+          excludeCnLeaked: Boolean(isolation.blockCnLeakedProxy),
+          maxAccountsPerProxy: isolation.maxAccountsPerProxy,
+          forAccountId: id
+        })
+        if (picked) {
+          proxySlotId = picked.id
+        }
+      }
 
       let boundSlotCountry: string | undefined
       if (proxySlotId) {
         const pool = this.listProxySlots()
-        const maxAccountsPerProxy = this.getSettings().isolation.maxAccountsPerProxy
         const { pool: nextPool, slot } = assignSpecificPoolSlot(pool, proxySlotId, id, {
-          maxAccountsPerProxy
+          maxAccountsPerProxy: isolation.maxAccountsPerProxy
         })
         boundSlotCountry = slot.lastCountry
         writeJsonAtomic(this.proxyPoolPath, nextPool)
@@ -655,6 +679,10 @@ export class AppStore {
         visibility: input.visibility ?? 'team',
         pinned: Boolean(input.pinned),
         proxySlotId,
+        ...(rawPoolId ? { proxyPoolId: rawPoolId } : {}),
+        ...(input.autoFailoverInPool !== undefined
+          ? { autoFailoverInPool: Boolean(input.autoFailoverInPool) }
+          : {}),
         strictProxyOnly: input.strictProxyOnly ?? true,
         fingerprint: createDeterministicFingerprint(id, initialFingerprintOverrides),
         health: 'active',
@@ -676,20 +704,50 @@ export class AppStore {
         throw new Error(`Account not found: ${accountId}`)
       }
       const prev = accounts[idx]!
+      const isolation = this.getSettings().isolation
+
+      let nextProxyPoolId: string | null | undefined = prev.proxyPoolId ?? null
+      const proxyPoolChanged = patch.proxyPoolId !== undefined && patch.proxyPoolId !== nextProxyPoolId
+      if (patch.proxyPoolId !== undefined) {
+        const trimmedPoolId = patch.proxyPoolId?.trim() || null
+        if (trimmedPoolId && !this.getProxyPool(trimmedPoolId)) {
+          throw new Error(`Proxy pool not found: ${trimmedPoolId}`)
+        }
+        nextProxyPoolId = trimmedPoolId
+      }
+
+      let desiredSlotId = patch.proxySlotId !== undefined ? patch.proxySlotId : prev.proxySlotId
+      // When switching an account to a proxy pool without picking a specific slot in that pool,
+      // automatically choose the best healthy non-CN-leaked slot from the target pool.
+      if (proxyPoolChanged && nextProxyPoolId && patch.proxySlotId === undefined) {
+        const allSlots = this.listProxySlots()
+        const currentSlot = desiredSlotId ? allSlots.find((s) => s.id === desiredSlotId) : undefined
+        const alreadyInTargetPool =
+          currentSlot &&
+          normalizeSlotPoolId(currentSlot.poolId) === nextProxyPoolId &&
+          currentSlot.status !== 'quarantined' &&
+          currentSlot.status !== 'error'
+        if (!alreadyInTargetPool) {
+          const picked = pickBestSlotInPool(allSlots, nextProxyPoolId, {
+            excludeCnLeaked: Boolean(isolation.blockCnLeakedProxy),
+            maxAccountsPerProxy: isolation.maxAccountsPerProxy,
+            forAccountId: accountId
+          })
+          desiredSlotId = picked?.id ?? null
+        }
+      }
 
       let nextProxySlotId = prev.proxySlotId
-      const proxySlotChanged =
-        patch.proxySlotId !== undefined && patch.proxySlotId !== prev.proxySlotId
+      const proxySlotChanged = desiredSlotId !== prev.proxySlotId
       let boundSlot: ProxySlot | undefined
       if (proxySlotChanged) {
         let pool = this.listProxySlots()
-        if (patch.proxySlotId === null) {
+        if (desiredSlotId === null) {
           pool = releasePoolSlot(pool, accountId)
           nextProxySlotId = null
         } else {
-          const maxAccountsPerProxy = this.getSettings().isolation.maxAccountsPerProxy
-          const bound = assignSpecificPoolSlot(pool, patch.proxySlotId!, accountId, {
-            maxAccountsPerProxy
+          const bound = assignSpecificPoolSlot(pool, desiredSlotId!, accountId, {
+            maxAccountsPerProxy: isolation.maxAccountsPerProxy
           })
           pool = bound.pool
           nextProxySlotId = bound.slot.id
@@ -718,6 +776,13 @@ export class AppStore {
         }
       }
 
+      const nextAutoFailover =
+        patch.autoFailoverInPool === undefined
+          ? prev.autoFailoverInPool
+          : patch.autoFailoverInPool === null
+            ? undefined
+            : Boolean(patch.autoFailoverInPool)
+
       const updated: MuseAccount = {
         ...prev,
         name: patch.name !== undefined ? patch.name.trim() || prev.name : prev.name,
@@ -725,6 +790,8 @@ export class AppStore {
         visibility: patch.visibility ?? prev.visibility,
         pinned: patch.pinned ?? prev.pinned,
         proxySlotId: nextProxySlotId,
+        proxyPoolId: nextProxyPoolId,
+        autoFailoverInPool: nextAutoFailover,
         strictProxyOnly: patch.strictProxyOnly ?? prev.strictProxyOnly,
         fingerprint: nextFingerprint,
         avatar: patch.avatar === undefined ? prev.avatar : (patch.avatar ?? undefined),
@@ -830,17 +897,266 @@ export class AppStore {
   }
 
   // ---------------------------------------------------------------------------
-  // Proxy Pool
+  // Proxy Pools (named collections of slots with optional subscription URL & auto-failover)
+  // ---------------------------------------------------------------------------
+
+  private readNormalizedProxyPools(): ProxyPool[] {
+    const raw = readJsonFile<ProxyPool[]>(this.proxyPoolsPath, [], Array.isArray)
+    const now = Date.now()
+    const seen = new Set<string>()
+    const pools: ProxyPool[] = []
+
+    for (const item of raw) {
+      if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim()) continue
+      const id = item.id.trim()
+      if (seen.has(id)) continue
+      seen.add(id)
+      const isDefault = id === DEFAULT_PROXY_POOL_ID
+      pools.push({
+        id,
+        name:
+          typeof item.name === 'string' && item.name.trim()
+            ? item.name.trim()
+            : isDefault
+              ? DEFAULT_PROXY_POOL_NAME
+              : id,
+        note: typeof item.note === 'string' && item.note.trim() ? item.note.trim() : undefined,
+        ...(isDefault ? { isDefault: true } : {}),
+        autoFailover: Boolean(item.autoFailover),
+        subscriptionUrl:
+          typeof item.subscriptionUrl === 'string' && item.subscriptionUrl.trim()
+            ? item.subscriptionUrl.trim()
+            : undefined,
+        subscriptionFetchProxy:
+          typeof item.subscriptionFetchProxy === 'string' && item.subscriptionFetchProxy.trim()
+            ? item.subscriptionFetchProxy.trim()
+            : undefined,
+        lastSyncedAt: typeof item.lastSyncedAt === 'number' ? item.lastSyncedAt : undefined,
+        lastSyncSummary:
+          typeof item.lastSyncSummary === 'string' && item.lastSyncSummary.trim()
+            ? item.lastSyncSummary.trim()
+            : undefined,
+        lastSyncError:
+          typeof item.lastSyncError === 'string' && item.lastSyncError.trim()
+            ? item.lastSyncError.trim()
+            : undefined,
+        createdAt: typeof item.createdAt === 'number' ? item.createdAt : now,
+        updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : now
+      })
+    }
+
+    if (!seen.has(DEFAULT_PROXY_POOL_ID)) {
+      pools.unshift({
+        id: DEFAULT_PROXY_POOL_ID,
+        name: DEFAULT_PROXY_POOL_NAME,
+        isDefault: true,
+        autoFailover: false,
+        createdAt: 0,
+        updatedAt: 0
+      })
+    } else {
+      // Always keep the default pool first for predictable UI ordering.
+      const defaultIdx = pools.findIndex((p) => p.id === DEFAULT_PROXY_POOL_ID)
+      if (defaultIdx > 0) {
+        const [def] = pools.splice(defaultIdx, 1)
+        pools.unshift(def!)
+      }
+    }
+
+    return pools
+  }
+
+  listProxyPools(): ProxyPool[] {
+    return this.readNormalizedProxyPools()
+  }
+
+  getProxyPool(poolId: string): ProxyPool | undefined {
+    const norm = normalizeSlotPoolId(poolId)
+    return this.readNormalizedProxyPools().find((p) => p.id === norm)
+  }
+
+  async createProxyPool(input: CreateProxyPoolInput): Promise<ProxyPool> {
+    return this.withLock(() => {
+      const name = input.name.trim()
+      if (!name) {
+        throw new Error('代理池名称不能为空')
+      }
+      const pools = this.readNormalizedProxyPools()
+      const now = Date.now()
+      const pool: ProxyPool = {
+        id: `pool_${randomUUID().slice(0, 10)}`,
+        name,
+        note: input.note?.trim() || undefined,
+        autoFailover: Boolean(input.autoFailover),
+        subscriptionUrl: input.subscriptionUrl?.trim() || undefined,
+        subscriptionFetchProxy: input.subscriptionFetchProxy?.trim() || undefined,
+        createdAt: now,
+        updatedAt: now
+      }
+      pools.push(pool)
+      writeJsonAtomic(this.proxyPoolsPath, pools)
+      return pool
+    })
+  }
+
+  async updateProxyPool(
+    poolId: string,
+    patch: UpdateProxyPoolInput &
+      Partial<Pick<ProxyPool, 'lastSyncedAt' | 'lastSyncSummary' | 'lastSyncError'>>
+  ): Promise<ProxyPool> {
+    return this.withLock(() => {
+      const normId = normalizeSlotPoolId(poolId)
+      const pools = this.readNormalizedProxyPools()
+      const idx = pools.findIndex((p) => p.id === normId)
+      if (idx < 0) {
+        throw new Error(`Proxy pool not found: ${poolId}`)
+      }
+      const prev = pools[idx]!
+      const nextName = patch.name !== undefined ? patch.name.trim() : prev.name
+      if (!nextName) {
+        throw new Error('代理池名称不能为空')
+      }
+      const nextSubUrl =
+        patch.subscriptionUrl === undefined
+          ? prev.subscriptionUrl
+          : patch.subscriptionUrl === null || !patch.subscriptionUrl.trim()
+            ? undefined
+            : patch.subscriptionUrl.trim()
+
+      const updated: ProxyPool = {
+        ...prev,
+        name: nextName,
+        note: patch.note !== undefined ? patch.note.trim() || undefined : prev.note,
+        autoFailover: patch.autoFailover !== undefined ? Boolean(patch.autoFailover) : prev.autoFailover,
+        subscriptionUrl: nextSubUrl,
+        subscriptionFetchProxy:
+          patch.subscriptionFetchProxy !== undefined
+            ? patch.subscriptionFetchProxy.trim() || undefined
+            : prev.subscriptionFetchProxy,
+        lastSyncedAt: patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : prev.lastSyncedAt,
+        lastSyncSummary:
+          patch.lastSyncSummary !== undefined ? patch.lastSyncSummary || undefined : prev.lastSyncSummary,
+        lastSyncError:
+          patch.lastSyncError !== undefined ? patch.lastSyncError || undefined : prev.lastSyncError,
+        updatedAt: Date.now()
+      }
+      pools[idx] = updated
+      writeJsonAtomic(this.proxyPoolsPath, pools)
+      return updated
+    })
+  }
+
+  async deleteProxyPool(
+    poolId: string,
+    opts?: { deleteSlots?: boolean }
+  ): Promise<{
+    pools: ProxyPool[]
+    items: ProxySlot[]
+    removedSlots: ProxySlot[]
+    affectedAccountIds: string[]
+  }> {
+    return this.withLock(() => {
+      const normId = normalizeSlotPoolId(poolId)
+      if (normId === DEFAULT_PROXY_POOL_ID) {
+        throw new Error('默认代理池不可删除（可重命名或修改配置）')
+      }
+      const pools = this.readNormalizedProxyPools()
+      if (!pools.some((p) => p.id === normId)) {
+        throw new Error(`Proxy pool not found: ${poolId}`)
+      }
+      const slots = this.listProxySlots()
+      const nextPools = pools.filter((p) => p.id !== normId)
+      writeJsonAtomic(this.proxyPoolsPath, nextPools)
+      const removedSlots: ProxySlot[] = []
+      const removedSlotIds = new Set<string>()
+      const affectedAccountSet = new Set<string>()
+      let nextSlots: ProxySlot[]
+
+      if (opts?.deleteSlots) {
+        nextSlots = []
+        for (const slot of slots) {
+          if (normalizeSlotPoolId(slot.poolId) === normId) {
+            removedSlots.push(slot)
+            removedSlotIds.add(slot.id)
+            for (const accId of getSlotAssignedAccountIds(slot)) {
+              affectedAccountSet.add(accId)
+            }
+          } else {
+            nextSlots.push(slot)
+          }
+        }
+      } else {
+        nextSlots = slots.map((slot) =>
+          normalizeSlotPoolId(slot.poolId) === normId
+            ? { ...slot, poolId: DEFAULT_PROXY_POOL_ID }
+            : slot
+        )
+      }
+      writeJsonAtomic(this.proxyPoolPath, nextSlots)
+
+      const accounts = this.listAccounts()
+      const now = Date.now()
+      let accountsChanged = false
+      const nextAccounts = accounts.map((acc) => {
+        const lostSlot = Boolean(acc.proxySlotId && removedSlotIds.has(acc.proxySlotId))
+        const boundDeletedPool = acc.proxyPoolId === normId
+        if (!lostSlot && !boundDeletedPool) return acc
+        accountsChanged = true
+        if (lostSlot) affectedAccountSet.add(acc.id)
+        return {
+          ...acc,
+          ...(lostSlot ? { proxySlotId: null } : {}),
+          ...(boundDeletedPool
+            ? { proxyPoolId: opts?.deleteSlots ? null : DEFAULT_PROXY_POOL_ID }
+            : {}),
+          updatedAt: now
+        }
+      })
+      if (accountsChanged) {
+        writeJsonAtomic(this.accountsPath, nextAccounts)
+      }
+
+      return {
+        pools: nextPools,
+        items: nextSlots,
+        removedSlots,
+        affectedAccountIds: Array.from(affectedAccountSet)
+      }
+    })
+  }
+
+  // ---------------------------------------------------------------------------
+  // Proxy Slots
   // ---------------------------------------------------------------------------
 
   listProxySlots(): ProxySlot[] {
-    return readJsonFile<ProxySlot[]>(this.proxyPoolPath, [], Array.isArray).map((slot) =>
-      normalizePoolSlot(slot)
-    )
+    const validPoolIds = new Set(this.readNormalizedProxyPools().map((p) => p.id))
+    return readJsonFile<ProxySlot[]>(this.proxyPoolPath, [], Array.isArray).map((slot) => {
+      const normalized = normalizePoolSlot(slot)
+      if (!validPoolIds.has(normalized.poolId!)) {
+        return { ...normalized, poolId: DEFAULT_PROXY_POOL_ID }
+      }
+      return normalized
+    })
   }
 
   getProxySlot(slotId: string): ProxySlot | undefined {
     return this.listProxySlots().find((s) => s.id === slotId)
+  }
+
+  async moveProxySlotsToPool(slotIds: readonly string[], targetPoolId: string): Promise<ProxySlot[]> {
+    return this.withLock(() => {
+      const normTarget = normalizeSlotPoolId(targetPoolId)
+      if (!this.getProxyPool(normTarget)) {
+        throw new Error(`Proxy pool not found: ${targetPoolId}`)
+      }
+      const targetSet = new Set(slotIds)
+      const next = this.listProxySlots().map((slot) =>
+        targetSet.has(slot.id) ? { ...slot, poolId: normTarget } : slot
+      )
+      writeJsonAtomic(this.proxyPoolPath, next)
+      return next
+    })
   }
 
   async addProxySlots(
@@ -852,6 +1168,7 @@ export class AppStore {
       } & Partial<
         Pick<
           ProxySlot,
+          | 'poolId'
           | 'protocol'
           | 'coreManaged'
           | 'protocolDetail'
@@ -871,19 +1188,26 @@ export class AppStore {
     >
   ): Promise<{ added: ProxySlot[]; items: ProxySlot[] }> {
     return this.withLock(() => {
+      const validPoolIds = new Set(this.readNormalizedProxyPools().map((p) => p.id))
       const existing = this.listProxySlots()
       const seen = new Set(
-        existing.map((slot) => slot.nodeFingerprint || proxyEndpointIdentity(slot))
+        existing.map(
+          (slot) =>
+            `${normalizeSlotPoolId(slot.poolId)}::${slot.nodeFingerprint || proxyEndpointIdentity(slot)}`
+        )
       )
       const added: ProxySlot[] = []
       const now = Date.now()
 
       for (const entry of entries) {
-        const identity = entry.nodeFingerprint || proxyEndpointIdentity(entry.creds)
+        const rawPoolId = normalizeSlotPoolId(entry.poolId)
+        const poolId = validPoolIds.has(rawPoolId) ? rawPoolId : DEFAULT_PROXY_POOL_ID
+        const identity = `${poolId}::${entry.nodeFingerprint || proxyEndpointIdentity(entry.creds)}`
         if (seen.has(identity)) continue
         seen.add(identity)
         const slot: ProxySlot = {
           id: `px_${randomUUID().slice(0, 12)}`,
+          poolId,
           label: entry.label,
           scheme: entry.creds.scheme,
           protocol: entry.protocol ?? entry.creds.scheme,
@@ -932,7 +1256,15 @@ export class AppStore {
     patch: Partial<
       Pick<
         ProxySlot,
+        | 'poolId'
         | 'label'
+        | 'scheme'
+        | 'host'
+        | 'port'
+        | 'username'
+        | 'hasPassword'
+        | 'sourceLabel'
+        | 'nodeFingerprint'
         | 'status'
         | 'secretRef'
         | 'protocol'
@@ -1032,7 +1364,8 @@ export class AppStore {
 
   async assignProxySlot(
     accountId: string,
-    slotId: string
+    slotId: string,
+    opts?: { preservePoolId?: boolean }
   ): Promise<{ account: MuseAccount; slot: ProxySlot }> {
     return this.withLock(() => {
       const accounts = this.listAccounts()
@@ -1050,9 +1383,65 @@ export class AppStore {
 
       const prevAccount = accounts[idx]!
       const aligned = alignFingerprintToCountry(prevAccount.fingerprint, slot.lastCountry)
+      const nextPoolId = opts?.preservePoolId
+        ? prevAccount.proxyPoolId
+        : prevAccount.proxyPoolId &&
+            normalizeSlotPoolId(slot.poolId) === normalizeSlotPoolId(prevAccount.proxyPoolId)
+          ? prevAccount.proxyPoolId
+          : null
       const updatedAccount: MuseAccount = {
         ...prevAccount,
         proxySlotId: slot.id,
+        proxyPoolId: nextPoolId,
+        fingerprint: aligned.fingerprint,
+        updatedAt: Date.now()
+      }
+      accounts[idx] = updatedAccount
+      writeJsonAtomic(this.accountsPath, accounts)
+      return { account: updatedAccount, slot }
+    })
+  }
+
+  /**
+   * Pick and assign the best healthy (non-CN-leaked by default) slot in `poolId` to `accountId`.
+   * Used both when launching a pool-bound account with no active slot and during optional auto-failover.
+   */
+  async assignBestSlotFromPool(
+    accountId: string,
+    poolId: string,
+    opts?: {
+      excludeSlotIds?: ReadonlySet<string>
+      excludeCnLeaked?: boolean
+      preservePoolBinding?: boolean
+    }
+  ): Promise<{ account: MuseAccount; slot: ProxySlot } | null> {
+    return this.withLock(() => {
+      const accounts = this.listAccounts()
+      const idx = accounts.findIndex((a) => a.id === accountId)
+      if (idx < 0) throw new Error(`Account not found: ${accountId}`)
+
+      const normPoolId = normalizeSlotPoolId(poolId)
+      const allSlots = this.listProxySlots()
+      const isolation = this.getSettings().isolation
+      const candidate = pickBestSlotInPool(allSlots, normPoolId, {
+        excludeSlotIds: opts?.excludeSlotIds,
+        excludeCnLeaked: opts?.excludeCnLeaked !== false,
+        maxAccountsPerProxy: isolation.maxAccountsPerProxy,
+        forAccountId: accountId
+      })
+      if (!candidate) return null
+
+      const { pool: nextPool, slot } = assignSpecificPoolSlot(allSlots, candidate.id, accountId, {
+        maxAccountsPerProxy: isolation.maxAccountsPerProxy
+      })
+      writeJsonAtomic(this.proxyPoolPath, nextPool)
+
+      const prevAccount = accounts[idx]!
+      const aligned = alignFingerprintToCountry(prevAccount.fingerprint, slot.lastCountry)
+      const updatedAccount: MuseAccount = {
+        ...prevAccount,
+        proxySlotId: slot.id,
+        ...(opts?.preservePoolBinding !== false ? { proxyPoolId: prevAccount.proxyPoolId ?? normPoolId } : {}),
         fingerprint: aligned.fingerprint,
         updatedAt: Date.now()
       }
@@ -1074,6 +1463,7 @@ export class AppStore {
       const updatedAccount: MuseAccount = {
         ...accounts[idx]!,
         proxySlotId: null,
+        proxyPoolId: null,
         updatedAt: Date.now()
       }
       accounts[idx] = updatedAccount
@@ -1082,8 +1472,14 @@ export class AppStore {
     })
   }
 
-  async autoAssignProxyPool(): Promise<{ assignedCount: number; items: ProxySlot[] }> {
+  async autoAssignProxyPool(
+    poolId?: string
+  ): Promise<{ assignedCount: number; items: ProxySlot[] }> {
     return this.withLock(() => {
+      const targetPoolId = poolId ? normalizeSlotPoolId(poolId) : undefined
+      if (targetPoolId && !this.getProxyPool(targetPoolId)) {
+        throw new Error(`Proxy pool not found: ${poolId}`)
+      }
       const accounts = this.listAccounts()
       const activeAccountIds = accounts
         .filter((a) => a.health !== 'quarantined' && a.health !== 'banned')
@@ -1092,7 +1488,8 @@ export class AppStore {
       const isolation = this.getSettings().isolation
       const plan = planPoolAssignment(this.listProxySlots(), activeAccountIds, undefined, {
         maxAccountsPerProxy: isolation.maxAccountsPerProxy,
-        excludeCnLeaked: Boolean(isolation.blockCnLeakedProxy)
+        excludeCnLeaked: Boolean(isolation.blockCnLeakedProxy),
+        poolId: targetPoolId
       })
       writeJsonAtomic(this.proxyPoolPath, plan.pool)
 

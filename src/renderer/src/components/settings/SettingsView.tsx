@@ -4,7 +4,10 @@ import {
   Check,
   Compass,
   Copy,
+  FolderPlus,
   KeyRound,
+  Layers,
+  Link2,
   Moon,
   Network,
   Palette,
@@ -22,8 +25,10 @@ import {
 import type { McpClientSnippets } from '@shared/ipc'
 import {
   clampMaxAccountsPerProxy,
+  DEFAULT_PROXY_POOL_ID,
   getSlotAssignedAccountIds,
-  getSlotIpUsage
+  getSlotIpUsage,
+  normalizeSlotPoolId
 } from '@shared/proxyPool'
 import type {
   ManualObserverMode,
@@ -39,6 +44,8 @@ import { cn } from '@/lib/cn'
 import { getMuseIsleApi } from '@/lib/ipcClient'
 import { type SettingsTab, useAppStore } from '@/store/useAppStore'
 import { SubscriptionImportCard } from './SubscriptionImportCard'
+
+const QUICK_IMPORT_NEW_POOL = '__quick_import_new_pool__'
 
 interface HeaderPair {
   key: string
@@ -65,11 +72,17 @@ export function SettingsView() {
   const settings = useAppStore((s) => s.settings)
   const accounts = useAppStore((s) => s.accounts)
   const proxies = useAppStore((s) => s.proxies)
+  const proxyPools = useAppStore((s) => s.proxyPools)
   const runtimeStatus = useAppStore((s) => s.runtimeStatus)
   const mcpStatus = useAppStore((s) => s.mcpStatus)
   const updateOrchestratorConfig = useAppStore((s) => s.updateOrchestratorConfig)
   const updateAppSettings = useAppStore((s) => s.updateAppSettings)
   const setTheme = useAppStore((s) => s.setTheme)
+  const createProxyPool = useAppStore((s) => s.createProxyPool)
+  const updateProxyPool = useAppStore((s) => s.updateProxyPool)
+  const deleteProxyPool = useAppStore((s) => s.deleteProxyPool)
+  const syncProxyPool = useAppStore((s) => s.syncProxyPool)
+  const moveSlotsToPool = useAppStore((s) => s.moveSlotsToPool)
   const importProxies = useAppStore((s) => s.importProxies)
   const removeProxy = useAppStore((s) => s.removeProxy)
   const quarantineProxy = useAppStore((s) => s.quarantineProxy)
@@ -107,6 +120,25 @@ export function SettingsView() {
   const [testResult, setTestResult] = useState<OrchestratorTestResult | null>(null)
 
   // --- Tab 2: Proxies & Isolation ---
+  const [selectedPoolFilter, setSelectedPoolFilter] = useState<string>('all')
+  const [creatingPool, setCreatingPool] = useState(false)
+  const [newPoolName, setNewPoolName] = useState('')
+  const [newPoolNote, setNewPoolNote] = useState('')
+  const [newPoolSubUrl, setNewPoolSubUrl] = useState('')
+  const [newPoolAutoFailover, setNewPoolAutoFailover] = useState(false)
+  const [savingNewPool, setSavingNewPool] = useState(false)
+  const [editPoolName, setEditPoolName] = useState('')
+  const [editPoolNote, setEditPoolNote] = useState('')
+  const [editPoolSubUrl, setEditPoolSubUrl] = useState('')
+  const [editPoolFetchProxy, setEditPoolFetchProxy] = useState('')
+  const [editPoolAutoFailover, setEditPoolAutoFailover] = useState(false)
+  const [savingPoolConfig, setSavingPoolConfig] = useState(false)
+  const [syncingPoolId, setSyncingPoolId] = useState<string | null>(null)
+  const [syncProbeAfter, setSyncProbeAfter] = useState(true)
+  const [syncPruneRemoved, setSyncPruneRemoved] = useState(false)
+  const [confirmDeletePool, setConfirmDeletePool] = useState(false)
+  const [quickImportPoolId, setQuickImportPoolId] = useState<string>(DEFAULT_PROXY_POOL_ID)
+  const [quickImportNewPoolName, setQuickImportNewPoolName] = useState('')
   const [proxyImportText, setProxyImportText] = useState('')
   const [defaultScheme, setDefaultScheme] = useState<ProxyScheme>('socks5h')
   const [importingProxies, setImportingProxies] = useState(false)
@@ -300,12 +332,167 @@ export function SettingsView() {
     }
   }
 
+  useEffect(() => {
+    setConfirmDeletePool(false)
+    if (selectedPoolFilter === 'all') return
+    const target = proxyPools.find((p) => p.id === selectedPoolFilter)
+    if (!target) {
+      setSelectedPoolFilter('all')
+      return
+    }
+    setEditPoolName(target.name)
+    setEditPoolNote(target.note ?? '')
+    setEditPoolSubUrl(target.subscriptionUrl ?? '')
+    setEditPoolFetchProxy(target.subscriptionFetchProxy ?? '')
+    setEditPoolAutoFailover(Boolean(target.autoFailover))
+    setQuickImportPoolId((prev) => (prev === QUICK_IMPORT_NEW_POOL ? prev : target.id))
+  }, [selectedPoolFilter, proxyPools])
+
+  useEffect(() => {
+    if (
+      quickImportPoolId !== QUICK_IMPORT_NEW_POOL &&
+      proxyPools.length > 0 &&
+      !proxyPools.some((p) => p.id === quickImportPoolId)
+    ) {
+      setQuickImportPoolId(DEFAULT_PROXY_POOL_ID)
+    }
+  }, [proxyPools, quickImportPoolId])
+
+  const handleCreatePool = async () => {
+    const trimmedName = newPoolName.trim()
+    if (!trimmedName) {
+      pushToast({ tone: 'warning', title: '请输入代理池名称' })
+      return
+    }
+    setSavingNewPool(true)
+    try {
+      const created = await createProxyPool({
+        name: trimmedName,
+        note: newPoolNote.trim() || undefined,
+        subscriptionUrl: newPoolSubUrl.trim() || undefined,
+        autoFailover: newPoolAutoFailover
+      })
+      if (created) {
+        setSelectedPoolFilter(created.id)
+        setQuickImportPoolId(created.id)
+      }
+      setCreatingPool(false)
+      setNewPoolName('')
+      setNewPoolNote('')
+      setNewPoolSubUrl('')
+      setNewPoolAutoFailover(false)
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '新建代理池失败',
+        detail: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setSavingNewPool(false)
+    }
+  }
+
+  const handleSavePoolConfig = async (poolId: string) => {
+    if (!editPoolName.trim()) {
+      pushToast({ tone: 'warning', title: '代理池名称不能为空' })
+      return
+    }
+    setSavingPoolConfig(true)
+    try {
+      await updateProxyPool(poolId, {
+        name: editPoolName.trim(),
+        note: editPoolNote.trim(),
+        subscriptionUrl: editPoolSubUrl.trim() || null,
+        subscriptionFetchProxy: editPoolFetchProxy.trim(),
+        autoFailover: editPoolAutoFailover
+      })
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '保存代理池配置失败',
+        detail: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setSavingPoolConfig(false)
+    }
+  }
+
+  const handleSyncPool = async (poolId: string) => {
+    const pool = proxyPools.find((p) => p.id === poolId)
+    if (!pool) return
+    const trimmedUrl = editPoolSubUrl.trim()
+    if (!trimmedUrl) {
+      pushToast({ tone: 'warning', title: '请先为该代理池填写订阅链接' })
+      return
+    }
+    setSyncingPoolId(poolId)
+    try {
+      // Auto-save unsaved URL / fetch proxy / failover edits before syncing so one click always works.
+      if (
+        trimmedUrl !== (pool.subscriptionUrl ?? '') ||
+        editPoolFetchProxy.trim() !== (pool.subscriptionFetchProxy ?? '') ||
+        editPoolName.trim() !== pool.name ||
+        editPoolNote.trim() !== (pool.note ?? '') ||
+        editPoolAutoFailover !== Boolean(pool.autoFailover)
+      ) {
+        await updateProxyPool(poolId, {
+          name: editPoolName.trim() || pool.name,
+          note: editPoolNote.trim(),
+          subscriptionUrl: trimmedUrl,
+          subscriptionFetchProxy: editPoolFetchProxy.trim(),
+          autoFailover: editPoolAutoFailover
+        })
+      }
+      await syncProxyPool(poolId, {
+        probeAfterSync: syncProbeAfter,
+        checkCnLeak: true,
+        pruneUnboundRemoved: syncPruneRemoved
+      })
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: `刷新代理池「${pool.name}」失败`,
+        detail: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setSyncingPoolId(null)
+    }
+  }
+
+  const handleDeletePool = async (poolId: string, deleteSlots: boolean) => {
+    try {
+      await deleteProxyPool(poolId, { deleteSlots })
+      setConfirmDeletePool(false)
+      setSelectedPoolFilter('all')
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: '删除代理池失败',
+        detail: err instanceof Error ? err.message : String(err)
+      })
+    }
+  }
+
   const handleImportProxies = async () => {
     if (!proxyImportText.trim()) return
+    const creatingNew = quickImportPoolId === QUICK_IMPORT_NEW_POOL
+    if (creatingNew && !quickImportNewPoolName.trim()) {
+      pushToast({ tone: 'warning', title: '请输入新建代理池的名称' })
+      return
+    }
     setImportingProxies(true)
     try {
-      await importProxies(proxyImportText, defaultScheme)
+      await importProxies(
+        proxyImportText,
+        defaultScheme,
+        creatingNew ? undefined : quickImportPoolId,
+        creatingNew ? quickImportNewPoolName.trim() : undefined
+      )
       setProxyImportText('')
+      if (creatingNew) {
+        setQuickImportNewPoolName('')
+        setQuickImportPoolId(DEFAULT_PROXY_POOL_ID)
+      }
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -868,10 +1055,21 @@ export function SettingsView() {
           {settingsTab === 'proxies' && (() => {
             const savedMaxPerProxy = clampMaxAccountsPerProxy(settings.isolation.maxAccountsPerProxy)
             const isUnlimitedCap = savedMaxPerProxy === 0
-            const freeSlotCount = proxies.filter(
+            const poolById = new Map(proxyPools.map((pool) => [pool.id, pool]))
+            const slotCountByPoolId = new Map<string, number>()
+            for (const slot of proxies) {
+              const pid = normalizeSlotPoolId(slot.poolId)
+              slotCountByPoolId.set(pid, (slotCountByPoolId.get(pid) ?? 0) + 1)
+            }
+            const activePool =
+              selectedPoolFilter !== 'all' ? poolById.get(selectedPoolFilter) ?? null : null
+            const visibleProxies = activePool
+              ? proxies.filter((slot) => normalizeSlotPoolId(slot.poolId) === activePool.id)
+              : proxies
+            const freeSlotCount = visibleProxies.filter(
               (p) => p.status !== 'quarantined' && p.status !== 'error' && getSlotAssignedAccountIds(p).length === 0
             ).length
-            const sharedSlotCount = proxies.filter((p) => {
+            const sharedSlotCount = visibleProxies.filter((p) => {
               const count = getSlotAssignedAccountIds(p).length
               return (
                 p.status !== 'quarantined' &&
@@ -882,23 +1080,759 @@ export function SettingsView() {
             }).length
             const fullSlotCount = isUnlimitedCap
               ? 0
-              : proxies.filter((p) => {
+              : visibleProxies.filter((p) => {
                   const count = getSlotAssignedAccountIds(p).length
                   return p.status !== 'quarantined' && p.status !== 'error' && count >= savedMaxPerProxy
                 }).length
-            const quarantinedSlotCount = proxies.filter((p) => p.status === 'quarantined').length
+            const quarantinedSlotCount = visibleProxies.filter((p) => p.status === 'quarantined').length
 
             return (
             <>
               <div>
-                <h2 className="text-[16px] font-semibold text-ink">代理池、内置核心与防连坐隔离策略</h2>
+                <h2 className="text-[16px] font-semibold text-ink">多代理池、内置核心与防连坐隔离策略</h2>
                 <p className="mt-1 text-[12.5px] text-ink-muted">
-                  内置 Mihomo 核心原生支持 Clash 订阅（VLESS+REALITY / Hysteria2 / AnyTLS / OpenVPN 等）与静态代理，支持 Instagram 送中（CN）检测、实时显示每个 IP 当前使用号数与熔断隔离。
+                  支持建立多个独立代理池（可各自绑定订阅链接一键刷新、按需开启故障/送中自动切换），内置 Mihomo 核心原生运行 Clash 订阅与 OpenVPN，实时检测 Instagram 送中（CN）与同 IP 绑定号数。
                 </p>
               </div>
 
               {/* Built-in Core, Clash/OVPN Subscription & CN-Leak Checker */}
-              <SubscriptionImportCard />
+              <SubscriptionImportCard
+                defaultPoolId={activePool?.id}
+                onImportedPool={(poolId) => setSelectedPoolFilter(poolId)}
+              />
+
+              {/* Multi-Proxy-Pool Manager + Scoped Slot List */}
+              <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+                {/* Header & Pool Tabs */}
+                <div className="space-y-3 border-b border-line p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Layers className="size-4 text-accent-500" />
+                      <h3 className="text-[13.5px] font-semibold text-ink">
+                        代理池管理与槽位列表
+                      </h3>
+                      <span className="rounded-full bg-sunken px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
+                        {proxyPools.length || 1} 个代理池 · 共 {proxies.length} 节点
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setCreatingPool((v) => !v)}
+                      className="press inline-flex items-center gap-1.5 rounded-xl bg-accent-600 px-3 py-1.5 text-[12px] font-medium text-accent-fg hover:bg-accent-700"
+                    >
+                      <FolderPlus className="size-3.5" />
+                      {creatingPool ? '收起新建表单' : '新建代理池'}
+                    </button>
+                  </div>
+
+                  {/* Inline Create Pool Form */}
+                  {creatingPool && (
+                    <div className="space-y-2.5 rounded-xl border border-accent-500/30 bg-main p-3.5">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-[11.5px] font-medium text-ink">
+                            代理池名称 <span className="text-status-error-ink">*</span>
+                          </label>
+                          <input
+                            value={newPoolName}
+                            onChange={(e) => setNewPoolName(e.target.value)}
+                            placeholder="例如：日本住宅 / 主力机场 / 备用 OpenVPN"
+                            className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-[12px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11.5px] font-medium text-ink">
+                            备注（可选）
+                          </label>
+                          <input
+                            value={newPoolNote}
+                            onChange={(e) => setNewPoolNote(e.target.value)}
+                            placeholder="例如：仅给主力协作账号使用"
+                            className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-[12px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[11.5px] font-medium text-ink">
+                          绑定订阅链接（可选 · 直接保存在本地 proxy-pools.json，可随时查看修改）
+                        </label>
+                        <input
+                          value={newPoolSubUrl}
+                          onChange={(e) => setNewPoolSubUrl(e.target.value)}
+                          placeholder="https://example.com/sub.yaml（留空则仅手动导入节点）"
+                          className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-[11.5px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-ink-secondary">
+                          <input
+                            type="checkbox"
+                            checked={newPoolAutoFailover}
+                            onChange={(e) => setNewPoolAutoFailover(e.target.checked)}
+                            className="accent-accent-600"
+                          />
+                          故障或送中时，自动切换本池下一个未送中节点（可选，默认关闭）
+                        </label>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setCreatingPool(false)}
+                            className="press rounded-lg border border-line-strong bg-surface px-3 py-1 text-[11.5px] text-ink-secondary hover:bg-hover"
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingNewPool || !newPoolName.trim()}
+                            onClick={() => void handleCreatePool()}
+                            className="press inline-flex items-center gap-1 rounded-lg bg-accent-600 px-3 py-1 text-[11.5px] font-medium text-accent-fg hover:bg-accent-700 disabled:opacity-45"
+                          >
+                            <Plus className="size-3.5" />
+                            {savingNewPool ? '创建中…' : '确认创建'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Pool Filter Pills */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPoolFilter('all')}
+                      className={cn(
+                        'press inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors',
+                        selectedPoolFilter === 'all'
+                          ? 'border-accent-500 bg-accent-600 text-accent-fg'
+                          : 'border-line bg-main text-ink-secondary hover:border-line-strong hover:text-ink'
+                      )}
+                    >
+                      <span>全部代理池</span>
+                      <span
+                        className={cn(
+                          'rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums',
+                          selectedPoolFilter === 'all'
+                            ? 'bg-white/20 text-accent-fg'
+                            : 'bg-sunken text-ink-muted'
+                        )}
+                      >
+                        {proxies.length}
+                      </span>
+                    </button>
+
+                    {proxyPools.map((pool) => {
+                      const count = slotCountByPoolId.get(pool.id) ?? 0
+                      const selected = selectedPoolFilter === pool.id
+                      return (
+                        <button
+                          key={pool.id}
+                          type="button"
+                          onClick={() => setSelectedPoolFilter(pool.id)}
+                          className={cn(
+                            'press inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors',
+                            selected
+                              ? 'border-accent-500 bg-accent-600 text-accent-fg'
+                              : 'border-line bg-main text-ink-secondary hover:border-line-strong hover:text-ink'
+                          )}
+                        >
+                          <span>{pool.name}</span>
+                          {pool.subscriptionUrl && (
+                            <Link2
+                              className={cn(
+                                'size-3',
+                                selected ? 'text-accent-fg/90' : 'text-accent-500'
+                              )}
+                            />
+                          )}
+                          {pool.autoFailover && (
+                            <span
+                              className={cn(
+                                'rounded px-1 py-0.2 text-[9.5px] font-semibold',
+                                selected
+                                  ? 'bg-white/20 text-accent-fg'
+                                  : 'bg-status-online/14 text-status-online-ink'
+                              )}
+                            >
+                              自动切
+                            </span>
+                          )}
+                          <span
+                            className={cn(
+                              'rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums',
+                              selected
+                                ? 'bg-white/20 text-accent-fg'
+                                : 'bg-sunken text-ink-muted'
+                            )}
+                          >
+                            {count}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {/* Active Pool Config & One-Click Subscription Refresh */}
+                  {activePool && (
+                    <div className="space-y-3 rounded-xl border border-line bg-main p-3.5">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
+                            代理池名称{activePool.isDefault ? '（默认内置池，不可删除但可改名）' : ''}
+                          </label>
+                          <input
+                            value={editPoolName}
+                            onChange={(e) => setEditPoolName(e.target.value)}
+                            className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-[12px] text-ink focus:border-accent-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
+                            备注（可选）
+                          </label>
+                          <input
+                            value={editPoolNote}
+                            onChange={(e) => setEditPoolNote(e.target.value)}
+                            placeholder="例如：JP 专线 / 仅限低频号"
+                            className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-[12px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        <div className="sm:col-span-2">
+                          <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
+                            绑定的订阅链接（明文保存于本地 proxy-pools.json，可随时修改后点击刷新）
+                          </label>
+                          <input
+                            value={editPoolSubUrl}
+                            onChange={(e) => setEditPoolSubUrl(e.target.value)}
+                            placeholder="https://example.com/sub.yaml（留空表示不绑定订阅）"
+                            className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-[11.5px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
+                            拉取订阅代理（可选）
+                          </label>
+                          <input
+                            value={editPoolFetchProxy}
+                            onChange={(e) => setEditPoolFetchProxy(e.target.value)}
+                            placeholder="留空自动直连/DoH/系统代理"
+                            className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-[11.5px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+                          />
+                        </div>
+                      </div>
+
+                      <label className="flex cursor-pointer items-start gap-2 text-[12px] text-ink-secondary">
+                        <input
+                          type="checkbox"
+                          checked={editPoolAutoFailover}
+                          onChange={(e) => setEditPoolAutoFailover(e.target.checked)}
+                          className="mt-0.5 accent-accent-600"
+                        />
+                        <span>
+                          <strong className="font-medium text-ink">
+                            节点不可用或送中时，自动切换本池下一个未送中节点（可选）
+                          </strong>
+                          <span className="block text-[11px] text-ink-muted">
+                            默认关闭。开启后，本池内的账号遇到启动失败、核心隧道异常或送中拦截时，会自动尝试同池其他未送中健康节点；若全池无可用节点仍严格 Fail-Closed 断网。
+                          </span>
+                        </span>
+                      </label>
+
+                      {(activePool.lastSyncedAt || activePool.lastSyncError) && (
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          {activePool.lastSyncedAt && (
+                            <span className="text-ink-muted">
+                              上次刷新：{new Date(activePool.lastSyncedAt).toLocaleString()}
+                              {activePool.lastSyncSummary ? ` · ${activePool.lastSyncSummary}` : ''}
+                            </span>
+                          )}
+                          {activePool.lastSyncError && (
+                            <span className="text-status-error-ink">
+                              上次错误：{activePool.lastSyncError}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
+                        <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-ink-secondary">
+                          <label className="flex cursor-pointer items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={syncProbeAfter}
+                              onChange={(e) => setSyncProbeAfter(e.target.checked)}
+                              className="accent-accent-600"
+                            />
+                            刷新后探活 + 送中检测
+                          </label>
+                          <label className="flex cursor-pointer items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={syncPruneRemoved}
+                              onChange={(e) => setSyncPruneRemoved(e.target.checked)}
+                              className="accent-accent-600"
+                            />
+                            清理订阅中已移除的未绑定节点
+                          </label>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {!activePool.isDefault && !confirmDeletePool && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePool(true)}
+                              className="press inline-flex items-center gap-1 rounded-lg border border-status-error/30 bg-status-error/8 px-2.5 py-1.5 text-[11.5px] font-medium text-status-error-ink hover:bg-status-error/15"
+                            >
+                              <Trash2 className="size-3.5" />
+                              删除代理池
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={savingPoolConfig}
+                            onClick={() => void handleSavePoolConfig(activePool.id)}
+                            className="press inline-flex items-center gap-1 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-[11.5px] font-medium text-ink hover:bg-hover disabled:opacity-50"
+                          >
+                            <Save className="size-3.5" />
+                            {savingPoolConfig ? '保存中…' : '保存池配置'}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={syncingPoolId === activePool.id || !editPoolSubUrl.trim()}
+                            onClick={() => void handleSyncPool(activePool.id)}
+                            className="press inline-flex items-center gap-1.5 rounded-lg bg-accent-600 px-3 py-1.5 text-[11.5px] font-medium text-accent-fg hover:bg-accent-700 disabled:opacity-45"
+                          >
+                            <RefreshCw
+                              className={cn(
+                                'size-3.5',
+                                syncingPoolId === activePool.id && 'animate-spin'
+                              )}
+                            />
+                            {syncingPoolId === activePool.id ? '刷新订阅中…' : '一键刷新订阅'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {!activePool.isDefault && confirmDeletePool && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-status-error/35 bg-status-error/8 px-3 py-2 text-[11.5px]">
+                          <span className="font-medium text-status-error-ink">
+                            确认删除「{activePool.name}」（含 {visibleProxies.length} 个节点）？
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void handleDeletePool(activePool.id, false)}
+                              className="press rounded-md border border-line-strong bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-hover"
+                            >
+                              仅删除池（节点移回默认池）
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeletePool(activePool.id, true)}
+                              className="press rounded-md bg-status-error px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90"
+                            >
+                              删除池并清空池内节点
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePool(false)}
+                              className="press rounded-md px-2 py-1 text-[11px] text-ink-muted hover:text-ink"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Scoped Slot Toolbar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-main/40 px-4 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                    <span className="font-semibold text-ink">
+                      {activePool ? `${activePool.name} 槽位` : '全部槽位'} ({visibleProxies.length})
+                    </span>
+                    <span className="text-[11.5px] text-ink-muted">
+                      空闲 {freeSlotCount}
+                      {isUnlimitedCap
+                        ? ` · 使用中 ${sharedSlotCount}`
+                        : `${savedMaxPerProxy > 1 ? ` · 可复用 ${sharedSlotCount}` : ''} · 已满 ${fullSlotCount}`}{' '}
+                      · 已熔断隔离 {quarantinedSlotCount}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={probingAll || visibleProxies.length === 0}
+                      onClick={async () => {
+                        setProbingAll(true)
+                        try {
+                          await probeAllProxies(
+                            activePool ? visibleProxies.map((s) => s.id) : undefined
+                          )
+                        } finally {
+                          setProbingAll(false)
+                        }
+                      }}
+                      className="press inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2.5 py-1 text-[11.5px] font-medium text-ink hover:bg-hover disabled:opacity-50"
+                    >
+                      <Activity className={cn('size-3.5', probingAll && 'animate-pulse')} />
+                      {probingAll
+                        ? '探活与送中检测中…'
+                        : activePool
+                          ? '探活本池 + 送中检测'
+                          : '全部探活 + 送中检测'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={visibleProxies.length === 0}
+                      onClick={() => void autoAssignProxies(activePool?.id)}
+                      title={
+                        isUnlimitedCap
+                          ? '优先均衡分散到空闲/未送中代理，不限制每条代理上限'
+                          : `按当前上限（每条代理最多 ${savedMaxPerProxy} 个账号）优先分散绑定未分配账号`
+                      }
+                      className="press inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2.5 py-1 text-[11.5px] font-medium text-ink hover:bg-hover disabled:opacity-50"
+                    >
+                      <ShieldCheck className="size-3.5 text-status-online-ink" />
+                      {activePool ? '用本池自动分配未绑号' : '自动分配未绑定账号'}
+                    </button>
+                  </div>
+                </div>
+
+                {visibleProxies.length === 0 ? (
+                  <div className="py-10 text-center text-[12.5px] text-ink-faint">
+                    {activePool
+                      ? `代理池「${activePool.name}」暂无节点，可在上方订阅导入或点击「一键刷新订阅」拉取节点`
+                      : '代理池为空，请在上方导入 Clash 订阅、OpenVPN 配置或静态代理'}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-line">
+                    {visibleProxies.map((slot) => {
+                      const slotPoolId = normalizeSlotPoolId(slot.poolId)
+                      const slotPoolName = poolById.get(slotPoolId)?.name ?? '默认代理池'
+                      const assignedIds = getSlotAssignedAccountIds(slot)
+                      const assignedNames = assignedIds.map(
+                        (id) => accountNameById.get(id) ?? id.slice(0, 8)
+                      )
+                      const ipUsage = getSlotIpUsage(slot, accounts, proxies, runtimeStatus?.accounts)
+                      const isFull = !isUnlimitedCap && assignedIds.length >= savedMaxPerProxy
+                      const countryCode = slot.lastCountry?.trim().toUpperCase()
+                      const protocolLabel = (slot.protocol ?? slot.scheme).toUpperCase()
+                      const statusBadge =
+                        slot.status === 'quarantined'
+                          ? { label: '已熔断隔离', cls: 'bg-status-error/14 text-status-error-ink' }
+                          : slot.status === 'error'
+                            ? { label: '异常', cls: 'bg-status-attention/15 text-status-attention-ink' }
+                            : assignedIds.length === 0
+                              ? { label: '空闲', cls: 'bg-status-online/12 text-status-online-ink' }
+                              : isUnlimitedCap
+                                ? {
+                                    label: `${assignedIds.length} 号在用`,
+                                    cls:
+                                      assignedIds.length > 1
+                                        ? 'bg-status-attention/15 text-status-attention-ink'
+                                        : 'bg-accent-50 text-accent-700'
+                                  }
+                                : isFull
+                                  ? {
+                                      label: `已满 ${assignedIds.length}/${savedMaxPerProxy}`,
+                                      cls: 'bg-accent-50 text-accent-700'
+                                    }
+                                  : {
+                                      label: `共享 ${assignedIds.length}/${savedMaxPerProxy}`,
+                                      cls: 'bg-status-online/12 text-status-online-ink'
+                                    }
+
+                      return (
+                        <div
+                          key={slot.id}
+                          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[12px]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {selectedPoolFilter === 'all' && proxyPools.length > 1 && (
+                                <span className="shrink-0 rounded-md border border-line bg-sunken px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary">
+                                  {slotPoolName}
+                                </span>
+                              )}
+                              <span
+                                className={cn(
+                                  'shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium',
+                                  statusBadge.cls
+                                )}
+                              >
+                                {statusBadge.label}
+                              </span>
+                              <span
+                                className={cn(
+                                  'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold',
+                                  slot.coreManaged
+                                    ? 'bg-accent-50 text-accent-700'
+                                    : 'bg-sunken text-ink-secondary'
+                                )}
+                              >
+                                {protocolLabel}
+                              </span>
+                              {slot.label ? (
+                                <>
+                                  <span className="truncate font-medium text-ink">{slot.label}</span>
+                                  <span className="truncate font-mono text-[11px] text-ink-muted">
+                                    {slot.host}:{slot.port}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="truncate font-mono text-ink">
+                                  {slot.scheme}://{slot.host}:{slot.port}
+                                </span>
+                              )}
+                              {slot.protocolDetail && (
+                                <span className="rounded bg-sunken px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                                  {slot.protocolDetail}
+                                </span>
+                              )}
+                              {!slot.coreManaged && slot.hasPassword && (
+                                <span className="rounded bg-sunken px-1 py-0.5 text-[10px] font-medium text-ink-muted">
+                                  AUTH
+                                </span>
+                              )}
+                            </div>
+
+                            {slot.status === 'quarantined' && slot.quarantinedReason && (
+                              <div className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-lg border border-status-error/25 bg-status-error/8 px-2 py-0.5 text-[11px] text-status-error-ink">
+                                <ShieldAlert className="size-3 shrink-0" />
+                                <span className="truncate">隔离原因：{slot.quarantinedReason}</span>
+                              </div>
+                            )}
+
+                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                              {slot.lastExitIp && (
+                                <span className="inline-flex items-center gap-1.5 font-mono">
+                                  {countryCode && (
+                                    <span className="rounded border border-line bg-sunken px-1.5 py-0.2 text-[10px] font-semibold tracking-wide text-ink-secondary">
+                                      {countryCode}
+                                    </span>
+                                  )}
+                                  <span>{slot.lastExitIp}</span>
+                                </span>
+                              )}
+                              <span
+                                title={
+                                  ipUsage.accountNames.length > 0
+                                    ? `当前使用此 IP 的账号：${ipUsage.accountNames.join('、')}`
+                                    : '当前无账号使用此 IP'
+                                }
+                                className={cn(
+                                  'inline-flex items-center rounded-full px-2 py-0.2 text-[10.5px] font-medium tabular-nums',
+                                  ipUsage.count >= 2
+                                    ? 'bg-status-attention/15 font-semibold text-status-attention-ink'
+                                    : ipUsage.count === 1
+                                      ? 'bg-accent-50 text-accent-700'
+                                      : 'bg-sunken text-ink-faint'
+                                )}
+                              >
+                                {ipUsage.count >= 2
+                                  ? `${ipUsage.count} 个号共用此 IP${ipUsage.crossSlotCount > 0 ? '（含跨槽）' : ''}`
+                                  : `${ipUsage.count} 个号用此 IP`}
+                              </span>
+                              {typeof slot.lastLatencyMs === 'number' && (
+                                <span className="tabular-nums">{Math.round(slot.lastLatencyMs)}ms</span>
+                              )}
+                              {slot.lastCnLeakStatus === 'cn_leaked' && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-status-error/14 px-2 py-0.2 text-[10.5px] font-semibold text-status-error-ink">
+                                  <ShieldAlert className="size-3" />
+                                  送中 (IG:{slot.lastIgCountryCode ?? 'CN'})
+                                </span>
+                              )}
+                              {slot.lastCnLeakStatus === 'clean' &&
+                                (slot.lastCountry &&
+                                slot.lastIgCountryCode &&
+                                slot.lastCountry !== slot.lastIgCountryCode ? (
+                                  <span
+                                    title={`未送中，但 Meta 识别地区 (${slot.lastIgCountryCode}) 与代理出口国家 (${slot.lastCountry}) 不一致`}
+                                    className="inline-flex items-center gap-1 rounded-full bg-status-attention/15 px-2 py-0.2 text-[10.5px] font-semibold text-status-attention-ink"
+                                  >
+                                    <ShieldAlert className="size-3" />
+                                    地区错配 (IG:{slot.lastIgCountryCode}≠{slot.lastCountry})
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-status-online/14 px-2 py-0.2 text-[10.5px] font-semibold text-status-online-ink">
+                                    <ShieldCheck className="size-3" />
+                                    未送中 (IG:{slot.lastIgCountryCode ?? '--'})
+                                  </span>
+                                ))}
+                              {slot.lastCnLeakStatus === 'unknown' && (
+                                <span
+                                  title={slot.lastCnLeakError}
+                                  className="rounded-full bg-sunken px-1.5 py-0.2 text-[10.5px] text-ink-faint"
+                                >
+                                  IG 未知
+                                </span>
+                              )}
+                              {assignedNames.length > 0 && (
+                                <span className="text-ink-secondary">
+                                  绑定账号 ({assignedNames.length}
+                                  {isUnlimitedCap ? '' : `/${savedMaxPerProxy}`}):{' '}
+                                  {assignedNames.join('、')}
+                                </span>
+                              )}
+                              {slot.lastError && (
+                                <span className="text-status-error-ink">{slot.lastError}</span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {proxyPools.length > 1 && (
+                              <select
+                                value={slotPoolId}
+                                onChange={(e) => {
+                                  if (e.target.value !== slotPoolId) {
+                                    void moveSlotsToPool([slot.id], e.target.value)
+                                  }
+                                }}
+                                title="将该节点移动至其他代理池"
+                                className="max-w-[110px] rounded-lg border border-line bg-main px-1.5 py-1 text-[11px] text-ink-secondary hover:border-line-strong hover:text-ink"
+                              >
+                                {proxyPools.map((pool) => (
+                                  <option key={pool.id} value={pool.id}>
+                                    → {pool.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+
+                            <button
+                              type="button"
+                              disabled={probingSlotId === slot.id}
+                              onClick={async () => {
+                                setProbingSlotId(slot.id)
+                                try {
+                                  await probeProxy(slot.id)
+                                } finally {
+                                  setProbingSlotId(null)
+                                }
+                              }}
+                              title="探测出口 IP、延迟与 Instagram 送中状态"
+                              className="press-icon rounded-lg p-1.5 text-ink-muted hover:bg-hover hover:text-ink"
+                            >
+                              <RefreshCw
+                                className={cn(
+                                  'size-3.5',
+                                  probingSlotId === slot.id && 'animate-spin'
+                                )}
+                              />
+                            </button>
+
+                            {slot.status === 'quarantined' ? (
+                              <button
+                                type="button"
+                                onClick={() => void unquarantineProxy(slot.id)}
+                                title="解除该代理槽位的熔断隔离状态"
+                                className="press inline-flex items-center gap-1 rounded-full border border-status-online/35 bg-status-online/10 px-2.5 py-1 text-[11px] font-medium text-status-online-ink transition-colors hover:bg-status-online/18"
+                              >
+                                <RotateCcw className="size-3" />
+                                <span>解封</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => void quarantineProxy(slot.id, '手动熔断隔离')}
+                                title="手动熔断隔离该代理槽位，同步解绑并断网保护所有同槽账号"
+                                className="press inline-flex items-center gap-1 rounded-full border border-status-attention/35 bg-status-attention/10 px-2.5 py-1 text-[11px] font-medium text-status-attention-ink transition-colors hover:bg-status-attention/18"
+                              >
+                                <ShieldAlert className="size-3" />
+                                <span>熔断</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => void removeProxy(slot.id)}
+                              title="删除代理槽位"
+                              className="press-icon rounded-lg p-1.5 text-ink-muted hover:bg-status-error/10 hover:text-status-error-ink"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Batch Import */}
+              <div className="space-y-3 rounded-2xl border border-line bg-surface p-5 shadow-card">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-[13.5px] font-semibold text-ink">快速批量导入（静态代理 / 节点链接 / YAML）</h3>
+                  <select
+                    value={defaultScheme}
+                    onChange={(e) => setDefaultScheme(e.target.value as ProxyScheme)}
+                    className="rounded-lg border border-line-strong bg-main px-2.5 py-1 text-[12px] text-ink"
+                  >
+                    <option value="socks5h">默认协议: socks5h (远端 DNS 推荐)</option>
+                    <option value="socks5">默认协议: socks5</option>
+                    <option value="http">默认协议: http</option>
+                    <option value="https">默认协议: https</option>
+                  </select>
+                </div>
+
+                <textarea
+                  rows={4}
+                  value={proxyImportText}
+                  onChange={(e) => setProxyImportText(e.target.value)}
+                  placeholder={`支持直接粘贴标准代理或高级节点链接 / Clash YAML：\nsocks5h://user:pass@1.2.3.4:1080\nvless://uuid@host:443?security=reality&pbk=...&flow=xtls-rprx-vision#JP\nhysteria2://pass@host:443?sni=...#SG\nanytls://pass@host:443?sni=...#US`}
+                  className="w-full resize-none rounded-xl border border-line-strong bg-main p-3 font-mono text-[12px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[12px] text-ink-secondary">导入至：</span>
+                    <select
+                      value={quickImportPoolId}
+                      onChange={(e) => setQuickImportPoolId(e.target.value)}
+                      className="rounded-lg border border-line-strong bg-main px-2.5 py-1 text-[12px] text-ink"
+                    >
+                      {proxyPools.map((pool) => (
+                        <option key={pool.id} value={pool.id}>
+                          {pool.name}
+                        </option>
+                      ))}
+                      <option value={QUICK_IMPORT_NEW_POOL}>+ 新建代理池并导入…</option>
+                    </select>
+                    {quickImportPoolId === QUICK_IMPORT_NEW_POOL && (
+                      <input
+                        value={quickImportNewPoolName}
+                        onChange={(e) => setQuickImportNewPoolName(e.target.value)}
+                        placeholder="新代理池名称"
+                        className="w-44 rounded-lg border border-line-strong bg-main px-2.5 py-1 text-[12px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+                      />
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={importingProxies || !proxyImportText.trim()}
+                    onClick={() => void handleImportProxies()}
+                    className="press inline-flex items-center gap-1.5 rounded-xl bg-accent-600 px-4 py-1.5 text-[12.5px] font-medium text-accent-fg hover:bg-accent-700 disabled:opacity-45"
+                  >
+                    <Plus className="size-3.5" />
+                    {importingProxies ? '导入中…' : '导入至所选代理池'}
+                  </button>
+                </div>
+              </div>
 
               {/* Mainland Relay Proxy & Per-Proxy Capacity */}
               <div className="space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
@@ -1070,328 +2004,6 @@ export function SettingsView() {
                     {savingRelay ? '保存中…' : '保存出站与复用策略'}
                   </button>
                 </div>
-              </div>
-
-              {/* Batch Import */}
-              <div className="space-y-3 rounded-2xl border border-line bg-surface p-5 shadow-card">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-[13.5px] font-semibold text-ink">快速批量导入（静态代理 / 节点链接 / YAML）</h3>
-                  <select
-                    value={defaultScheme}
-                    onChange={(e) => setDefaultScheme(e.target.value as ProxyScheme)}
-                    className="rounded-lg border border-line-strong bg-main px-2.5 py-1 text-[12px] text-ink"
-                  >
-                    <option value="socks5h">默认协议: socks5h (远端 DNS 推荐)</option>
-                    <option value="socks5">默认协议: socks5</option>
-                    <option value="http">默认协议: http</option>
-                    <option value="https">默认协议: https</option>
-                  </select>
-                </div>
-
-                <textarea
-                  rows={4}
-                  value={proxyImportText}
-                  onChange={(e) => setProxyImportText(e.target.value)}
-                  placeholder={`支持直接粘贴标准代理或高级节点链接 / Clash YAML：\nsocks5h://user:pass@1.2.3.4:1080\nvless://uuid@host:443?security=reality&pbk=...&flow=xtls-rprx-vision#JP\nhysteria2://pass@host:443?sni=...#SG\nanytls://pass@host:443?sni=...#US`}
-                  className="w-full resize-none rounded-xl border border-line-strong bg-main p-3 font-mono text-[12px] text-ink placeholder:text-ink-faint focus:border-accent-500"
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={probingAll || proxies.length === 0}
-                      onClick={async () => {
-                        setProbingAll(true)
-                        try {
-                          await probeAllProxies()
-                        } finally {
-                          setProbingAll(false)
-                        }
-                      }}
-                      className="press inline-flex items-center gap-1.5 rounded-xl border border-line-strong bg-main px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-hover disabled:opacity-50"
-                    >
-                      <Activity className={cn('size-3.5', probingAll && 'animate-pulse')} />
-                      {probingAll ? '批量探活与送中检测中…' : '批量探活 + 送中检测'}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={proxies.length === 0}
-                      onClick={() => void autoAssignProxies()}
-                      title={
-                        isUnlimitedCap
-                          ? '优先均衡分散到空闲/未送中代理，不限制每条代理上限'
-                          : `按当前上限（每条代理最多 ${savedMaxPerProxy} 个账号）优先分散绑定未分配账号`
-                      }
-                      className="press inline-flex items-center gap-1.5 rounded-xl border border-line-strong bg-main px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-hover disabled:opacity-50"
-                    >
-                      <ShieldCheck className="size-3.5 text-status-online-ink" />
-                      {isUnlimitedCap
-                        ? '自动分配未绑定账号（不限/均衡）'
-                        : `自动分配未绑定账号（上限 ${savedMaxPerProxy}/代理）`}
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={importingProxies || !proxyImportText.trim()}
-                    onClick={() => void handleImportProxies()}
-                    className="press inline-flex items-center gap-1.5 rounded-xl bg-accent-600 px-4 py-1.5 text-[12.5px] font-medium text-accent-fg hover:bg-accent-700 disabled:opacity-45"
-                  >
-                    <Plus className="size-3.5" />
-                    {importingProxies ? '导入中…' : '导入至代理池'}
-                  </button>
-                </div>
-              </div>
-
-              {/* Proxy Pool Table */}
-              <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
-                <div className="flex items-center justify-between border-b border-line px-4 py-3">
-                  <span className="text-[13px] font-semibold text-ink">
-                    代理槽位列表 ({proxies.length})
-                  </span>
-                  <span className="text-[11.5px] text-ink-muted">
-                    空闲 {freeSlotCount}
-                    {isUnlimitedCap
-                      ? ` · 使用中 ${sharedSlotCount}`
-                      : `${savedMaxPerProxy > 1 ? ` · 可复用 ${sharedSlotCount}` : ''} · 已满 ${fullSlotCount}`}{' '}
-                    · 已熔断隔离 {quarantinedSlotCount}
-                  </span>
-                </div>
-
-                {proxies.length === 0 ? (
-                  <div className="py-10 text-center text-[12.5px] text-ink-faint">
-                    代理池为空，请在上方导入 Clash 订阅、OpenVPN 配置或静态代理
-                  </div>
-                ) : (
-                  <div className="divide-y divide-line">
-                    {proxies.map((slot) => {
-                      const assignedIds = getSlotAssignedAccountIds(slot)
-                      const assignedNames = assignedIds.map(
-                        (id) => accountNameById.get(id) ?? id.slice(0, 8)
-                      )
-                      const ipUsage = getSlotIpUsage(slot, accounts, proxies, runtimeStatus?.accounts)
-                      const isFull = !isUnlimitedCap && assignedIds.length >= savedMaxPerProxy
-                      const countryCode = slot.lastCountry?.trim().toUpperCase()
-                      const protocolLabel = (slot.protocol ?? slot.scheme).toUpperCase()
-                      const statusBadge =
-                        slot.status === 'quarantined'
-                          ? { label: '已熔断隔离', cls: 'bg-status-error/14 text-status-error-ink' }
-                          : slot.status === 'error'
-                            ? { label: '异常', cls: 'bg-status-attention/15 text-status-attention-ink' }
-                            : assignedIds.length === 0
-                              ? { label: '空闲', cls: 'bg-status-online/12 text-status-online-ink' }
-                              : isUnlimitedCap
-                                ? {
-                                    label: `${assignedIds.length} 号在用`,
-                                    cls:
-                                      assignedIds.length > 1
-                                        ? 'bg-status-attention/15 text-status-attention-ink'
-                                        : 'bg-accent-50 text-accent-700'
-                                  }
-                                : isFull
-                                  ? {
-                                      label: `已满 ${assignedIds.length}/${savedMaxPerProxy}`,
-                                      cls: 'bg-accent-50 text-accent-700'
-                                    }
-                                  : {
-                                      label: `共享 ${assignedIds.length}/${savedMaxPerProxy}`,
-                                      cls: 'bg-status-online/12 text-status-online-ink'
-                                    }
-
-                      return (
-                        <div
-                          key={slot.id}
-                          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[12px]"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={cn(
-                                  'shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium',
-                                  statusBadge.cls
-                                )}
-                              >
-                                {statusBadge.label}
-                              </span>
-                              <span
-                                className={cn(
-                                  'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold',
-                                  slot.coreManaged
-                                    ? 'bg-accent-50 text-accent-700'
-                                    : 'bg-sunken text-ink-secondary'
-                                )}
-                              >
-                                {protocolLabel}
-                              </span>
-                              {slot.label ? (
-                                <>
-                                  <span className="truncate font-medium text-ink">{slot.label}</span>
-                                  <span className="truncate font-mono text-[11px] text-ink-muted">
-                                    {slot.host}:{slot.port}
-                                  </span>
-                                </>
-                              ) : (
-                                <span className="truncate font-mono text-ink">
-                                  {slot.scheme}://{slot.host}:{slot.port}
-                                </span>
-                              )}
-                              {slot.protocolDetail && (
-                                <span className="rounded bg-sunken px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
-                                  {slot.protocolDetail}
-                                </span>
-                              )}
-                              {!slot.coreManaged && slot.hasPassword && (
-                                <span className="rounded bg-sunken px-1 py-0.5 text-[10px] font-medium text-ink-muted">
-                                  AUTH
-                                </span>
-                              )}
-                            </div>
-
-                            {slot.status === 'quarantined' && slot.quarantinedReason && (
-                              <div className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-lg border border-status-error/25 bg-status-error/8 px-2 py-0.5 text-[11px] text-status-error-ink">
-                                <ShieldAlert className="size-3 shrink-0" />
-                                <span className="truncate">隔离原因：{slot.quarantinedReason}</span>
-                              </div>
-                            )}
-
-                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
-                              {slot.lastExitIp && (
-                                <span className="inline-flex items-center gap-1.5 font-mono">
-                                  {countryCode && (
-                                    <span className="rounded border border-line bg-sunken px-1.5 py-0.2 text-[10px] font-semibold tracking-wide text-ink-secondary">
-                                      {countryCode}
-                                    </span>
-                                  )}
-                                  <span>{slot.lastExitIp}</span>
-                                </span>
-                              )}
-                              <span
-                                title={
-                                  ipUsage.accountNames.length > 0
-                                    ? `当前使用此 IP 的账号：${ipUsage.accountNames.join('、')}`
-                                    : '当前无账号使用此 IP'
-                                }
-                                className={cn(
-                                  'inline-flex items-center rounded-full px-2 py-0.2 text-[10.5px] font-medium tabular-nums',
-                                  ipUsage.count >= 2
-                                    ? 'bg-status-attention/15 font-semibold text-status-attention-ink'
-                                    : ipUsage.count === 1
-                                      ? 'bg-accent-50 text-accent-700'
-                                      : 'bg-sunken text-ink-faint'
-                                )}
-                              >
-                                {ipUsage.count >= 2
-                                  ? `${ipUsage.count} 个号共用此 IP${ipUsage.crossSlotCount > 0 ? '（含跨槽）' : ''}`
-                                  : `${ipUsage.count} 个号用此 IP`}
-                              </span>
-                              {typeof slot.lastLatencyMs === 'number' && (
-                                <span className="tabular-nums">{Math.round(slot.lastLatencyMs)}ms</span>
-                              )}
-                              {slot.lastCnLeakStatus === 'cn_leaked' && (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-status-error/14 px-2 py-0.2 text-[10.5px] font-semibold text-status-error-ink">
-                                  <ShieldAlert className="size-3" />
-                                  送中 (IG:{slot.lastIgCountryCode ?? 'CN'})
-                                </span>
-                              )}
-                              {slot.lastCnLeakStatus === 'clean' &&
-                                (slot.lastCountry &&
-                                slot.lastIgCountryCode &&
-                                slot.lastCountry !== slot.lastIgCountryCode ? (
-                                  <span
-                                    title={`未送中，但 Meta 识别地区 (${slot.lastIgCountryCode}) 与代理出口国家 (${slot.lastCountry}) 不一致`}
-                                    className="inline-flex items-center gap-1 rounded-full bg-status-attention/15 px-2 py-0.2 text-[10.5px] font-semibold text-status-attention-ink"
-                                  >
-                                    <ShieldAlert className="size-3" />
-                                    地区错配 (IG:{slot.lastIgCountryCode}≠{slot.lastCountry})
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 rounded-full bg-status-online/14 px-2 py-0.2 text-[10.5px] font-semibold text-status-online-ink">
-                                    <ShieldCheck className="size-3" />
-                                    未送中 (IG:{slot.lastIgCountryCode ?? '--'})
-                                  </span>
-                                ))}
-                              {slot.lastCnLeakStatus === 'unknown' && (
-                                <span
-                                  title={slot.lastCnLeakError}
-                                  className="rounded-full bg-sunken px-1.5 py-0.2 text-[10.5px] text-ink-faint"
-                                >
-                                  IG 未知
-                                </span>
-                              )}
-                              {assignedNames.length > 0 && (
-                                <span className="text-ink-secondary">
-                                  绑定账号 ({assignedNames.length}
-                                  {isUnlimitedCap ? '' : `/${savedMaxPerProxy}`}):{' '}
-                                  {assignedNames.join('、')}
-                                </span>
-                              )}
-                              {slot.lastError && (
-                                <span className="text-status-error-ink">{slot.lastError}</span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={probingSlotId === slot.id}
-                              onClick={async () => {
-                                setProbingSlotId(slot.id)
-                                try {
-                                  await probeProxy(slot.id)
-                                } finally {
-                                  setProbingSlotId(null)
-                                }
-                              }}
-                              title="探测出口 IP、延迟与 Instagram 送中状态"
-                              className="press-icon rounded-lg p-1.5 text-ink-muted hover:bg-hover hover:text-ink"
-                            >
-                              <RefreshCw
-                                className={cn(
-                                  'size-3.5',
-                                  probingSlotId === slot.id && 'animate-spin'
-                                )}
-                              />
-                            </button>
-
-                            {slot.status === 'quarantined' ? (
-                              <button
-                                type="button"
-                                onClick={() => void unquarantineProxy(slot.id)}
-                                title="解除该代理槽位的熔断隔离状态"
-                                className="press inline-flex items-center gap-1 rounded-full border border-status-online/35 bg-status-online/10 px-2.5 py-1 text-[11px] font-medium text-status-online-ink transition-colors hover:bg-status-online/18"
-                              >
-                                <RotateCcw className="size-3" />
-                                <span>解封</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => void quarantineProxy(slot.id, '手动熔断隔离')}
-                                title="手动熔断隔离该代理槽位，同步解绑并断网保护所有同槽账号"
-                                className="press inline-flex items-center gap-1 rounded-full border border-status-attention/35 bg-status-attention/10 px-2.5 py-1 text-[11px] font-medium text-status-attention-ink transition-colors hover:bg-status-attention/18"
-                              >
-                                <ShieldAlert className="size-3" />
-                                <span>熔断</span>
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => void removeProxy(slot.id)}
-                              title="删除代理槽位"
-                              className="press-icon rounded-lg p-1.5 text-ink-muted hover:bg-status-error/10 hover:text-status-error-ink"
-                            >
-                              <Trash2 className="size-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
               </div>
 
               {/* Warm Pool & Anti-Correlation Stagger Settings */}

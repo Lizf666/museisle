@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   ShieldCheck
 } from 'lucide-react'
+import { DEFAULT_PROXY_POOL_ID } from '@shared/proxyPool'
 import type {
   ParsedSubscriptionNodeSummary,
   ProxyCoreStatus,
@@ -24,6 +25,8 @@ import { getMuseIsleApi } from '@/lib/ipcClient'
 import { useAppStore } from '@/store/useAppStore'
 
 type NodeFilter = 'all' | 'clean' | 'cn_leaked' | 'reachable' | 'failed'
+
+const CREATE_NEW_POOL_VALUE = '__create_new_pool__'
 
 function formatProtocolBadge(protocol: string): string {
   switch (protocol.toLowerCase()) {
@@ -42,8 +45,18 @@ function formatProtocolBadge(protocol: string): string {
   }
 }
 
-export function SubscriptionImportCard() {
+interface SubscriptionImportCardProps {
+  defaultPoolId?: string
+  onImportedPool?: (poolId: string) => void
+}
+
+export function SubscriptionImportCard({
+  defaultPoolId,
+  onImportedPool
+}: SubscriptionImportCardProps = {}) {
+  const proxyPools = useAppStore((s) => s.proxyPools)
   const refreshProxies = useAppStore((s) => s.refreshProxies)
+  const refreshProxyPools = useAppStore((s) => s.refreshProxyPools)
   const pushToast = useAppStore((s) => s.pushToast)
   const customCoreBinaryPath = useAppStore((s) => s.settings.isolation.proxyCoreBinaryPath ?? '')
   const bypassHostTun = useAppStore((s) => s.settings.isolation.bypassHostTun !== false)
@@ -66,11 +79,31 @@ export function SubscriptionImportCard() {
   const [checking, setChecking] = useState(false)
   const [importing, setImporting] = useState(false)
   const [excludeCnLeaked, setExcludeCnLeaked] = useState(true)
+  const [targetPoolId, setTargetPoolId] = useState<string>(defaultPoolId || DEFAULT_PROXY_POOL_ID)
+  const [newPoolName, setNewPoolName] = useState('')
+  const [newPoolAutoFailover, setNewPoolAutoFailover] = useState(false)
+  const [saveSubscriptionToPool, setSaveSubscriptionToPool] = useState(true)
   const [filter, setFilter] = useState<NodeFilter>('all')
 
   const [preview, setPreview] = useState<SubscriptionPreviewResult | null>(null)
   const [probeMap, setProbeMap] = useState<Record<string, ProxyProbeResult>>({})
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+
+  useEffect(() => {
+    if (defaultPoolId && targetPoolId !== CREATE_NEW_POOL_VALUE) {
+      setTargetPoolId(defaultPoolId)
+    }
+  }, [defaultPoolId])
+
+  useEffect(() => {
+    if (
+      targetPoolId !== CREATE_NEW_POOL_VALUE &&
+      proxyPools.length > 0 &&
+      !proxyPools.some((p) => p.id === targetPoolId)
+    ) {
+      setTargetPoolId(DEFAULT_PROXY_POOL_ID)
+    }
+  }, [proxyPools, targetPoolId])
 
   const loadCoreStatus = async () => {
     const api = getMuseIsleApi()
@@ -274,21 +307,44 @@ export function SubscriptionImportCard() {
       pushToast({ tone: 'warning', title: '请先勾选至少 1 个要导入的节点' })
       return
     }
+    const creatingNewPool = targetPoolId === CREATE_NEW_POOL_VALUE
+    const resolvedNewPoolName = creatingNewPool
+      ? newPoolName.trim() || preview.sourceLabel?.trim() || ''
+      : ''
+    if (creatingNewPool && !resolvedNewPoolName) {
+      pushToast({ tone: 'warning', title: '请先填写新建代理池的名称' })
+      return
+    }
     setImporting(true)
     try {
       const res = await api.proxies.importSubscription({
         sessionId: preview.sessionId,
         tempIds,
-        excludeCnLeaked
+        excludeCnLeaked,
+        poolId: creatingNewPool ? undefined : targetPoolId,
+        newPoolName: creatingNewPool ? resolvedNewPoolName : undefined,
+        autoFailover: creatingNewPool ? newPoolAutoFailover : undefined,
+        saveSubscriptionToPool: preview.sourceType === 'url' ? saveSubscriptionToPool : false
       })
-      await refreshProxies()
+      await Promise.all([refreshProxies(), refreshProxyPools()])
+      const targetPoolName =
+        res.pools?.find((p) => p.id === res.poolId)?.name ||
+        proxyPools.find((p) => p.id === res.poolId)?.name ||
+        '默认代理池'
+      if (creatingNewPool) {
+        setTargetPoolId(res.poolId)
+        setNewPoolName('')
+        setNewPoolAutoFailover(false)
+      }
+      onImportedPool?.(res.poolId)
       pushToast({
         tone: 'success',
-        title: `已导入 ${res.added} 个节点至代理池`,
+        title: `已导入 ${res.added} 个节点至「${targetPoolName}」`,
         detail: [
           res.skippedDuplicates > 0 ? `去重跳过 ${res.skippedDuplicates}` : '',
           res.skippedCnLeaked > 0 ? `过滤送中 ${res.skippedCnLeaked}` : '',
-          `当前共 ${res.total} 个槽位`
+          preview.sourceType === 'url' && saveSubscriptionToPool ? '已绑定订阅链接' : '',
+          `总计 ${res.total} 个槽位`
         ]
           .filter(Boolean)
           .join(' · ')
@@ -764,27 +820,84 @@ export function SubscriptionImportCard() {
             )}
           </div>
 
-          {/* Import Action Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-ink-secondary">
-              <input
-                type="checkbox"
-                checked={excludeCnLeaked}
-                onChange={(e) => setExcludeCnLeaked(e.target.checked)}
-                className="accent-accent-600"
-              />
-              导入时自动跳过已检测为「送中 (IG: CN)」的节点
-            </label>
+          {/* Import Target Pool & Action Footer */}
+          <div className="space-y-2.5 rounded-xl border border-line bg-surface p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="shrink-0 text-[11.5px] font-medium text-ink">导入目标代理池：</span>
+              <select
+                value={targetPoolId}
+                onChange={(e) => setTargetPoolId(e.target.value)}
+                className="min-w-[160px] rounded-lg border border-line-strong bg-main px-2.5 py-1 text-[12px] text-ink focus:border-accent-500"
+              >
+                {proxyPools.map((pool) => (
+                  <option key={pool.id} value={pool.id}>
+                    {pool.name}
+                    {pool.isDefault ? '（默认）' : ''}
+                  </option>
+                ))}
+                <option value={CREATE_NEW_POOL_VALUE}>+ 新建代理池并导入…</option>
+              </select>
 
-            <button
-              type="button"
-              disabled={importing || selectedIds.size === 0}
-              onClick={() => void handleImportSelected()}
-              className="press inline-flex items-center gap-1.5 rounded-xl bg-accent-600 px-4 py-1.5 text-[12px] font-medium text-accent-fg hover:bg-accent-700 disabled:opacity-45"
-            >
-              <Plus className="size-3.5" />
-              {importing ? '正在加密导入…' : `导入选中节点 (${selectedIds.size})`}
-            </button>
+              {targetPoolId === CREATE_NEW_POOL_VALUE && (
+                <>
+                  <input
+                    value={newPoolName}
+                    onChange={(e) => setNewPoolName(e.target.value)}
+                    placeholder={
+                      preview.sourceLabel
+                        ? `新代理池名称（默认：${preview.sourceLabel}）`
+                        : '输入新代理池名称，例如：日本专线 / 主力机场'
+                    }
+                    className="min-w-[200px] flex-1 rounded-lg border border-line-strong bg-main px-2.5 py-1 text-[12px] text-ink placeholder:text-ink-faint focus:border-accent-500"
+                  />
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[11.5px] text-ink-secondary">
+                    <input
+                      type="checkbox"
+                      checked={newPoolAutoFailover}
+                      onChange={(e) => setNewPoolAutoFailover(e.target.checked)}
+                      className="accent-accent-600"
+                    />
+                    故障/送中自动切同池下一未送中节点
+                  </label>
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex cursor-pointer items-center gap-1.5 text-[11.5px] text-ink-secondary">
+                  <input
+                    type="checkbox"
+                    checked={excludeCnLeaked}
+                    onChange={(e) => setExcludeCnLeaked(e.target.checked)}
+                    className="accent-accent-600"
+                  />
+                  导入时跳过「送中 (IG: CN)」节点
+                </label>
+
+                {preview.sourceType === 'url' && (
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[11.5px] text-ink-secondary">
+                    <input
+                      type="checkbox"
+                      checked={saveSubscriptionToPool}
+                      onChange={(e) => setSaveSubscriptionToPool(e.target.checked)}
+                      className="accent-accent-600"
+                    />
+                    同时将该订阅链接绑定到此代理池（本地保存，可随时编辑与一键刷新）
+                  </label>
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={importing || selectedIds.size === 0}
+                onClick={() => void handleImportSelected()}
+                className="press inline-flex items-center gap-1.5 rounded-xl bg-accent-600 px-4 py-1.5 text-[12px] font-medium text-accent-fg hover:bg-accent-700 disabled:opacity-45"
+              >
+                <Plus className="size-3.5" />
+                {importing ? '正在加密导入…' : `导入选中节点 (${selectedIds.size})`}
+              </button>
+            </div>
           </div>
         </div>
       )}

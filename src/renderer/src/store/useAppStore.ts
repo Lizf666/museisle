@@ -7,12 +7,14 @@ import type {
 import type {
   AppSettings,
   CreateAccountInput,
+  CreateProxyPoolInput,
   McpApprovalDecision,
   McpApprovalRequest,
   MuseAccount,
   OrchestratorConfigUpdateInput,
   OrchestratorMessage,
   ProxyCredentials,
+  ProxyPool,
   ProxyProbeResult,
   ProxyScheme,
   ProxySlot,
@@ -20,9 +22,12 @@ import type {
   RoomMessage,
   RoomMode,
   RuntimeStatusSnapshot,
+  SyncProxyPoolOptions,
+  SyncProxyPoolResult,
   TaskRecord,
   ThemeMode,
-  UpdateAccountInput
+  UpdateAccountInput,
+  UpdateProxyPoolInput
 } from '@shared/types'
 import { getMuseIsleApi } from '@/lib/ipcClient'
 import type { WorkspaceRoute } from '@/lib/uiHelpers'
@@ -154,6 +159,7 @@ export interface AppStoreState {
   // Domain state synced with main process
   accounts: MuseAccount[]
   proxies: ProxySlot[]
+  proxyPools: ProxyPool[]
   rooms: Room[]
   roomMessages: Record<string, RoomMessage[]>
   tasks: TaskRecord[]
@@ -201,18 +207,29 @@ export interface AppStoreState {
   quarantineAccount: (accountId: string, reason?: string) => Promise<void>
   restoreAccount: (accountId: string) => Promise<void>
 
-  // Proxy operations
+  // Proxy & pool operations
   refreshProxies: () => Promise<void>
-  importProxies: (rawText: string, defaultScheme?: ProxyScheme) => Promise<number>
-  addProxy: (input: ProxyCredentials & { label?: string }) => Promise<ProxySlot | null>
+  refreshProxyPools: () => Promise<void>
+  createProxyPool: (input: CreateProxyPoolInput) => Promise<ProxyPool | null>
+  updateProxyPool: (poolId: string, patch: UpdateProxyPoolInput) => Promise<ProxyPool | null>
+  deleteProxyPool: (poolId: string, opts?: { deleteSlots?: boolean }) => Promise<void>
+  syncProxyPool: (poolId: string, opts?: SyncProxyPoolOptions) => Promise<SyncProxyPoolResult | null>
+  moveSlotsToPool: (slotIds: string[], targetPoolId: string) => Promise<void>
+  importProxies: (
+    rawText: string,
+    defaultScheme?: ProxyScheme,
+    poolId?: string,
+    newPoolName?: string
+  ) => Promise<number>
+  addProxy: (input: ProxyCredentials & { label?: string; poolId?: string }) => Promise<ProxySlot | null>
   removeProxy: (slotId: string) => Promise<void>
   quarantineProxy: (slotId: string, reason?: string) => Promise<void>
   unquarantineProxy: (slotId: string) => Promise<void>
   assignProxy: (accountId: string, slotId: string) => Promise<void>
   releaseProxy: (accountId: string) => Promise<void>
-  autoAssignProxies: () => Promise<number>
+  autoAssignProxies: (poolId?: string) => Promise<number>
   probeProxy: (slotId: string) => Promise<ProxyProbeResult | null>
-  probeAllProxies: () => Promise<void>
+  probeAllProxies: (slotIds?: string[]) => Promise<void>
 
   // Orchestrator operations
   sendOrchestratorMessage: (prompt: string) => Promise<void>
@@ -277,6 +294,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   accounts: [],
   proxies: [],
+  proxyPools: [],
   rooms: [],
   roomMessages: {},
   tasks: [],
@@ -302,6 +320,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const [
         accounts,
         proxies,
+        proxyPools,
         rooms,
         settings,
         runtimeStatus,
@@ -312,6 +331,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       ] = await Promise.all([
         api.accounts.list().catch(() => [] as MuseAccount[]),
         api.proxies.list().catch(() => [] as ProxySlot[]),
+        api.proxies.listPools().catch(() => [] as ProxyPool[]),
         api.rooms.list().catch(() => [] as Room[]),
         api.settings.get().catch(() => DEFAULT_SETTINGS),
         api.views.getRuntimeStatus().catch(() => null),
@@ -335,6 +355,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         loading: false,
         accounts,
         proxies,
+        proxyPools,
         rooms,
         settings,
         theme,
@@ -541,15 +562,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
                 ? '已阻止直连泄漏风险'
                 : alert.code === 'cn_leak_blocked'
                   ? '检测到节点已送中（IG: CN），已拦截加载'
-                  : alert.code === 'proxy_fail_closed'
-                    ? '代理故障，已触发 Fail-Closed 断网保护'
-                    : alert.code === 'account_quarantined'
-                      ? '账号及代理已熔断隔离'
-                      : alert.code === 'shared_proxy_quarantined'
-                        ? '共享代理已熔断，同槽账号已断网保护'
-                        : alert.code === 'tun_bypass_inactive'
-                          ? '绕过本机 TUN 未生效'
-                          : '站点适配层降级提示',
+                  : alert.code === 'proxy_failover_switched'
+                    ? '原节点不可用或送中，已自动切换同池未送中节点'
+                    : alert.code === 'proxy_fail_closed'
+                      ? '代理故障，已触发 Fail-Closed 断网保护'
+                      : alert.code === 'account_quarantined'
+                        ? '账号及代理已熔断隔离'
+                        : alert.code === 'shared_proxy_quarantined'
+                          ? '共享代理已熔断，同槽账号已断网保护'
+                          : alert.code === 'tun_bypass_inactive'
+                            ? '绕过本机 TUN 未生效'
+                            : '站点适配层降级提示',
           detail: alert.message
         })
       })
@@ -782,7 +805,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((state) => ({
       accounts: upsertById(state.accounts, updated)
     }))
-    if (patch.visibility !== undefined || patch.proxySlotId !== undefined) {
+    if (
+      patch.visibility !== undefined ||
+      patch.proxySlotId !== undefined ||
+      patch.proxyPoolId !== undefined
+    ) {
       await get().refreshAccounts()
     }
     return updated
@@ -859,15 +886,91 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({ proxies })
   },
 
-  importProxies: async (rawText, defaultScheme) => {
+  refreshProxyPools: async () => {
     const api = getMuseIsleApi()
-    if (!api) return 0
-    const res = await api.proxies.import(rawText, defaultScheme)
-    set({ proxies: res.items })
+    if (!api) return
+    const proxyPools = await api.proxies.listPools()
+    set({ proxyPools })
+  },
+
+  createProxyPool: async (input) => {
+    const api = getMuseIsleApi()
+    if (!api) return null
+    const pool = await api.proxies.createPool(input)
+    set((state) => ({ proxyPools: upsertById(state.proxyPools, pool) }))
     get().pushToast({
       tone: 'success',
-      title: `成功导入 ${res.added} 条代理`,
-      detail: `当前代理池共 ${res.total} 个槽位`
+      title: `已新建代理池「${pool.name}」`
+    })
+    return pool
+  },
+
+  updateProxyPool: async (poolId, patch) => {
+    const api = getMuseIsleApi()
+    if (!api) return null
+    const pool = await api.proxies.updatePool(poolId, patch)
+    set((state) => ({ proxyPools: upsertById(state.proxyPools, pool) }))
+    get().pushToast({
+      tone: 'success',
+      title: `已保存代理池「${pool.name}」配置`
+    })
+    return pool
+  },
+
+  deleteProxyPool: async (poolId, opts) => {
+    const api = getMuseIsleApi()
+    if (!api) return
+    const target = get().proxyPools.find((p) => p.id === poolId)
+    const res = await api.proxies.deletePool(poolId, opts)
+    const accounts = await api.accounts.list()
+    set({ proxyPools: res.pools, proxies: res.items, accounts })
+    get().pushToast({
+      tone: 'info',
+      title: `已删除代理池${target ? `「${target.name}」` : ''}`,
+      detail: opts?.deleteSlots ? '池内节点已一并删除' : '池内节点已安全移回默认代理池'
+    })
+  },
+
+  syncProxyPool: async (poolId, opts) => {
+    const api = getMuseIsleApi()
+    if (!api) return null
+    const res = await api.proxies.syncPool(poolId, opts)
+    set({ proxies: res.items, proxyPools: res.pools })
+    const parts = [`新增 ${res.added}`, `更新 ${res.updated}`]
+    if (res.removed > 0) parts.push(`清理失效 ${res.removed}`)
+    if (res.probed !== undefined) {
+      parts.push(`检测 ${res.probed}（未送中 ${res.cleanCount ?? 0} / 送中 ${res.cnLeakedCount ?? 0}）`)
+    }
+    get().pushToast({
+      tone: (res.cnLeakedCount ?? 0) > 0 ? 'warning' : 'success',
+      title: `代理池「${res.pool.name}」刷新完成`,
+      detail: parts.join(' · ')
+    })
+    return res
+  },
+
+  moveSlotsToPool: async (slotIds, targetPoolId) => {
+    const api = getMuseIsleApi()
+    if (!api) return
+    const items = await api.proxies.moveSlotsToPool(slotIds, targetPoolId)
+    set({ proxies: items })
+    const targetPool = get().proxyPools.find((p) => p.id === targetPoolId)
+    get().pushToast({
+      tone: 'success',
+      title: `已移动 ${slotIds.length} 个节点到「${targetPool?.name ?? targetPoolId}」`
+    })
+  },
+
+  importProxies: async (rawText, defaultScheme, poolId, newPoolName) => {
+    const api = getMuseIsleApi()
+    if (!api) return 0
+    const res = await api.proxies.import(rawText, defaultScheme, poolId, newPoolName)
+    set({ proxies: res.items, proxyPools: res.pools })
+    const targetPool = res.pools.find((p) => p.id === res.poolId)
+    get().pushToast({
+      tone: 'success',
+      title: `成功导入 ${res.added} 条代理到「${targetPool?.name ?? '默认代理池'}」`,
+      detail: `所有代理池累计 ${res.total} 个槽位`
     })
     return res.added
   },
@@ -924,15 +1027,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }))
   },
 
-  autoAssignProxies: async () => {
+  autoAssignProxies: async (poolId) => {
     const api = getMuseIsleApi()
     if (!api) return 0
-    const res = await api.proxies.autoAssign()
+    const res = await api.proxies.autoAssign(poolId)
     const accounts = await api.accounts.list()
     set({ proxies: res.items, accounts })
+    const poolName = poolId ? get().proxyPools.find((p) => p.id === poolId)?.name : undefined
     get().pushToast({
       tone: 'success',
-      title: `自动分配完成，共绑定 ${res.assignedCount} 个账号`
+      title: `自动分配完成，共绑定 ${res.assignedCount} 个账号`,
+      detail: poolName ? `来源代理池：${poolName}` : undefined
     })
     return res.assignedCount
   },
@@ -945,10 +1050,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     return result
   },
 
-  probeAllProxies: async () => {
+  probeAllProxies: async (slotIds) => {
     const api = getMuseIsleApi()
     if (!api) return
-    const results = await api.proxies.probeAll()
+    const results = await api.proxies.probeAll(slotIds)
     await get().refreshProxies()
     const values = Object.values(results)
     const reachable = values.filter((r) => r.ok).length
