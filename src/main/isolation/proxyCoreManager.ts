@@ -407,6 +407,7 @@ export class ProxyCoreManager {
 
   private readonly slotTunnels = new Map<string, ActiveSlotTunnel>()
   private readonly pendingStarts = new Map<string, Promise<SlotTunnelHandle>>()
+  private readonly slotGenerations = new Map<string, number>()
   private readonly tempChildren = new Set<ChildProcess>()
   private cachedVersion: { binaryPath: string; version: string } | undefined
   private inflightDownload: Promise<ProxyCoreStatus> | undefined
@@ -420,6 +421,12 @@ export class ProxyCoreManager {
     this.getRelayProxyUrl = opts.getRelayProxyUrl
 
     this.cleanupStaleTempConfigs()
+  }
+
+  private bumpSlotGeneration(slotId: string): number {
+    const next = (this.slotGenerations.get(slotId) ?? 0) + 1
+    this.slotGenerations.set(slotId, next)
+    return next
   }
 
   private ensureDirs(): void {
@@ -541,14 +548,14 @@ export class ProxyCoreManager {
       return this.inflightDownload
     }
 
-    const run = this.downloadAndInstallCore().finally(() => {
+    const run = this.downloadAndInstallCore(Boolean(opts?.forceDownload)).finally(() => {
       this.inflightDownload = undefined
     })
     this.inflightDownload = run
     return run
   }
 
-  private async downloadAndInstallCore(): Promise<ProxyCoreStatus> {
+  private async downloadAndInstallCore(forceDownload: boolean): Promise<ProxyCoreStatus> {
     this.ensureDirs()
     const asset = resolveMihomoReleaseAsset()
     const exeName = getMihomoExecutableName()
@@ -577,11 +584,25 @@ export class ProxyCoreManager {
       if (process.platform !== 'win32') {
         chmodSync(tempPath, 0o755)
       }
+      if (forceDownload && process.platform === 'win32') {
+        await this.closeAll().catch(() => undefined)
+      }
       renameSync(tempPath, targetPath)
       this.cachedVersion = undefined
 
       const status = await this.getStatus()
       if (!status.available) {
+        const directVersion = await this.readBinaryVersion(targetPath)
+        if (directVersion) {
+          return {
+            available: true,
+            engine: 'mihomo',
+            binaryPath: targetPath,
+            version: directVersion,
+            source: 'userData',
+            supportedProtocols: [...SUPPORTED_CORE_PROTOCOLS]
+          }
+        }
         throw new Error(status.error ?? '下载的核心无法运行')
       }
       return status
@@ -647,6 +668,13 @@ export class ProxyCoreManager {
         const results = await Promise.all(checkPorts.map((p) => probeTcpPortOpen(p, 200)))
         if (results.every(Boolean)) {
           child.off('exit', onEarlyExit)
+          // mihomo reads and closes `-f configPath` completely before binding listeners;
+          // unlink immediately so decrypted proxy secrets do not linger on disk.
+          try {
+            rmSync(configPath, { force: true })
+          } catch {
+            // Fallback cleanup remains wired on exit/stop.
+          }
           return { child, configPath, stderrRef }
         }
         await new Promise((r) => setTimeout(r, LISTENER_POLL_INTERVAL_MS))
@@ -683,43 +711,75 @@ export class ProxyCoreManager {
       )
       .digest('hex')
 
-    const existing = this.slotTunnels.get(slotId)
-    if (
-      existing &&
-      !existing.stopping &&
-      existing.child.exitCode === null &&
-      existing.configHash === configHash
-    ) {
-      if (opts?.onTunnelError) {
-        existing.onTunnelError = opts.onTunnelError
+    while (true) {
+      const existing = this.slotTunnels.get(slotId)
+      if (
+        existing &&
+        !existing.stopping &&
+        existing.child.exitCode === null &&
+        existing.configHash === configHash
+      ) {
+        if (opts?.onTunnelError) {
+          existing.onTunnelError = opts.onTunnelError
+        }
+        return this.toHandle(existing)
       }
-      return this.toHandle(existing)
-    }
 
-    const inflight = this.pendingStarts.get(slotId)
-    if (inflight) {
-      const handle = await inflight
-      if (handle.configHash === configHash) return handle
-    }
+      const inflight = this.pendingStarts.get(slotId)
+      if (inflight) {
+        try {
+          const handle = await inflight
+          const active = this.slotTunnels.get(slotId)
+          if (
+            handle.configHash === configHash &&
+            active &&
+            !active.stopping &&
+            active.child.exitCode === null
+          ) {
+            if (opts?.onTunnelError) {
+              active.onTunnelError = opts.onTunnelError
+            }
+            return handle
+          }
+        } catch {
+          // Previous start attempt failed or was cancelled; loop to retry cleanly.
+        }
+        continue
+      }
 
-    const run = this.doStartSlotTunnel(slotId, coreNode, configHash, opts).finally(() => {
-      this.pendingStarts.delete(slotId)
-    })
-    this.pendingStarts.set(slotId, run)
-    return run
+      const startGen = this.bumpSlotGeneration(slotId)
+      const run = this.doStartSlotTunnel(slotId, coreNode, configHash, startGen, opts).finally(
+        () => {
+          if (this.pendingStarts.get(slotId) === run) {
+            this.pendingStarts.delete(slotId)
+          }
+        }
+      )
+      this.pendingStarts.set(slotId, run)
+      return run
+    }
   }
 
   private async doStartSlotTunnel(
     slotId: string,
     coreNode: Record<string, unknown>,
     configHash: string,
+    startGen: number,
     opts?: SlotTunnelStartOptions
   ): Promise<SlotTunnelHandle> {
-    if (this.slotTunnels.has(slotId)) {
-      await this.stopSlotTunnel(slotId)
+    const previous = this.slotTunnels.get(slotId)
+    if (previous) {
+      previous.stopping = true
+      this.slotTunnels.delete(slotId)
+      await terminateChildProcess(previous.child)
+      rmSync(previous.configPath, { force: true })
     }
 
     const binaryPath = await this.requireBinaryPath()
+    if (this.slotGenerations.get(slotId) !== startGen) {
+      throw new Error(`Proxy core tunnel startup cancelled for slot ${slotId}`)
+    }
+
     const [port] = await allocateFreeLoopbackPorts(1)
     const configYaml = buildMihomoConfigYaml(
       [{ key: slotId, port: port!, node: coreNode }],
@@ -735,6 +795,13 @@ export class ProxyCoreManager {
       [port!],
       `slot-${slotId.replace(/[^a-zA-Z0-9_-]/g, '')}`
     )
+
+    // If stopSlotTunnel() or closeAll() ran while mihomo was starting, terminate immediately.
+    if (this.slotGenerations.get(slotId) !== startGen) {
+      await terminateChildProcess(child)
+      rmSync(configPath, { force: true })
+      throw new Error(`Proxy core tunnel startup cancelled for slot ${slotId}`)
+    }
 
     const record: ActiveSlotTunnel = {
       slotId,
@@ -776,12 +843,25 @@ export class ProxyCoreManager {
   }
 
   async stopSlotTunnel(slotId: string): Promise<void> {
+    this.bumpSlotGeneration(slotId)
+    const inflight = this.pendingStarts.get(slotId)
     const active = this.slotTunnels.get(slotId)
-    if (!active) return
-    active.stopping = true
-    this.slotTunnels.delete(slotId)
-    await terminateChildProcess(active.child)
-    rmSync(active.configPath, { force: true })
+    if (active) {
+      active.stopping = true
+      this.slotTunnels.delete(slotId)
+      await terminateChildProcess(active.child)
+      rmSync(active.configPath, { force: true })
+    }
+    if (inflight) {
+      await inflight.catch(() => undefined)
+      const afterInflight = this.slotTunnels.get(slotId)
+      if (afterInflight) {
+        afterInflight.stopping = true
+        this.slotTunnels.delete(slotId)
+        await terminateChildProcess(afterInflight.child)
+        rmSync(afterInflight.configPath, { force: true })
+      }
+    }
   }
 
   /**
@@ -838,11 +918,14 @@ export class ProxyCoreManager {
   }
 
   async closeAll(): Promise<void> {
-    const slotIds = Array.from(this.slotTunnels.keys())
+    const slotIds = new Set<string>([
+      ...this.slotTunnels.keys(),
+      ...this.pendingStarts.keys()
+    ])
     const tempProcs = Array.from(this.tempChildren)
     this.tempChildren.clear()
     await Promise.allSettled([
-      ...slotIds.map((id) => this.stopSlotTunnel(id)),
+      ...Array.from(slotIds).map((id) => this.stopSlotTunnel(id)),
       ...tempProcs.map((child) => terminateChildProcess(child))
     ])
     this.cleanupStaleTempConfigs()

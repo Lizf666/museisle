@@ -940,11 +940,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   probeAllProxies: async () => {
     const api = getMuseIsleApi()
     if (!api) return
-    await api.proxies.probeAll()
+    const results = await api.proxies.probeAll()
     await get().refreshProxies()
+    const values = Object.values(results)
+    const reachable = values.filter((r) => r.ok).length
+    const clean = values.filter((r) => r.ok && r.cnLeakStatus === 'clean').length
+    const cnLeaked = values.filter((r) => r.ok && r.cnLeakStatus === 'cn_leaked').length
+    const hasCnChecks = values.some((r) => Boolean(r.cnLeakStatus))
     get().pushToast({
-      tone: 'success',
-      title: '代理池批量探活完成'
+      tone: cnLeaked > 0 ? 'warning' : 'success',
+      title: `代理池批量探活完成（可用 ${reachable}/${values.length}）`,
+      detail: hasCnChecks ? `未送中 ${clean} · 送中(CN) ${cnLeaked}` : undefined
     })
   },
 

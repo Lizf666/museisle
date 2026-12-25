@@ -526,4 +526,62 @@ proxies:
     expect(importedAgain.added).toBe(0)
     expect(importedAgain.skippedDuplicates).toBe(1)
   })
+
+  it('preserves Trojan colon passwords, AnyTLS min-idle-session, Base64 OVPN, and redacts malformed-line secrets', () => {
+    const uriInput = [
+      'anytls://anypass@203.0.113.10:443?sni=any.test&min-idle-session=3#AnyTLS-Hyphen',
+      'trojan://user:secret_colon_pass@203.0.113.11:443?sni=tr.test#Trojan-Colon',
+      'socks5://alice:TOP_SECRET_PASSWORD_999@invalid-host:99999'
+    ].join('\n')
+
+    const parsed = parseSubscriptionContent(uriInput)
+    expect(parsed.nodes).toHaveLength(2)
+    expect(parsed.nodes[0]?.coreNode?.['min-idle-session']).toBe(3)
+    expect(parsed.nodes[1]?.coreNode?.password).toBe('user:secret_colon_pass')
+    expect(parsed.warnings.length).toBeGreaterThan(0)
+    expect(parsed.warnings.join('\n')).not.toContain('TOP_SECRET_PASSWORD_999')
+    expect(parsed.warnings.join('\n')).not.toContain('alice')
+
+    // Base64-encoded raw .ovpn should also decode and parse cleanly.
+    const rawOvpn = 'client\ndev tun\nproto tcp\nremote 203.0.113.88 1194\ncipher AES-256-GCM\n'
+    const b64Ovpn = Buffer.from(rawOvpn, 'utf8').toString('base64')
+    const parsedOvpn = parseSubscriptionContent(b64Ovpn, { sourceLabel: 'b64.ovpn' })
+    expect(parsedOvpn.sourceType).toBe('ovpn')
+    expect(parsedOvpn.nodes).toHaveLength(1)
+    expect(parsedOvpn.nodes[0]?.protocol).toBe('openvpn')
+    expect(parsedOvpn.nodes[0]?.host).toBe('203.0.113.88')
+  })
+
+  it('rolls back added slots cleanly if SecretStore fails during subscription import', async () => {
+    const dir = makeTempDir()
+    const appStore = new AppStore(dir)
+    const failingSecretStore = new SecretStore({
+      dataDir: dir,
+      safeStorage: {
+        isEncryptionAvailable: () => false,
+        encryptString: () => {
+          throw new Error('OS keychain locked')
+        },
+        decryptString: () => ''
+      }
+    })
+    const coreManager = new ProxyCoreManager({ userDataDir: dir })
+    const service = new SubscriptionService({
+      appStore,
+      secretStore: failingSecretStore,
+      coreManager
+    })
+
+    const preview = await service.preview({
+      rawContent: 'anytls://pass123@203.0.113.70:443?sni=test.invalid#RollbackNode'
+    })
+    expect(preview.supportedCount).toBe(1)
+
+    await expect(service.importSelected({ sessionId: preview.sessionId })).rejects.toThrow(
+      /回滚/
+    )
+    // No secretless zombie coreManaged slot may remain in proxy-pool.json.
+    expect(appStore.listProxySlots()).toHaveLength(0)
+  })
 })
+

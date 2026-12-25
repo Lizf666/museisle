@@ -59,6 +59,9 @@ function extractZipBinary(buf) {
   const count = buf.readUInt16LE(eocd + 10)
   let pos = buf.readUInt32LE(eocd + 16)
   for (let i = 0; i < count; i += 1) {
+    if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) {
+      throw new Error('Invalid ZIP central directory header')
+    }
     const method = buf.readUInt16LE(pos + 10)
     const compSize = buf.readUInt32LE(pos + 20)
     const nameLen = buf.readUInt16LE(pos + 28)
@@ -68,6 +71,10 @@ function extractZipBinary(buf) {
     const name = buf.toString('utf8', pos + 46, pos + 46 + nameLen)
     pos += 46 + nameLen + extraLen + commentLen
     if (name.endsWith('/')) continue
+    if (!/mihomo/i.test(name) && count > 1) continue
+    if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) {
+      throw new Error('Invalid ZIP local file header')
+    }
     const lNameLen = buf.readUInt16LE(localOffset + 26)
     const lExtraLen = buf.readUInt16LE(localOffset + 28)
     const dataStart = localOffset + 30 + lNameLen + lExtraLen
@@ -76,7 +83,7 @@ function extractZipBinary(buf) {
     if (method === 8) return inflateRawSync(comp)
     throw new Error(`Unsupported zip method: ${method}`)
   }
-  throw new Error('No executable found in zip')
+  throw new Error('No mihomo executable found in zip')
 }
 
 async function main() {

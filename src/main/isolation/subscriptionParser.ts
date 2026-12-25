@@ -573,9 +573,12 @@ function parseAnyTlsUri(line: string): ParsedProxyNode | null {
   if (Number.isFinite(timeout) && timeout > 0) {
     coreNode['idle-session-timeout'] = Math.round(timeout)
   }
-  const minIdle = Number(params.get('min_idle_session') ?? params.get('min-idle-session'))
-  if (Number.isFinite(minIdle) && minIdle >= 0 && params.has('min_idle_session')) {
-    coreNode['min-idle-session'] = Math.round(minIdle)
+  const rawMinIdle = params.get('min_idle_session') ?? params.get('min-idle-session')
+  if (rawMinIdle !== null && rawMinIdle.trim() !== '') {
+    const minIdle = Number(rawMinIdle)
+    if (Number.isFinite(minIdle) && minIdle >= 0) {
+      coreNode['min-idle-session'] = Math.round(minIdle)
+    }
   }
 
   return {
@@ -601,7 +604,9 @@ function parseTrojanUri(line: string): ParsedProxyNode | null {
   }
   const server = unbracketProxyHost(url.hostname)
   const port = toPortNumber(url.port || '443')
-  const password = safeDecode(url.username)
+  const password = url.password
+    ? `${safeDecode(url.username)}:${safeDecode(url.password)}`
+    : safeDecode(url.username)
   if (!server || !port || !password) return null
 
   const params = url.searchParams
@@ -1090,24 +1095,24 @@ export function parseSubscriptionContent(
   const hasKnownUriPrefix = /(?:^|\n)\s*(?:vless|vmess|trojan|ss|ssr|hysteria2|hy2|anytls|tuic|https?|socks5h?):\/\//i.test(
     trimmed
   )
-  if (!hasKnownUriPrefix && !trimmed.includes(':') && !trimmed.includes(' ')) {
-    const decoded = decodeBase64Flexible(trimmed)
-    if (decoded && /:\/\/|proxies:/i.test(decoded)) {
-      if (/(?:^|\n)\s*proxies\s*:/m.test(decoded)) {
-        return parseSubscriptionContent(decoded, opts)
-      }
+  const tryAdoptDecodedBase64 = (decoded: string | null): ParsedSubscriptionPayload | null => {
+    if (!decoded) return null
+    if (looksLikeOvpn(decoded) || /(?:^|\n)\s*proxies\s*:/m.test(decoded)) {
+      return parseSubscriptionContent(decoded, opts)
+    }
+    if (/:\/\//.test(decoded)) {
       candidateText = decoded
     }
+    return null
+  }
+  if (!hasKnownUriPrefix && !trimmed.includes(':') && !trimmed.includes(' ')) {
+    const nested = tryAdoptDecodedBase64(decodeBase64Flexible(trimmed))
+    if (nested) return nested
   } else if (!hasKnownUriPrefix && !trimmed.includes('://')) {
     const compact = trimmed.replace(/\s+/g, '')
     if (/^[A-Za-z0-9+/=_-]{24,}$/.test(compact)) {
-      const decoded = decodeBase64Flexible(compact)
-      if (decoded && /:\/\/|proxies:/i.test(decoded)) {
-        if (/(?:^|\n)\s*proxies\s*:/m.test(decoded)) {
-          return parseSubscriptionContent(decoded, opts)
-        }
-        candidateText = decoded
-      }
+      const nested = tryAdoptDecodedBase64(decodeBase64Flexible(compact))
+      if (nested) return nested
     }
   }
 
@@ -1115,8 +1120,8 @@ export function parseSubscriptionContent(
   const nodes: ParsedProxyNode[] = []
   const seenNames = new Map<string, number>()
   const lines = candidateText.split(/\r?\n/)
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx]!.trim()
     if (!line || line.startsWith('#') || line.startsWith('//')) continue
     const node = parseShareUriLine(line, opts?.defaultScheme ?? 'socks5h')
     if (node) {
@@ -1128,7 +1133,9 @@ export function parseSubscriptionContent(
       }
       nodes.push(node)
     } else {
-      warnings.push(`无法识别的节点行（已跳过）：${line.slice(0, 48)}${line.length > 48 ? '…' : ''}`)
+      const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(line)
+      const safeHint = schemeMatch ? `协议 ${schemeMatch[1]!.toLowerCase()}://` : '格式不受支持'
+      warnings.push(`第 ${lineIdx + 1} 行无法识别（${safeHint}），已跳过`)
     }
   }
 

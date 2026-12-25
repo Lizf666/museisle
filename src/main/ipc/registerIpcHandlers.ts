@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, type McpServerStatus } from '@shared/ipc'
@@ -158,11 +158,11 @@ async function probeAndPersistSlot(
   try {
     if (slot.coreManaged) {
       if (preboundLocalUrl) {
-        result = await probeProxyUrl(preboundLocalUrl, { checkCnLeak })
+        result = await probeProxyUrl(preboundLocalUrl, { checkCnLeak, timeoutMs: 12_000 })
       } else {
         const liveUrl = coreManager?.getSlotTunnelUrl(slot.id)
         if (liveUrl) {
-          result = await probeProxyUrl(liveUrl, { checkCnLeak })
+          result = await probeProxyUrl(liveUrl, { checkCnLeak, timeoutMs: 12_000 })
         } else {
           if (!coreManager) {
             throw new Error(`Built-in proxy core unavailable for ${slot.protocol ?? 'core'} slot ${slot.id}`)
@@ -178,7 +178,7 @@ async function probeAndPersistSlot(
               if (!tempUrl) {
                 return { ok: false, error: '未能启动内置代理核心临时监听端口', checkedAt: Date.now() }
               }
-              return await probeProxyUrl(tempUrl, { checkCnLeak })
+              return await probeProxyUrl(tempUrl, { checkCnLeak, timeoutMs: 12_000 })
             },
             {
               relayProxyUrl,
@@ -444,14 +444,28 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
 
       const res = await appStore.addProxySlots(entries)
 
-      for (const slot of res.added) {
-        const lookupKey = slot.nodeFingerprint || proxyEndpointIdentity(slot)
-        const payload = secretPayloadByIdentity.get(lookupKey)
-        if (payload) {
-          const secretRef = `proxy.${slot.id}`
-          await secretStore.setSecret(secretRef, payload)
-          await appStore.updateProxySlot(slot.id, { secretRef })
+      const persistedSecretRefs: string[] = []
+      try {
+        for (const slot of res.added) {
+          const lookupKey = slot.nodeFingerprint || proxyEndpointIdentity(slot)
+          const payload = secretPayloadByIdentity.get(lookupKey)
+          if (payload) {
+            const secretRef = `proxy.${slot.id}`
+            await secretStore.setSecret(secretRef, payload)
+            persistedSecretRefs.push(secretRef)
+            await appStore.updateProxySlot(slot.id, { secretRef })
+          }
         }
+      } catch (err) {
+        for (const slot of res.added) {
+          await appStore.removeProxySlot(slot.id).catch(() => undefined)
+        }
+        for (const ref of persistedSecretRefs) {
+          await secretStore.deleteSecret(ref).catch(() => undefined)
+        }
+        throw new Error(
+          `加密保存代理凭据失败，已回滚本次导入：${err instanceof Error ? err.message : String(err)}`
+        )
       }
 
       const items = appStore.listProxySlots()
@@ -738,6 +752,13 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
       return { canceled: true }
     }
     const filePath = res.filePaths[0]!
+    const MAX_SUBSCRIPTION_FILE_BYTES = 10 * 1024 * 1024
+    const fileSize = statSync(filePath).size
+    if (fileSize > MAX_SUBSCRIPTION_FILE_BYTES) {
+      throw new Error(
+        `配置文件过大（${(fileSize / (1024 * 1024)).toFixed(1)} MB），仅支持 10 MB 以内的 YAML / OVPN / 节点列表文件`
+      )
+    }
     const content = readFileSync(filePath, 'utf8')
     return {
       canceled: false,

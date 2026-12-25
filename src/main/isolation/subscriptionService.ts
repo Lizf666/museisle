@@ -399,14 +399,28 @@ export class SubscriptionService {
 
     const res = await this.appStore.addProxySlots(entries)
 
-    for (const slot of res.added) {
-      const lookupKey = slot.nodeFingerprint || proxyEndpointIdentity(slot)
-      const payload = secretPayloadByIdentity.get(lookupKey)
-      if (payload) {
-        const secretRef = `proxy.${slot.id}`
-        await this.secretStore.setSecret(secretRef, payload)
-        await this.appStore.updateProxySlot(slot.id, { secretRef })
+    const persistedSecretRefs: string[] = []
+    try {
+      for (const slot of res.added) {
+        const lookupKey = slot.nodeFingerprint || proxyEndpointIdentity(slot)
+        const payload = secretPayloadByIdentity.get(lookupKey)
+        if (payload) {
+          const secretRef = `proxy.${slot.id}`
+          await this.secretStore.setSecret(secretRef, payload)
+          persistedSecretRefs.push(secretRef)
+          await this.appStore.updateProxySlot(slot.id, { secretRef })
+        }
       }
+    } catch (err) {
+      for (const slot of res.added) {
+        await this.appStore.removeProxySlot(slot.id).catch(() => undefined)
+      }
+      for (const ref of persistedSecretRefs) {
+        await this.secretStore.deleteSecret(ref).catch(() => undefined)
+      }
+      throw new Error(
+        `加密保存节点凭据失败，已回滚本次导入：${err instanceof Error ? err.message : String(err)}`
+      )
     }
 
     const items: ProxySlot[] = this.appStore.listProxySlots()

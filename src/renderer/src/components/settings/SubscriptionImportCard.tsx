@@ -45,6 +45,7 @@ function formatProtocolBadge(protocol: string): string {
 export function SubscriptionImportCard() {
   const refreshProxies = useAppStore((s) => s.refreshProxies)
   const pushToast = useAppStore((s) => s.pushToast)
+  const customCoreBinaryPath = useAppStore((s) => s.settings.isolation.proxyCoreBinaryPath ?? '')
 
   const [coreStatus, setCoreStatus] = useState<ProxyCoreStatus | null>(null)
   const [loadingCore, setLoadingCore] = useState(false)
@@ -81,7 +82,7 @@ export function SubscriptionImportCard() {
 
   useEffect(() => {
     void loadCoreStatus()
-  }, [])
+  }, [customCoreBinaryPath])
 
   const handleInstallCore = async (forceDownload = false) => {
     const api = getMuseIsleApi()

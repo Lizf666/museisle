@@ -334,7 +334,9 @@ export function MuseViewportHeader({
                         ? `⚠️ 已送中 (IG: ${runtime?.network.igCountryCode ?? proxySlot.lastIgCountryCode ?? 'CN'})`
                         : (runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus) === 'clean'
                           ? `未送中 (IG: ${runtime?.network.igCountryCode ?? proxySlot.lastIgCountryCode ?? '--'})`
-                          : '未检测'}
+                          : (runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus) === 'unknown'
+                            ? 'IG 未知'
+                            : '未检测'}
                     </span>
 
                     <span className="text-ink-muted">代理复用</span>
