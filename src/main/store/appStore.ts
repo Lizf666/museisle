@@ -685,8 +685,12 @@ export class AppStore {
 
       const usedPresetCounts = new Map<string, number>()
       for (const existing of accounts) {
-        const pid = existing.fingerprint?.devicePresetId
-        if (pid) usedPresetCounts.set(pid, (usedPresetCounts.get(pid) ?? 0) + 1)
+        const fp = existing.fingerprint
+        if (!fp) continue
+        const pid =
+          fp.devicePresetId ||
+          pickDevicePreset(fp.profileSeed || fp.userAgent, inferDeviceOsFromFingerprint(fp)).id
+        usedPresetCounts.set(pid, (usedPresetCounts.get(pid) ?? 0) + 1)
       }
 
       const account: MuseAccount = {
@@ -792,16 +796,21 @@ export class AppStore {
         const usedPresetCounts = new Map<string, number>()
         for (const existing of accounts) {
           if (existing.id === accountId) continue
-          const pid = existing.fingerprint?.devicePresetId
-          if (pid) usedPresetCounts.set(pid, (usedPresetCounts.get(pid) ?? 0) + 1)
+          const fp = existing.fingerprint
+          if (!fp) continue
+          const pid =
+            fp.devicePresetId ||
+            pickDevicePreset(fp.profileSeed || fp.userAgent, inferDeviceOsFromFingerprint(fp)).id
+          usedPresetCounts.set(pid, (usedPresetCounts.get(pid) ?? 0) + 1)
         }
         // Discourage rolling the exact same device preset the account previously had.
-        if (prev.fingerprint.devicePresetId) {
-          usedPresetCounts.set(
-            prev.fingerprint.devicePresetId,
-            (usedPresetCounts.get(prev.fingerprint.devicePresetId) ?? 0) + 2
-          )
-        }
+        const prevEffectivePresetId =
+          prev.fingerprint.devicePresetId ||
+          pickDevicePreset(
+            prev.fingerprint.profileSeed || prev.fingerprint.userAgent,
+            inferDeviceOsFromFingerprint(prev.fingerprint)
+          ).id
+        usedPresetCounts.set(prevEffectivePresetId, (usedPresetCounts.get(prevEffectivePresetId) ?? 0) + 2)
         baseFingerprint = createDeterministicFingerprint(
           randomUUID(),
           {

@@ -191,15 +191,26 @@ export function installSessionHeaderGuard(
     setHeaderCaseInsensitive(headers, 'Sec-CH-UA-Mobile', meta.mobile ? '?1' : '?0')
     setHeaderCaseInsensitive(headers, 'Sec-CH-UA-Platform', `"${meta.platform}"`)
 
-    // Send high-entropy Client Hints when requested or during Google OAuth handshakes.
-    if (
-      isGoogleAuthUrl(details.url) ||
-      Object.keys(headers).some((k) => k.toLowerCase() === 'sec-ch-ua-full-version-list')
-    ) {
+    // Rewrite any high-entropy Client Hints requested by the site (or inject full set on Google OAuth).
+    const lowerHeaderKeys = new Set(Object.keys(headers).map((k) => k.toLowerCase()))
+    const isGoogleAuth = isGoogleAuthUrl(details.url)
+    if (isGoogleAuth || lowerHeaderKeys.has('sec-ch-ua-full-version-list')) {
       setHeaderCaseInsensitive(headers, 'Sec-CH-UA-Full-Version-List', fullVersionHeader)
+    }
+    if (isGoogleAuth || lowerHeaderKeys.has('sec-ch-ua-arch')) {
       setHeaderCaseInsensitive(headers, 'Sec-CH-UA-Arch', `"${meta.architecture}"`)
+    }
+    if (isGoogleAuth || lowerHeaderKeys.has('sec-ch-ua-bitness')) {
       setHeaderCaseInsensitive(headers, 'Sec-CH-UA-Bitness', `"${meta.bitness ?? '64'}"`)
+    }
+    if (isGoogleAuth || lowerHeaderKeys.has('sec-ch-ua-platform-version')) {
       setHeaderCaseInsensitive(headers, 'Sec-CH-UA-Platform-Version', `"${meta.platformVersion}"`)
+    }
+    if (lowerHeaderKeys.has('sec-ch-ua-model')) {
+      setHeaderCaseInsensitive(headers, 'Sec-CH-UA-Model', `"${meta.model ?? ''}"`)
+    }
+    if (lowerHeaderKeys.has('sec-ch-ua-wow64')) {
+      setHeaderCaseInsensitive(headers, 'Sec-CH-UA-WoW64', meta.wow64 ? '?1' : '?0')
     }
 
     callback({ requestHeaders: headers })

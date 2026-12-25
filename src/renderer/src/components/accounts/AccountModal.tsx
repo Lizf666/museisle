@@ -918,7 +918,12 @@ export function AccountModal() {
                       Seed: {editingAccount.fingerprint.profileSeed.slice(0, 12)}
                     </div>
                     <div className="truncate">
-                      平台: {editingDeviceSummary.os === 'macos' ? 'macOS (ARM)' : 'Windows (x64)'}
+                      平台:{' '}
+                      {editingDeviceSummary.os === 'macos'
+                        ? editingAccount.fingerprint.userAgentMetadata.architecture === 'x86'
+                          ? 'macOS (Intel)'
+                          : 'macOS (ARM)'
+                        : 'Windows (x64)'}
                     </div>
                     <div className="col-span-2 truncate text-ink-muted" title={editingAccount.fingerprint.userAgent}>
                       UA: {editingAccount.fingerprint.userAgent}

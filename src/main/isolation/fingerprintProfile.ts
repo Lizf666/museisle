@@ -107,7 +107,17 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
   const defineGetter = (target, prop, value) => {
     if (!target) return;
     try {
-      const getter = markNative(function () { return value; }, 'get ' + prop);
+      const origDesc = Object.getOwnPropertyDescriptor(target, prop);
+      const origGet = origDesc && typeof origDesc.get === 'function' ? origDesc.get : null;
+      const getter = function () {
+        // Preserve native TypeError: Illegal invocation when invoked on prototype or invalid receiver.
+        if (origGet) origGet.call(this);
+        return value;
+      };
+      try {
+        Object.defineProperty(getter, 'name', { value: 'get ' + prop, configurable: true });
+      } catch {}
+      markNative(getter, 'get ' + prop);
       Object.defineProperty(target, prop, {
         get: getter,
         configurable: true,
@@ -138,7 +148,17 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
     defineGetter(Screen.prototype, 'pixelDepth', cfg.screen.pixelDepth);
   }
   if (typeof window !== 'undefined' && cfg.screen.devicePixelRatio) {
-    defineGetter(window, 'devicePixelRatio', cfg.screen.devicePixelRatio);
+    try {
+      // Native Chrome exposes window.devicePixelRatio as a writable data property, not a getter.
+      Object.defineProperty(window, 'devicePixelRatio', {
+        value: cfg.screen.devicePixelRatio,
+        writable: true,
+        configurable: true,
+        enumerable: true
+      });
+    } catch {
+      // Ignore restricted realm.
+    }
   }
 
   // 3. WebGL1 & WebGL2 unmasked vendor/renderer alignment (prevents Windows UA + Apple GPU mismatch).
@@ -147,10 +167,15 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
   const patchWebGLProto = (ctor) => {
     if (!ctor || !ctor.prototype || typeof ctor.prototype.getParameter !== 'function') return;
     const origGetParameter = ctor.prototype.getParameter;
-    ctor.prototype.getParameter = markNative(function getParameter(param) {
-      if (param === UNMASKED_VENDOR_WEBGL) return cfg.webgl.vendor;
-      if (param === UNMASKED_RENDERER_WEBGL) return cfg.webgl.renderer;
-      return origGetParameter.apply(this, arguments);
+    ctor.prototype.getParameter = markNative(function getParameter(pname) {
+      // Always invoke native first so invalid receivers throw native Illegal invocation
+      // and unenabled WEBGL_debug_renderer_info still returns null per spec.
+      const orig = origGetParameter.apply(this, arguments);
+      if (typeof orig === 'string') {
+        if (pname === UNMASKED_VENDOR_WEBGL) return cfg.webgl.vendor;
+        if (pname === UNMASKED_RENDERER_WEBGL) return cfg.webgl.renderer;
+      }
+      return orig;
     }, 'getParameter');
   };
   if (typeof WebGLRenderingContext !== 'undefined') patchWebGLProto(WebGLRenderingContext);
@@ -209,7 +234,7 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
       : null;
 
   if (origGetImageData) {
-    CanvasRenderingContext2D.prototype.getImageData = markNative(function getImageData() {
+    CanvasRenderingContext2D.prototype.getImageData = markNative(function getImageData(sx, sy, sw, sh) {
       const result = origGetImageData.apply(this, arguments);
       perturbImageData(result);
       return result;
@@ -247,7 +272,7 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
 
     const origToBlob = HTMLCanvasElement.prototype.toBlob;
     if (typeof origToBlob === 'function') {
-      HTMLCanvasElement.prototype.toBlob = markNative(function toBlob() {
+      HTMLCanvasElement.prototype.toBlob = markNative(function toBlob(callback) {
         try {
           const copy = buildPerturbedCanvasCopy(this);
           if (copy) return origToBlob.apply(copy, arguments);
@@ -293,8 +318,7 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
         const origCopyFromChannel = AudioBuffer.prototype.copyFromChannel;
         AudioBuffer.prototype.copyFromChannel = markNative(function copyFromChannel(
           destination,
-          channelNumber,
-          startInChannel
+          channelNumber
         ) {
           try {
             wrappedGetChannelData.call(this, channelNumber);

@@ -242,10 +242,10 @@ export function MuseViewportHost() {
   const primaryId = primaryAccount?.id ?? null
   const secondaryId = secondaryAccount?.id ?? null
   const primaryActivationKey = primaryAccount
-    ? `${primaryAccount.id}|${primaryAccount.proxySlotId ?? ''}|${primaryAccount.strictProxyOnly}|${primaryAccount.visibility}|${primaryAccount.health}|${primaryAccount.fingerprint.timezone}|${primaryAccount.fingerprint.locale}`
+    ? `${primaryAccount.id}|${primaryAccount.proxySlotId ?? ''}|${primaryAccount.strictProxyOnly}|${primaryAccount.visibility}|${primaryAccount.health}|${primaryAccount.fingerprint.profileSeed}|${primaryAccount.fingerprint.timezone}|${primaryAccount.fingerprint.locale}`
     : ''
   const secondaryActivationKey = secondaryAccount
-    ? `${secondaryAccount.id}|${secondaryAccount.proxySlotId ?? ''}|${secondaryAccount.strictProxyOnly}|${secondaryAccount.visibility}|${secondaryAccount.health}|${secondaryAccount.fingerprint.timezone}|${secondaryAccount.fingerprint.locale}`
+    ? `${secondaryAccount.id}|${secondaryAccount.proxySlotId ?? ''}|${secondaryAccount.strictProxyOnly}|${secondaryAccount.visibility}|${secondaryAccount.health}|${secondaryAccount.fingerprint.profileSeed}|${secondaryAccount.fingerprint.timezone}|${secondaryAccount.fingerprint.locale}`
     : ''
 
   const syncLayout = useCallback(

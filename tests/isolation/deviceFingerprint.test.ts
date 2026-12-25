@@ -387,7 +387,7 @@ describe('hardened CDP fingerprint init script execution', () => {
     const sliceB = Array.from(bufB.getChannelData(0).slice(4500, 5000))
     expect(sliceAFirst).not.toEqual(sliceB)
 
-    // 5. Native Function.prototype.toString masking
+    // 5. Native Function.prototype.toString masking, exact WebIDL .length/.name, data descriptor & Illegal invocation
     expect(realmA.evalInRealm('WebGLRenderingContext.prototype.getParameter.toString()')).toBe(
       'function getParameter() { [native code] }'
     )
@@ -397,15 +397,27 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(realmA.evalInRealm('HTMLCanvasElement.prototype.toBlob.toString()')).toBe(
       'function toBlob() { [native code] }'
     )
+    expect(realmA.evalInRealm('CanvasRenderingContext2D.prototype.getImageData.length')).toBe(4)
+    expect(realmA.evalInRealm('HTMLCanvasElement.prototype.toBlob.length')).toBe(1)
+    expect(realmA.evalInRealm('AudioBuffer.prototype.getChannelData.length')).toBe(1)
+    expect(realmA.evalInRealm('AudioBuffer.prototype.copyFromChannel.length')).toBe(2)
     expect(realmA.evalInRealm('AudioBuffer.prototype.getChannelData.toString()')).toBe(
       'function getChannelData() { [native code] }'
     )
     expect(realmA.evalInRealm('Function.prototype.toString.toString()')).toBe(
       'function toString() { [native code] }'
     )
+    expect(
+      realmA.evalInRealm("Object.getOwnPropertyDescriptor(Screen.prototype, 'width').get.name")
+    ).toBe('get width')
+    expect(
+      realmA.evalInRealm("Object.getOwnPropertyDescriptor(window, 'devicePixelRatio')")
+    ).toMatchObject({ value: 2, writable: true, enumerable: true, configurable: true })
+    // WebGL getParameter preserves null when native returns null (e.g. unenabled extension)
+    expect(realmA.gl1.getParameter(99999)).toBeNull()
   })
 
-  it('sends matching macOS Client Hints headers and CDP MacIntel platform override', async () => {
+  it('sends matching macOS Client Hints headers (including selective non-Google high-entropy requests) and CDP MacIntel platform override', async () => {
     const macFp = createDeterministicFingerprint('cdp-mac-hints', { regionCode: 'JP' }, {
       deviceOs: 'macos'
     })
@@ -432,28 +444,55 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect((uaCmd?.params?.userAgentMetadata as Record<string, unknown>)?.platform).toBe('macOS')
     expect((uaCmd?.params?.userAgentMetadata as Record<string, unknown>)?.architecture).toBe('arm')
 
-    // Session header guard sends matching Sec-CH-UA-Platform / Arch / Platform-Version for Google OAuth.
-    let capturedHeaders: Record<string, string> = {}
+    // Session header guard rewrites Google OAuth AND selective high-entropy Client Hints on arbitrary sites.
+    let handler:
+      | ((
+          details: { url: string; requestHeaders: Record<string, string> },
+          cb: (out: { requestHeaders?: Record<string, string> }) => void
+        ) => void)
+      | null = null
     installSessionHeaderGuard(
       {
         webRequest: {
           onBeforeSendHeaders(listener) {
-            listener?.(
-              { url: 'https://accounts.google.com/signin', requestHeaders: {} },
-              (out) => {
-                capturedHeaders = out.requestHeaders ?? {}
-              }
-            )
+            handler = listener
           }
         }
       },
       macFp
     )
-    expect(capturedHeaders['Sec-CH-UA-Platform']).toBe('"macOS"')
-    expect(capturedHeaders['Sec-CH-UA-Arch']).toBe('"arm"')
-    expect(capturedHeaders['Sec-CH-UA-Platform-Version']).toBe(
+
+    let googleHeaders: Record<string, string> = {}
+    handler!(
+      { url: 'https://accounts.google.com/signin', requestHeaders: {} },
+      (out) => {
+        googleHeaders = out.requestHeaders ?? {}
+      }
+    )
+    expect(googleHeaders['Sec-CH-UA-Platform']).toBe('"macOS"')
+    expect(googleHeaders['Sec-CH-UA-Arch']).toBe('"arm"')
+    expect(googleHeaders['Sec-CH-UA-Platform-Version']).toBe(
       `"${macFp.userAgentMetadata.platformVersion}"`
     )
-    expect(capturedHeaders['User-Agent']).toContain('Macintosh; Intel Mac OS X 10_15_7')
+    expect(googleHeaders['User-Agent']).toContain('Macintosh; Intel Mac OS X 10_15_7')
+
+    let selectiveHeaders: Record<string, string> = {}
+    handler!(
+      {
+        url: 'https://muse.ai/app',
+        requestHeaders: {
+          'Sec-CH-UA-Arch': '"x86"',
+          'Sec-CH-UA-Platform-Version': '"99.0.0"'
+        }
+      },
+      (out) => {
+        selectiveHeaders = out.requestHeaders ?? {}
+      }
+    )
+    expect(selectiveHeaders['Sec-CH-UA-Arch']).toBe('"arm"')
+    expect(selectiveHeaders['Sec-CH-UA-Platform-Version']).toBe(
+      `"${macFp.userAgentMetadata.platformVersion}"`
+    )
+    expect(selectiveHeaders['Sec-CH-UA-Full-Version-List']).toBeUndefined()
   })
 })
