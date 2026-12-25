@@ -10,6 +10,11 @@
  *   making it safe for BOTH `team` and `standalone` isolated views.
  */
 
+import {
+  clampRealChromeDeviceMemory,
+  resolveEffectiveScreenMetrics,
+  resolveEffectiveWebglProfile
+} from '@shared/deviceProfiles'
 import type { FingerprintProfile } from '@shared/types'
 
 export interface CdpDebuggerLike {
@@ -42,42 +47,78 @@ function mapPlatformToNavigatorPlatform(platform: string): string {
  * Build a minimal, deterministic, Proxy-free init script for
  * `Page.addScriptToEvaluateOnNewDocument`.
  *
+ * Covers:
+ * - `navigator` (`hardwareConcurrency`, Chrome-capped `deviceMemory <= 8`, `language`, `languages`)
+ * - `window.screen` (`width`, `height`, `availWidth`, `availHeight`, `availTop`, `availLeft`,
+ *   `colorDepth`, `pixelDepth`) and `window.devicePixelRatio`
+ * - WebGL1 & WebGL2 `UNMASKED_VENDOR_WEBGL` / `UNMASKED_RENDERER_WEBGL` coherent with device OS
+ * - 2D Canvas readback (`getImageData`, `toDataURL`, `toBlob`) deterministic 1-bit micro-perturbation
+ *   anchored on non-transparent content pixels
+ * - `AudioBuffer` (`getChannelData`, `copyFromChannel`) deterministic sub-audible (`~1e-7`) offset
+ * - Clean `[native code]` masking for `Function.prototype.toString` without JS Proxy traps
+ *
  * Strictly avoids noisy JS Proxy traps and NEVER touches `__museIsleTeamBridge`.
  */
 export function buildFingerprintInitScript(profile: FingerprintProfile): string {
+  const screen = resolveEffectiveScreenMetrics(profile)
+  const webgl = resolveEffectiveWebglProfile(profile)
   const config = {
     seed: profile.noiseSeed >>> 0,
     hardwareConcurrency: profile.hardwareConcurrency,
-    deviceMemory: profile.deviceMemory,
+    deviceMemory: clampRealChromeDeviceMemory(profile.deviceMemory),
     locale: profile.locale,
     languages: buildLanguagesList(profile.locale, profile.acceptLanguage),
-    screen: {
-      width: profile.screen.width,
-      height: profile.screen.height,
-      colorDepth: profile.screen.colorDepth,
-      devicePixelRatio: profile.screen.devicePixelRatio
-    }
+    screen,
+    webgl
   }
 
   return `(() => {
-  const GUARD = Symbol.for('museisle.cdp.fp.v1');
+  const GUARD = Symbol.for('museisle.cdp.fp.v2');
   if (globalThis[GUARD]) return;
   Object.defineProperty(globalThis, GUARD, { value: true, configurable: false, enumerable: false });
 
   const cfg = ${JSON.stringify(config)};
 
+  // Lightweight Function.prototype.toString masking (no JS Proxy).
+  const nativeMap = new WeakMap();
+  const origFnToString = Function.prototype.toString;
+  const markNative = (fn, name) => {
+    if (typeof fn === 'function') {
+      nativeMap.set(fn, 'function ' + name + '() { [native code] }');
+    }
+    return fn;
+  };
+  const wrappedToString = function toString() {
+    if (nativeMap.has(this)) return nativeMap.get(this);
+    return origFnToString.call(this);
+  };
+  markNative(wrappedToString, 'toString');
+  try {
+    Object.defineProperty(Function.prototype, 'toString', {
+      value: wrappedToString,
+      writable: true,
+      configurable: true,
+      enumerable: false
+    });
+  } catch {
+    // Ignore restricted realm.
+  }
+
   const defineGetter = (target, prop, value) => {
     if (!target) return;
     try {
+      const getter = markNative(function () { return value; }, 'get ' + prop);
       Object.defineProperty(target, prop, {
-        get: () => value,
-        configurable: true
+        get: getter,
+        configurable: true,
+        enumerable: true
       });
     } catch {
       // Ignore non-configurable properties in restricted realms.
     }
   };
 
+  // 1. Navigator hardware & language consistency.
   if (typeof Navigator !== 'undefined' && Navigator.prototype) {
     defineGetter(Navigator.prototype, 'hardwareConcurrency', cfg.hardwareConcurrency);
     defineGetter(Navigator.prototype, 'deviceMemory', cfg.deviceMemory);
@@ -85,61 +126,184 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
     defineGetter(Navigator.prototype, 'languages', Object.freeze(cfg.languages.slice()));
   }
 
-  // Subtle deterministic 1-bit canvas perturbation seeded strictly by profile.noiseSeed.
-  // Operates only on readback outputs (getImageData / toDataURL) to avoid visual artifacts.
+  // 2. Screen geometry consistency (matching OS menu bar / taskbar offsets).
+  if (typeof Screen !== 'undefined' && Screen.prototype) {
+    defineGetter(Screen.prototype, 'width', cfg.screen.width);
+    defineGetter(Screen.prototype, 'height', cfg.screen.height);
+    defineGetter(Screen.prototype, 'availWidth', cfg.screen.availWidth);
+    defineGetter(Screen.prototype, 'availHeight', cfg.screen.availHeight);
+    defineGetter(Screen.prototype, 'availTop', cfg.screen.availTop);
+    defineGetter(Screen.prototype, 'availLeft', cfg.screen.availLeft);
+    defineGetter(Screen.prototype, 'colorDepth', cfg.screen.colorDepth);
+    defineGetter(Screen.prototype, 'pixelDepth', cfg.screen.pixelDepth);
+  }
+  if (typeof window !== 'undefined' && cfg.screen.devicePixelRatio) {
+    defineGetter(window, 'devicePixelRatio', cfg.screen.devicePixelRatio);
+  }
+
+  // 3. WebGL1 & WebGL2 unmasked vendor/renderer alignment (prevents Windows UA + Apple GPU mismatch).
+  const UNMASKED_VENDOR_WEBGL = 37445;
+  const UNMASKED_RENDERER_WEBGL = 37446;
+  const patchWebGLProto = (ctor) => {
+    if (!ctor || !ctor.prototype || typeof ctor.prototype.getParameter !== 'function') return;
+    const origGetParameter = ctor.prototype.getParameter;
+    ctor.prototype.getParameter = markNative(function getParameter(param) {
+      if (param === UNMASKED_VENDOR_WEBGL) return cfg.webgl.vendor;
+      if (param === UNMASKED_RENDERER_WEBGL) return cfg.webgl.renderer;
+      return origGetParameter.apply(this, arguments);
+    }, 'getParameter');
+  };
+  if (typeof WebGLRenderingContext !== 'undefined') patchWebGLProto(WebGLRenderingContext);
+  if (typeof WebGL2RenderingContext !== 'undefined') patchWebGLProto(WebGL2RenderingContext);
+
+  // 4. Deterministic 1-bit 2D Canvas perturbation seeded strictly by profile.noiseSeed.
+  // Anchors on actual non-transparent pixels so canvases with transparent (0,0) corners still differentiate.
   const seed = cfg.seed >>> 0;
-  const deltaR = ((seed & 1) === 0 ? 1 : -1);
-  const deltaB = (((seed >> 1) & 1) === 0 ? 1 : -1);
+  const delta1 = (seed & 1) === 0 ? 1 : -1;
+  const delta2 = ((seed >> 1) & 1) === 0 ? 1 : -1;
+  const channel1 = (seed >> 2) % 3;
+  const channel2 = (channel1 + 1 + ((seed >> 4) & 1)) % 3;
   const stride = 97 + (seed % 53);
 
-  const perturbImageData = (imageData) => {
-    if (!imageData || !imageData.data || imageData.data.length < 4) return imageData;
-    const data = imageData.data;
-    const pixelCount = Math.floor(data.length / 4);
-    if (pixelCount <= 0) return imageData;
-    const idx = ((seed % pixelCount) * 4);
-    if (data[idx + 3] > 0) {
-      data[idx] = Math.max(0, Math.min(255, data[idx] + deltaR));
-      const idx2 = (((seed + stride) % pixelCount) * 4);
-      if (data[idx2 + 3] > 0) {
-        data[idx2 + 2] = Math.max(0, Math.min(255, data[idx2 + 2] + deltaB));
-      }
-    }
-    return imageData;
+  const nudgeByte = (val, delta) => {
+    if (val === 0) return 1;
+    if (val === 255) return 254;
+    return val + delta;
   };
 
-  if (typeof CanvasRenderingContext2D !== 'undefined' && CanvasRenderingContext2D.prototype) {
-    const origGetImageData = CanvasRenderingContext2D.prototype.getImageData;
-    if (typeof origGetImageData === 'function') {
-      CanvasRenderingContext2D.prototype.getImageData = function (...args) {
-        const result = origGetImageData.apply(this, args);
-        return perturbImageData(result);
-      };
+  const findVisiblePixel = (data, pixelCount, startPixel) => {
+    if (pixelCount <= 0) return -1;
+    const step = pixelCount > 4096 ? Math.max(1, Math.floor(pixelCount / 4096)) : 1;
+    for (let i = 0; i < pixelCount; i += step) {
+      const p = (startPixel + i) % pixelCount;
+      if (data[p * 4 + 3] > 0) return p;
     }
+    if (step > 1) {
+      for (let i = 0; i < pixelCount; i += 1) {
+        const p = (startPixel + i) % pixelCount;
+        if (data[p * 4 + 3] > 0) return p;
+      }
+    }
+    return -1;
+  };
+
+  const perturbImageData = (imageData) => {
+    if (!imageData || !imageData.data || imageData.data.length < 4) return false;
+    const data = imageData.data;
+    const pixelCount = Math.floor(data.length / 4);
+    const p1 = findVisiblePixel(data, pixelCount, seed % pixelCount);
+    if (p1 < 0) return false;
+    data[p1 * 4 + channel1] = nudgeByte(data[p1 * 4 + channel1], delta1);
+    if (pixelCount > 1) {
+      const p2 = findVisiblePixel(data, pixelCount, (p1 + stride) % pixelCount);
+      if (p2 >= 0) {
+        data[p2 * 4 + channel2] = nudgeByte(data[p2 * 4 + channel2], delta2);
+      }
+    }
+    return true;
+  };
+
+  const origGetImageData =
+    typeof CanvasRenderingContext2D !== 'undefined' && CanvasRenderingContext2D.prototype
+      ? CanvasRenderingContext2D.prototype.getImageData
+      : null;
+
+  if (origGetImageData) {
+    CanvasRenderingContext2D.prototype.getImageData = markNative(function getImageData() {
+      const result = origGetImageData.apply(this, arguments);
+      perturbImageData(result);
+      return result;
+    }, 'getImageData');
   }
+
+  const buildPerturbedCanvasCopy = (canvas) => {
+    if (!origGetImageData || !canvas || canvas.width <= 0 || canvas.height <= 0) return null;
+    if (canvas.width > 1024 || canvas.height > 1024) return null;
+    const copy = document.createElement('canvas');
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    const ctx = copy.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(canvas, 0, 0);
+    const img = origGetImageData.call(ctx, 0, 0, copy.width, copy.height);
+    if (!perturbImageData(img)) return null;
+    ctx.putImageData(img, 0, 0);
+    return copy;
+  };
 
   if (typeof HTMLCanvasElement !== 'undefined' && HTMLCanvasElement.prototype) {
     const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
     if (typeof origToDataURL === 'function') {
-      HTMLCanvasElement.prototype.toDataURL = function (...args) {
+      HTMLCanvasElement.prototype.toDataURL = markNative(function toDataURL() {
         try {
-          if (this.width > 0 && this.height > 0 && this.width <= 1024 && this.height <= 1024) {
-            const copy = document.createElement('canvas');
-            copy.width = this.width;
-            copy.height = this.height;
-            const ctx = copy.getContext('2d');
-            if (ctx) {
-              ctx.drawImage(this, 0, 0);
-              const img = CanvasRenderingContext2D.prototype.getImageData.call(ctx, 0, 0, 1, 1);
-              ctx.putImageData(img, 0, 0);
-              return origToDataURL.apply(copy, args);
-            }
-          }
+          const copy = buildPerturbedCanvasCopy(this);
+          if (copy) return origToDataURL.apply(copy, arguments);
         } catch {
           // Fall back to native toDataURL for tainted or WebGL canvases.
         }
-        return origToDataURL.apply(this, args);
-      };
+        return origToDataURL.apply(this, arguments);
+      }, 'toDataURL');
+    }
+
+    const origToBlob = HTMLCanvasElement.prototype.toBlob;
+    if (typeof origToBlob === 'function') {
+      HTMLCanvasElement.prototype.toBlob = markNative(function toBlob() {
+        try {
+          const copy = buildPerturbedCanvasCopy(this);
+          if (copy) return origToBlob.apply(copy, arguments);
+        } catch {
+          // Fall back to native toBlob for tainted or WebGL canvases.
+        }
+        return origToBlob.apply(this, arguments);
+      }, 'toBlob');
+    }
+  }
+
+  // 5. Deterministic, idempotent AudioContext micro-perturbation (~1e-7, sub-audible).
+  if (typeof AudioBuffer !== 'undefined' && AudioBuffer.prototype) {
+    const perturbedChannels = new WeakSet();
+    const audioStep = (((seed >>> 6) % 17) - 8) || 3;
+    const audioOffset = audioStep * 1e-7;
+    const origGetChannelData = AudioBuffer.prototype.getChannelData;
+
+    if (typeof origGetChannelData === 'function') {
+      const wrappedGetChannelData = markNative(function getChannelData(channel) {
+        const data = origGetChannelData.apply(this, arguments);
+        if (data && data.length >= 16 && !perturbedChannels.has(data)) {
+          const chSalt = (Number(channel) || 0) * 31;
+          const idxA = (seed + chSalt) % data.length;
+          if (Number.isFinite(data[idxA])) {
+            data[idxA] = data[idxA] + audioOffset;
+          }
+          // Classic OfflineAudioContext probes slice [4500..5000]; apply deterministic offset there too.
+          if (data.length > 4500) {
+            const windowSize = Math.min(500, data.length - 4500);
+            const idxB = 4500 + ((seed + chSalt + stride) % windowSize);
+            if (idxB !== idxA && Number.isFinite(data[idxB])) {
+              data[idxB] = data[idxB] - audioOffset * 0.5;
+            }
+          }
+          perturbedChannels.add(data);
+        }
+        return data;
+      }, 'getChannelData');
+      AudioBuffer.prototype.getChannelData = wrappedGetChannelData;
+
+      if (typeof AudioBuffer.prototype.copyFromChannel === 'function') {
+        const origCopyFromChannel = AudioBuffer.prototype.copyFromChannel;
+        AudioBuffer.prototype.copyFromChannel = markNative(function copyFromChannel(
+          destination,
+          channelNumber,
+          startInChannel
+        ) {
+          try {
+            wrappedGetChannelData.call(this, channelNumber);
+          } catch {
+            // Let native copyFromChannel throw exact DOMException on invalid channel index.
+          }
+          return origCopyFromChannel.apply(this, arguments);
+        }, 'copyFromChannel');
+      }
     }
   }
 })();`

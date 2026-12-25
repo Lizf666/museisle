@@ -8,11 +8,9 @@
  */
 
 import { shell } from 'electron'
+import { DEFAULT_CHROME_MAJOR, DEFAULT_CHROME_VERSION } from '@shared/deviceProfiles'
 import type { FingerprintProfile, UserAgentBrand } from '@shared/types'
 import { applyFingerprintViaCdp, type DebuggerHost } from './fingerprintProfile'
-
-const DEFAULT_CHROME_VERSION = '135.0.7049.85'
-const DEFAULT_CHROME_MAJOR = '135'
 
 const GOOGLE_AUTH_EXACT_HOSTS = new Set([
   'accounts.google.com',

@@ -11,6 +11,16 @@ import {
   X
 } from 'lucide-react'
 import {
+  clampRealChromeDeviceMemory,
+  formatShortWebglRenderer,
+  inferDeviceOsFromFingerprint,
+  MACOS_DEVICE_PRESETS,
+  resolveEffectiveScreenMetrics,
+  resolveEffectiveWebglProfile,
+  resolveHostDefaultDeviceOs,
+  WINDOWS_DEVICE_PRESETS
+} from '@shared/deviceProfiles'
+import {
   DEFAULT_GEO_COUNTRY,
   FALLBACK_GEO_PROFILE,
   GEO_REGION_PRESETS,
@@ -25,8 +35,15 @@ import {
   normalizeSlotPoolId,
   pickBestSlotInPool
 } from '@shared/proxyPool'
-import type { AccountVisibility, FingerprintGeoMode, ProxySlot } from '@shared/types'
+import type {
+  AccountVisibility,
+  DeviceOsFamily,
+  DeviceOsPreference,
+  FingerprintGeoMode,
+  ProxySlot
+} from '@shared/types'
 import { cn } from '@/lib/cn'
+import { getMuseIsleApi } from '@/lib/ipcClient'
 import { useAppStore } from '@/store/useAppStore'
 
 const POOL_OPTION_PREFIX = 'pool:'
@@ -192,6 +209,10 @@ export function AccountModal() {
     return map
   }, [proxies])
 
+  const hostDefaultOs: DeviceOsFamily = resolveHostDefaultDeviceOs(
+    getMuseIsleApi()?.platform ?? (typeof navigator !== 'undefined' ? navigator.platform : undefined)
+  )
+
   const [name, setName] = useState('')
   const [roleNote, setRoleNote] = useState('')
   const [visibility, setVisibility] = useState<AccountVisibility>('team')
@@ -201,6 +222,8 @@ export function AccountModal() {
   const [pinned, setPinned] = useState(false)
   const [geoMode, setGeoMode] = useState<FingerprintGeoMode>('auto_proxy')
   const [regionCode, setRegionCode] = useState<string>(DEFAULT_GEO_COUNTRY)
+  const [deviceOs, setDeviceOs] = useState<DeviceOsPreference>('auto')
+  const [pendingRegenOs, setPendingRegenOs] = useState<DeviceOsFamily | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -208,6 +231,7 @@ export function AccountModal() {
     if (!accountModal.open) return
     setError(null)
     setSubmitting(false)
+    setPendingRegenOs(null)
 
     if (editingAccount) {
       setName(editingAccount.name)
@@ -232,6 +256,7 @@ export function AccountModal() {
           editingAccount.lastVerifiedCountry?.trim().toUpperCase() ??
           DEFAULT_GEO_COUNTRY
       )
+      setDeviceOs(inferDeviceOsFromFingerprint(editingAccount.fingerprint))
     } else {
       setName('')
       setRoleNote('')
@@ -242,6 +267,7 @@ export function AccountModal() {
       setPinned(false)
       setGeoMode('auto_proxy')
       setRegionCode(DEFAULT_GEO_COUNTRY)
+      setDeviceOs('auto')
     }
   }, [accountModal.open, accountModal.defaultVisibility, editingAccount, availableSlots.length])
 
@@ -338,11 +364,29 @@ export function AccountModal() {
               badge: '默认亚太 SG · 验真后自动对齐'
             }
 
+  const editingDeviceSummary = useMemo(() => {
+    if (!editingAccount) return null
+    const fp = editingAccount.fingerprint
+    const os = inferDeviceOsFromFingerprint(fp)
+    const webgl = resolveEffectiveWebglProfile(fp)
+    const screen = resolveEffectiveScreenMetrics(fp)
+    const effectiveMem = clampRealChromeDeviceMemory(fp.deviceMemory)
+    return {
+      os,
+      label: fp.deviceLabel || (os === 'macos' ? 'macOS 设备' : 'Windows 旧版画像（已自动补齐显卡与屏幕）'),
+      gpuShort: formatShortWebglRenderer(webgl.renderer),
+      screenText: `${screen.width}×${screen.height} @${screen.devicePixelRatio}x`,
+      hardwareText: `${fp.hardwareConcurrency}C / ${effectiveMem}GB`,
+      isLegacyWindowsOnMac: hostDefaultOs === 'macos' && os === 'windows'
+    }
+  }, [editingAccount, hostDefaultOs])
+
   const willReloadGeo = Boolean(
     editingAccount &&
       (editingAccount.fingerprint.timezone !== previewGeo.timezone ||
         editingAccount.fingerprint.locale !== previewGeo.locale)
   )
+  const willReloadView = Boolean(willReloadGeo || (editingAccount && pendingRegenOs))
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -393,11 +437,14 @@ export function AccountModal() {
                 }),
           strictProxyOnly,
           pinned,
-          fingerprint: fingerprintPatch
+          fingerprint: fingerprintPatch,
+          ...(pendingRegenOs ? { regenerateDeviceFingerprint: pendingRegenOs } : {})
         })
         pushToast({
           tone: 'success',
-          title: `已更新「${trimmedName}」`
+          title: pendingRegenOs
+            ? `已更新「${trimmedName}」并重生成 ${pendingRegenOs === 'macos' ? 'macOS' : 'Windows'} 设备指纹`
+            : `已更新「${trimmedName}」`
         })
       } else {
         await createAccount({
@@ -419,6 +466,7 @@ export function AccountModal() {
               }),
           strictProxyOnly,
           pinned,
+          deviceOs,
           fingerprint: fingerprintPatch
         })
       }
@@ -813,33 +861,131 @@ export function AccountModal() {
                 </div>
               )}
 
+              {/* Device OS selection (create mode) */}
+              {!editingAccount && (
+                <div className="mt-3 border-t border-line/70 pt-2.5">
+                  <div className="mb-1.5 flex items-center justify-between gap-2 text-[11.5px] font-medium text-ink">
+                    <span>设备系统画像</span>
+                    <span className="text-[10.5px] font-normal text-ink-muted">
+                      自动避开已有账号，macOS {MACOS_DEVICE_PRESETS.length} 套 / Windows{' '}
+                      {WINDOWS_DEVICE_PRESETS.length} 套
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        {
+                          value: 'auto' as const,
+                          label: `跟随本机 (${hostDefaultOs === 'macos' ? 'macOS' : 'Win'})`
+                        },
+                        { value: 'macos' as const, label: 'macOS' },
+                        { value: 'windows' as const, label: 'Windows' }
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setDeviceOs(opt.value)}
+                        className={cn(
+                          'press rounded-lg border px-2 py-1.5 text-[11.5px] font-medium transition-colors',
+                          deviceOs === opt.value
+                            ? 'border-accent-500 bg-accent-50/70 text-ink'
+                            : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Effective Fingerprint Summary */}
               <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[11px] text-ink-secondary">
                 <div className="truncate">时区: {previewGeo.timezone}</div>
                 <div className="truncate">语言: {previewGeo.locale}</div>
-                {editingAccount ? (
+                {editingAccount && editingDeviceSummary ? (
                   <>
+                    <div className="truncate" title={editingDeviceSummary.label}>
+                      设备: {editingDeviceSummary.label}
+                    </div>
+                    <div className="truncate" title={editingDeviceSummary.gpuShort}>
+                      显卡: {editingDeviceSummary.gpuShort}
+                    </div>
+                    <div className="truncate">屏幕: {editingDeviceSummary.screenText}</div>
+                    <div className="truncate">硬件: {editingDeviceSummary.hardwareText}</div>
                     <div className="truncate">
                       Seed: {editingAccount.fingerprint.profileSeed.slice(0, 12)}
                     </div>
                     <div className="truncate">
-                      硬件: {editingAccount.fingerprint.hardwareConcurrency}C /{' '}
-                      {editingAccount.fingerprint.deviceMemory}GB
+                      平台: {editingDeviceSummary.os === 'macos' ? 'macOS (ARM)' : 'Windows (x64)'}
                     </div>
-                    <div className="col-span-2 truncate text-ink-muted">
+                    <div className="col-span-2 truncate text-ink-muted" title={editingAccount.fingerprint.userAgent}>
                       UA: {editingAccount.fingerprint.userAgent}
                     </div>
                   </>
                 ) : (
                   <div className="col-span-2 font-sans text-[11px] leading-4 text-ink-muted">
-                    创建时自动冻结 Profile Seed、硬件规格与 Client Hints，时区与语言按上方地区策略生效。
+                    创建时自动冻结 Profile Seed、Chrome 134 UA、WebGL 显卡、屏幕参数与 Canvas/Audio 微扰，时区与语言按上方地区策略生效。
                   </div>
                 )}
               </div>
 
-              {willReloadGeo && (
+              {/* Optional manual device fingerprint switch / regeneration (edit mode only) */}
+              {editingAccount && editingDeviceSummary && (
+                <div className="mt-3 space-y-2 border-t border-line/70 pt-2.5">
+                  {editingDeviceSummary.isLegacyWindowsOnMac && (
+                    <div className="rounded-lg border border-line bg-surface/80 px-2.5 py-1.5 text-[11px] leading-4 text-ink-secondary">
+                      旧号默认保留原 Windows UA（不断现有登录态），运行时已自动补齐匹配的 Windows ANGLE 显卡、屏幕与 Canvas/Audio 微扰消除冲突。如确需切换为原生 macOS 设备画像，可在下方手动选择后保存。
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-ink-secondary">更换设备画像：</span>
+                    <button
+                      type="button"
+                      onClick={() => setPendingRegenOs(null)}
+                      className={cn(
+                        'press rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                        pendingRegenOs === null
+                          ? 'border-accent-500 bg-accent-600 text-accent-fg'
+                          : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                      )}
+                    >
+                      保持当前不变
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingRegenOs('macos')}
+                      className={cn(
+                        'press rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                        pendingRegenOs === 'macos'
+                          ? 'border-accent-500 bg-accent-600 text-accent-fg'
+                          : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                      )}
+                    >
+                      {editingDeviceSummary.os === 'macos' ? '重抽 macOS 画像' : '切为 macOS 画像'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingRegenOs('windows')}
+                      className={cn(
+                        'press rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                        pendingRegenOs === 'windows'
+                          ? 'border-accent-500 bg-accent-600 text-accent-fg'
+                          : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
+                      )}
+                    >
+                      {editingDeviceSummary.os === 'windows' ? '重抽 Windows 画像' : '切为 Windows 画像'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {willReloadView && (
                 <div className="mt-2 text-[11px] text-accent-600">
-                  保存后将自动重载该账号的隔离视图，使新的时区与语言立即生效。
+                  {pendingRegenOs
+                    ? `保存后将重新生成 ${pendingRegenOs === 'macos' ? 'macOS' : 'Windows'} 设备指纹并重载该账号的隔离视图（保留现有 Cookie 分区，部分平台可能会触发重新验证）。`
+                    : '保存后将自动重载该账号的隔离视图，使新的时区与语言立即生效。'}
                 </div>
               )}
             </div>

@@ -1761,11 +1761,11 @@ export function SettingsView() {
                               <button
                                 type="button"
                                 onClick={() => void quarantineProxy(slot.id, '手动熔断隔离')}
-                                title="手动熔断隔离该代理槽位，同步解绑并断网保护所有同槽账号"
-                                className="press inline-flex items-center gap-1 rounded-full border border-status-attention/35 bg-status-attention/10 px-2.5 py-1 text-[11px] font-medium text-status-attention-ink transition-colors hover:bg-status-attention/18"
+                                title="点击后手动熔断隔离该代理槽位，并断网保护所有同槽账号（当前节点未熔断）"
+                                className="press inline-flex items-center gap-1 rounded-full border border-line-strong bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-status-error/40 hover:bg-status-error/10 hover:text-status-error-ink"
                               >
                                 <ShieldAlert className="size-3" />
-                                <span>熔断</span>
+                                <span>手动熔断</span>
                               </button>
                             )}
 

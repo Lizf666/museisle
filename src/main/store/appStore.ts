@@ -13,6 +13,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import {
+  CHROME_134_VERSIONS,
+  inferDeviceOsFromFingerprint,
+  pickDevicePreset,
+  resolveTargetDeviceOs
+} from '@shared/deviceProfiles'
+import {
   DEFAULT_GEO_COUNTRY,
   FALLBACK_GEO_PROFILE,
   inferRegionCodeFromTimezone,
@@ -40,6 +46,7 @@ import type {
   AppSettings,
   CreateAccountInput,
   CreateProxyPoolInput,
+  DeviceOsPreference,
   FingerprintGeoMode,
   FingerprintGeoPatch,
   FingerprintProfile,
@@ -118,27 +125,27 @@ export function createDefaultSettings(): AppSettings {
   }
 }
 
-const CHROME_VERSIONS = ['134.0.6998.166', '135.0.7049.85', '136.0.7103.93'] as const
-const SCREEN_PROFILES: ReadonlyArray<FingerprintProfile['screen']> = [
-  { width: 1920, height: 1080, colorDepth: 24, devicePixelRatio: 1 },
-  { width: 1920, height: 1080, colorDepth: 24, devicePixelRatio: 1.25 },
-  { width: 2560, height: 1440, colorDepth: 24, devicePixelRatio: 1.25 },
-  { width: 1440, height: 900, colorDepth: 24, devicePixelRatio: 2 }
-]
-const CONCURRENCY_BUCKETS = [4, 8, 12, 16] as const
-const MEMORY_BUCKETS = [8, 16] as const
+export interface CreateFingerprintOptions {
+  deviceOs?: DeviceOsPreference
+  hostPlatform?: string
+  usedPresetCounts?: ReadonlyMap<string, number>
+}
 
 export function createDeterministicFingerprint(
   seedInput?: string,
-  overrides?: Partial<FingerprintProfile>
+  overrides?: Partial<FingerprintProfile>,
+  options?: CreateFingerprintOptions
 ): FingerprintProfile {
   const profileSeed = overrides?.profileSeed ?? seedInput ?? randomUUID()
   const digest = createHash('sha256').update(profileSeed).digest()
-  const version = CHROME_VERSIONS[digest[0]! % CHROME_VERSIONS.length]!
+  const hostPlatform = options?.hostPlatform ?? process.platform
+  const targetOs = resolveTargetDeviceOs(
+    options?.deviceOs ?? overrides?.deviceOs ?? 'auto',
+    hostPlatform
+  )
+  const preset = pickDevicePreset(profileSeed, targetOs, options?.usedPresetCounts)
+  const version = CHROME_134_VERSIONS[digest[0]! % CHROME_134_VERSIONS.length]!
   const major = version.split('.')[0]!
-  const hardwareConcurrency = CONCURRENCY_BUCKETS[digest[1]! % CONCURRENCY_BUCKETS.length]!
-  const deviceMemory = MEMORY_BUCKETS[digest[2]! % MEMORY_BUCKETS.length]!
-  const screen = SCREEN_PROFILES[digest[3]! % SCREEN_PROFILES.length]!
   const noiseSeed = digest.readUInt32BE(4)
   const geoMode: FingerprintGeoMode = overrides?.geoMode ?? 'auto_proxy'
   const regionPreset = overrides?.regionCode
@@ -158,7 +165,7 @@ export function createDeterministicFingerprint(
 
   const userAgent =
     overrides?.userAgent ??
-    `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`
+    `Mozilla/5.0 (${preset.uaPlatformToken}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`
 
   const notABrandFullVersion = ['24', '0', '0', '0'].join('.')
   const userAgentMetadata = overrides?.userAgentMetadata ?? {
@@ -173,17 +180,20 @@ export function createDeterministicFingerprint(
       { brand: 'Not:A-Brand', version: notABrandFullVersion }
     ],
     fullVersion: version,
-    platform: 'Windows',
-    platformVersion: '15.0.0',
-    architecture: 'x86',
+    platform: preset.chPlatform,
+    platformVersion: preset.platformVersion,
+    architecture: preset.architecture,
     model: '',
     mobile: false,
-    bitness: '64',
+    bitness: preset.bitness,
     wow64: false
   }
 
   return {
     profileSeed,
+    devicePresetId: overrides?.devicePresetId ?? preset.id,
+    deviceLabel: overrides?.deviceLabel ?? preset.label,
+    deviceOs: overrides?.deviceOs ?? preset.os,
     userAgent,
     userAgentMetadata,
     geoMode,
@@ -191,9 +201,10 @@ export function createDeterministicFingerprint(
     timezone,
     locale,
     acceptLanguage,
-    hardwareConcurrency: overrides?.hardwareConcurrency ?? hardwareConcurrency,
-    deviceMemory: overrides?.deviceMemory ?? deviceMemory,
-    screen: overrides?.screen ?? screen,
+    hardwareConcurrency: overrides?.hardwareConcurrency ?? preset.hardwareConcurrency,
+    deviceMemory: overrides?.deviceMemory ?? preset.deviceMemory,
+    screen: overrides?.screen ?? { ...preset.screen },
+    webgl: overrides?.webgl ?? { ...preset.webgl },
     noiseSeed: overrides?.noiseSeed ?? noiseSeed,
     createdAt: overrides?.createdAt ?? Date.now()
   }
@@ -672,6 +683,12 @@ export class AppStore {
           ? { ...input.fingerprint, regionCode: input.fingerprint?.regionCode ?? boundSlotCountry }
           : input.fingerprint
 
+      const usedPresetCounts = new Map<string, number>()
+      for (const existing of accounts) {
+        const pid = existing.fingerprint?.devicePresetId
+        if (pid) usedPresetCounts.set(pid, (usedPresetCounts.get(pid) ?? 0) + 1)
+      }
+
       const account: MuseAccount = {
         id,
         name: input.name.trim() || `Muse ${accounts.length + 1}`,
@@ -684,7 +701,10 @@ export class AppStore {
           ? { autoFailoverInPool: Boolean(input.autoFailoverInPool) }
           : {}),
         strictProxyOnly: input.strictProxyOnly ?? true,
-        fingerprint: createDeterministicFingerprint(id, initialFingerprintOverrides),
+        fingerprint: createDeterministicFingerprint(id, initialFingerprintOverrides, {
+          deviceOs: input.deviceOs,
+          usedPresetCounts
+        }),
         health: 'active',
         createdAt: now,
         updatedAt: now
@@ -763,8 +783,43 @@ export class AppStore {
         boundSlot?.lastCountry ??
         (proxySlotChanged ? undefined : prev.lastVerifiedCountry)
 
+      let baseFingerprint = prev.fingerprint
+      if (patch.regenerateDeviceFingerprint) {
+        const requestedOs: DeviceOsPreference =
+          patch.regenerateDeviceFingerprint === true
+            ? inferDeviceOsFromFingerprint(prev.fingerprint)
+            : patch.regenerateDeviceFingerprint
+        const usedPresetCounts = new Map<string, number>()
+        for (const existing of accounts) {
+          if (existing.id === accountId) continue
+          const pid = existing.fingerprint?.devicePresetId
+          if (pid) usedPresetCounts.set(pid, (usedPresetCounts.get(pid) ?? 0) + 1)
+        }
+        // Discourage rolling the exact same device preset the account previously had.
+        if (prev.fingerprint.devicePresetId) {
+          usedPresetCounts.set(
+            prev.fingerprint.devicePresetId,
+            (usedPresetCounts.get(prev.fingerprint.devicePresetId) ?? 0) + 2
+          )
+        }
+        baseFingerprint = createDeterministicFingerprint(
+          randomUUID(),
+          {
+            geoMode: prev.fingerprint.geoMode,
+            regionCode: prev.fingerprint.regionCode,
+            timezone: prev.fingerprint.timezone,
+            locale: prev.fingerprint.locale,
+            acceptLanguage: prev.fingerprint.acceptLanguage
+          },
+          {
+            deviceOs: requestedOs,
+            usedPresetCounts
+          }
+        )
+      }
+
       let nextFingerprint = applyFingerprintGeoPatch(
-        prev.fingerprint,
+        baseFingerprint,
         patch.fingerprint,
         candidateCountry
       )

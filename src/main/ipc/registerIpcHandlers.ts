@@ -100,6 +100,25 @@ function didFingerprintGeoChange(
   )
 }
 
+function didFingerprintDeviceChange(
+  prev: MuseAccount['fingerprint'],
+  next: MuseAccount['fingerprint']
+): boolean {
+  return (
+    prev.profileSeed !== next.profileSeed ||
+    prev.userAgent !== next.userAgent ||
+    prev.devicePresetId !== next.devicePresetId ||
+    prev.deviceOs !== next.deviceOs ||
+    prev.hardwareConcurrency !== next.hardwareConcurrency ||
+    prev.deviceMemory !== next.deviceMemory ||
+    prev.noiseSeed !== next.noiseSeed ||
+    prev.screen.width !== next.screen.width ||
+    prev.screen.height !== next.screen.height ||
+    prev.webgl?.vendor !== next.webgl?.vendor ||
+    prev.webgl?.renderer !== next.webgl?.renderer
+  )
+}
+
 async function persistProbeResultForSlot(
   slot: ProxySlot,
   result: ProxyProbeResult,
@@ -373,7 +392,8 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
         prev &&
         (prev.proxySlotId !== updated.proxySlotId ||
           prev.strictProxyOnly !== updated.strictProxyOnly ||
-          didFingerprintGeoChange(prev.fingerprint, updated.fingerprint))
+          didFingerprintGeoChange(prev.fingerprint, updated.fingerprint) ||
+          didFingerprintDeviceChange(prev.fingerprint, updated.fingerprint))
       ) {
         await runtime.destroyAccountView(accountId)
         runtime.clearBlockedState(accountId)

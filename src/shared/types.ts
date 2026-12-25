@@ -77,9 +77,24 @@ export interface UserAgentMetadata {
 
 export type FingerprintGeoMode = 'auto_proxy' | 'locked'
 
+export type DeviceOsFamily = 'macos' | 'windows'
+
+export type DeviceOsPreference = 'auto' | DeviceOsFamily
+
+export interface FingerprintWebglProfile {
+  vendor: string
+  renderer: string
+}
+
 export interface FingerprintProfile {
   /** Deterministic immutable seed generated at account creation. */
   profileSeed: string
+  /** Device preset identifier from the coherent macOS/Windows device library. */
+  devicePresetId?: string
+  /** Human-readable device preset label (e.g. `MacBook Pro 14" (M3)` or `Windows 11 · RTX 4060`). */
+  deviceLabel?: string
+  /** Target OS family for this frozen profile (`'macos'` | `'windows'`). */
+  deviceOs?: DeviceOsFamily
   /** Frozen User-Agent string aligned with `userAgentMetadata`. */
   userAgent: string
   /** Frozen Client Hints metadata for CDP `Network.setUserAgentOverride`. */
@@ -98,17 +113,23 @@ export interface FingerprintProfile {
   geoMode?: FingerprintGeoMode
   /** ISO-3166-1 alpha-2 country code associated with the current geo profile (e.g. `HK`, `JP`, `SG`, `TW`). */
   regionCode?: string
-  /** Common realistic hardwareConcurrency bucket (4 | 8 | 12 | 16). */
-  hardwareConcurrency: 4 | 8 | 12 | 16
-  /** Common realistic deviceMemory bucket in GB (8 | 16). */
-  deviceMemory: 8 | 16
+  /** Common realistic hardwareConcurrency bucket matching the device profile. */
+  hardwareConcurrency: 4 | 6 | 8 | 10 | 12 | 14 | 16
+  /** Common realistic deviceMemory bucket in GB (Chrome spec caps at 8; legacy 16 is clamped at runtime). */
+  deviceMemory: 4 | 8 | 16
   /** Common realistic screen geometry bucket. */
   screen: {
     width: number
     height: number
     colorDepth: 24
     devicePixelRatio: 1 | 1.25 | 1.5 | 2
+    availWidth?: number
+    availHeight?: number
+    availTop?: number
+    availLeft?: number
   }
+  /** Coherent WebGL UNMASKED_VENDOR_WEBGL / UNMASKED_RENDERER_WEBGL pair matching `deviceOs`. */
+  webgl?: FingerprintWebglProfile
   /** Deterministic micro-noise offsets for Canvas/AudioContext differentiation. */
   noiseSeed: number
   createdAt: number
@@ -175,6 +196,8 @@ export interface CreateAccountInput {
   proxyPoolId?: string | null
   autoFailoverInPool?: boolean
   strictProxyOnly?: boolean
+  /** Optional target device OS for the new account (`'auto'` defaults to matching the host OS). */
+  deviceOs?: DeviceOsPreference
   fingerprint?: Partial<FingerprintProfile>
 }
 
@@ -194,6 +217,11 @@ export interface UpdateAccountInput {
   strictProxyOnly?: boolean
   /** Update fingerprint geo strategy (auto-follow proxy vs locked region) or timezone/locale. */
   fingerprint?: FingerprintGeoPatch
+  /**
+   * Explicitly regenerate the account's hardware/OS device fingerprint (e.g. switch a legacy Windows
+   * profile to `'macos'` or roll a fresh preset) while preserving geo settings & partition cookies.
+   */
+  regenerateDeviceFingerprint?: boolean | DeviceOsPreference
   /** Update or clear (`null`) the locally cached Muse avatar metadata. */
   avatar?: AccountAvatar | null
   health?: AccountHealth
