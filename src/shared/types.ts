@@ -582,6 +582,17 @@ export interface AppSettings {
   orchestrator: OrchestratorConfig
 }
 
+/** Why a requested host-TUN bypass is not in effect for an account's proxy traffic. */
+export type TunBypassIssueReason = 'core_missing' | 'interface_not_found' | 'interface_is_tun'
+
+export interface TunBypassIssue {
+  reason: TunBypassIssueReason
+  /** Host TUN adapter currently capturing traffic (e.g. `Meta`, `utun4`). */
+  hostTunInterface: string
+  /** User-facing explanation including how to fix it. */
+  message: string
+}
+
 export interface NetworkAuditSnapshot {
   accountId: string
   partition: string
@@ -594,6 +605,10 @@ export interface NetworkAuditSnapshot {
   relayActive?: boolean
   /** Sanitized relay proxy endpoint (`scheme://host:port`) when `relayActive` is true. */
   relayEndpoint?: string
+  /** Physical NIC this account's core tunnel is bound to (host TUN bypass in effect). */
+  outboundInterface?: string
+  /** Set when a host TUN is active but this account's proxy traffic could not bypass it. */
+  tunBypassIssue?: TunBypassIssue
   verifiedExitIp?: string
   verifiedCountry?: string
   /** Number of accounts currently using this exact exit IP (or proxy slot). */

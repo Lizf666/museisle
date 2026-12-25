@@ -374,8 +374,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         set((state) => ({
           runtimeStatus: snapshot,
           isolationAlerts: state.isolationAlerts.filter((alert) => {
-            if (alert.code !== 'adapter_degraded') return true
             const accountRuntime = snapshot.accounts[alert.accountId]
+            if (alert.code === 'tun_bypass_inactive') {
+              return !accountRuntime || Boolean(accountRuntime.network.tunBypassIssue)
+            }
+            if (alert.code !== 'adapter_degraded') return true
             return !accountRuntime || !accountRuntime.adapterHealthy
           })
         }))
@@ -544,7 +547,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
                       ? '账号及代理已熔断隔离'
                       : alert.code === 'shared_proxy_quarantined'
                         ? '共享代理已熔断，同槽账号已断网保护'
-                        : '站点适配层降级提示',
+                        : alert.code === 'tun_bypass_inactive'
+                          ? '绕过本机 TUN 未生效'
+                          : '站点适配层降级提示',
           detail: alert.message
         })
       })

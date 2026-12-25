@@ -132,6 +132,8 @@ interface ActiveSlotTunnel {
   localUrl: string
   configPath: string
   child: ChildProcess
+  /** Physical NIC this tunnel's sockets are bound to (undefined when not bypassing host TUN). */
+  outboundInterface?: string
   stopping: boolean
   onTunnelErrorListeners: Set<(slotId: string, error: Error) => void>
 }
@@ -1084,6 +1086,9 @@ export class ProxyCoreManager {
       localUrl: `http://127.0.0.1:${port!}`,
       configPath,
       child,
+      outboundInterface: opts?.chainThroughRelay
+        ? undefined
+        : opts?.outboundInterface?.trim() || undefined,
       stopping: false,
       onTunnelErrorListeners: listeners
     }
@@ -1116,9 +1121,16 @@ export class ProxyCoreManager {
   }
 
   getSlotTunnelUrl(slotId: string): string | undefined {
+    return this.getSlotTunnelRoute(slotId)?.localUrl
+  }
+
+  /** Current loopback URL and bound NIC of a live slot tunnel, used to spot stale account bridges. */
+  getSlotTunnelRoute(
+    slotId: string
+  ): { localUrl: string; outboundInterface?: string } | undefined {
     const active = this.slotTunnels.get(slotId)
     if (!active || active.stopping || active.child.exitCode !== null) return undefined
-    return active.localUrl
+    return { localUrl: active.localUrl, outboundInterface: active.outboundInterface }
   }
 
   async stopSlotTunnel(slotId: string): Promise<void> {

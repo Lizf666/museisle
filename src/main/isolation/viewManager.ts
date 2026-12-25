@@ -34,6 +34,8 @@ import type {
   ProxySlot,
   RuntimeStatusSnapshot,
   SplitViewLayout,
+  TunBypassIssue,
+  TunBypassIssueReason,
   ViewBounds
 } from '@shared/types'
 import { canInjectMuseBridge } from '../security/visibilityGuard'
@@ -41,6 +43,7 @@ import type { AppStore } from '../store/appStore'
 import type { SecretStore } from '../store/secretStore'
 import { applyFingerprintViaCdp, detachFingerprintDebugger } from './fingerprintProfile'
 import { LocalProxyBridgeManager } from './localProxyBridge'
+import { detectHostTunInterface, listPhysicalNetworkInterfaces } from './networkInterface'
 import { attachOAuthPopupGuard, installSessionHeaderGuard } from './oauthGuard'
 import type { ProxyCoreManager } from './proxyCoreManager'
 import {
@@ -48,7 +51,7 @@ import {
   type AccountEgressVerification,
   type VerifyAccountEgressParams
 } from './proxyHealthCheck'
-import { resolveSlotForRuntime } from './slotResolver'
+import { resolveSlotForRuntime, type ResolvedSlotTransport } from './slotResolver'
 import { resolveConfiguredRelayProxy } from './systemProxy'
 import type {
   AccountRuntimeProvider,
@@ -90,6 +93,8 @@ export interface ElectronIsolatedRuntimeOptions {
   verifyEgress?: (params: VerifyAccountEgressParams) => Promise<AccountEgressVerification>
   /** Injectable Electron primitives for unit tests. */
   electronDeps?: ElectronRuntimeDependencies
+  /** Injectable host network inspection for unit tests. */
+  hostNetwork?: HostNetworkProbe
   onRuntimeUpdated?: (snapshot: RuntimeStatusSnapshot) => void
   onAccountUpdated?: (account: MuseAccount) => void
   onIsolationAlert?: (alert: IsolationAlertEvent) => void
@@ -99,6 +104,32 @@ export interface ElectronIsolatedRuntimeOptions {
   /** Read-only notification fired when any account view navigates (including SPA in-page routes). */
   onViewNavigated?: (accountId: string, webContents: WebContentsLike, url: string) => void
   onViewDestroyed?: (accountId: string, webContentsId?: number) => void
+}
+
+export interface HostNetworkProbe {
+  /** Names of physical NICs that are currently up with a routable IPv4 address. */
+  listPhysicalInterfaceNames: () => string[]
+  /** Name of the proxy-client TUN adapter currently capturing host traffic, if any. */
+  detectHostTun: () => string | undefined
+}
+
+const defaultHostNetworkProbe: HostNetworkProbe = {
+  listPhysicalInterfaceNames: () => listPhysicalNetworkInterfaces().map((nic) => nic.name),
+  detectHostTun: () => detectHostTunInterface()
+}
+
+const NETWORK_MONITOR_INTERVAL_MS = 3_000
+
+function describeTunBypassIssue(reason: TunBypassIssueReason, hostTun: string): string {
+  const impact = `检测到本机 TUN（${hostTun}）正在运行，此账号会先经过本机 TUN 再连接代理节点，出口 IP 仍是所选节点`
+  switch (reason) {
+    case 'core_missing':
+      return `${impact}。原因：未安装内置代理核心，请在「设置 → 代理池与防连坐」一键安装，装好后重启应用生效。`
+    case 'interface_not_found':
+      return `${impact}。原因：未识别到物理网卡，请在「设置 → 代理池与防连坐」的「指定出站网卡」手动填写。`
+    case 'interface_is_tun':
+      return `${impact}。原因：「指定出站网卡」填写的就是 TUN 网卡，请改填物理网卡或留空自动识别。`
+  }
 }
 
 interface ManagedAccountView {
@@ -111,6 +142,10 @@ interface ManagedAccountView {
   proxyReady: boolean
   proxyConfigKey: string
   proxySlotId?: string
+  /** Loopback URL of the core tunnel this account's bridge forwards to (undefined without a core tunnel). */
+  coreTunnelUrl?: string
+  /** Consecutive monitor checks during which the bound NIC was gone. */
+  nicLostChecks: number
   loadedEntryUrl: boolean
   lastActiveAt: number
 }
@@ -156,6 +191,9 @@ interface AccountRuntimeState {
   localBridgeUrl?: string
   relayActive?: boolean
   relayEndpoint?: string
+  outboundInterface?: string
+  tunBypassUnavailable?: ResolvedSlotTransport['tunBypassUnavailable']
+  tunBypassIssue?: TunBypassIssue
   verifiedExitIp?: string
   verifiedCountry?: string
   cnLeakStatus?: CnLeakStatus
@@ -216,6 +254,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   private readonly bridgeManager: LocalProxyBridgeManager
   private readonly deps: ElectronRuntimeDependencies
   private readonly verifyEgressFn: (params: VerifyAccountEgressParams) => Promise<AccountEgressVerification>
+  private readonly hostNetwork: HostNetworkProbe
   private readonly customResolveProxyUrl?: ElectronIsolatedRuntimeOptions['resolveProxyUrl']
   private readonly onRuntimeUpdated?: (snapshot: RuntimeStatusSnapshot) => void
   private readonly onAccountUpdated?: (account: MuseAccount) => void
@@ -243,6 +282,10 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   private currentBounds: { primary?: ViewBounds; secondary?: ViewBounds } = {}
   private attachedViews = new Set<string>()
   private lastDirectExitIp?: string
+  private networkMonitor?: ReturnType<typeof setInterval>
+  private networkCheckRunning = false
+  /** Last TUN-bypass issue alerted per account, so re-opening a view does not repeat the same alert. */
+  private readonly alertedTunIssues = new Map<string, TunBypassIssueReason>()
 
   constructor(options: ElectronIsolatedRuntimeOptions) {
     this.store = options.store
@@ -252,6 +295,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     this.bridgeManager = options.bridgeManager ?? new LocalProxyBridgeManager()
     this.deps = options.electronDeps ?? defaultElectronDeps()
     this.verifyEgressFn = options.verifyEgress ?? verifyAccountEgress
+    this.hostNetwork = options.hostNetwork ?? defaultHostNetworkProbe
     this.customResolveProxyUrl = options.resolveProxyUrl
     this.onRuntimeUpdated = options.onRuntimeUpdated
     this.onAccountUpdated = options.onAccountUpdated
@@ -354,7 +398,16 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     const account = this.store.getAccount(accountId)
     if (!account) throw new Error(`Account not found: ${accountId}`)
 
-    const managed = this.views.get(accountId)
+    let managed = this.views.get(accountId)
+    if (managed && this.getStaleCoreRoute(managed)) {
+      const snapshot = await this.prepareAccountView(account, true)
+      if (snapshot.network.proxyStatus !== 'connected') {
+        this.syncAttachedViews()
+        this.emitRuntimeUpdated()
+        return
+      }
+      managed = this.views.get(accountId)
+    }
     if (
       !managed ||
       managed.view.webContents.isDestroyed() ||
@@ -454,6 +507,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     state.coreTunnelActive = false
     state.relayActive = undefined
     state.relayEndpoint = undefined
+    this.clearOutboundRouteState(state)
     state.bridgeInjected = false
     state.cdpFingerprintApplied = false
     this.emitRuntimeUpdated()
@@ -517,6 +571,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       existing.proxyReady &&
       existing.loadedEntryUrl &&
       !existing.view.webContents.isDestroyed() &&
+      !this.getStaleCoreRoute(existing) &&
       account.health === 'active'
     ) {
       existing.lastActiveAt = Date.now()
@@ -651,6 +706,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       localBridgeUrl: state.localBridgeUrl,
       relayActive: state.relayActive,
       relayEndpoint: state.relayEndpoint,
+      outboundInterface: state.outboundInterface,
+      tunBypassIssue: state.tunBypassIssue,
       verifiedExitIp: state.verifiedExitIp ?? account.lastVerifiedExitIp,
       verifiedCountry: state.verifiedCountry ?? account.lastVerifiedCountry,
       ipSharedAccountCount: ipUsage.count,
@@ -850,6 +907,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         localBridgeUrl: state.localBridgeUrl,
         relayActive: state.relayActive,
         relayEndpoint: state.relayEndpoint,
+        outboundInterface: state.outboundInterface,
+        tunBypassIssue: state.tunBypassIssue,
         verifiedExitIp: state.verifiedExitIp ?? account?.lastVerifiedExitIp,
         verifiedCountry: state.verifiedCountry ?? account?.lastVerifiedCountry,
         ipSharedAccountCount: ipUsage.count,
@@ -946,7 +1005,53 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     this.emitRuntimeUpdated()
   }
 
+  /**
+   * Periodically recover accounts whose core tunnel lost its bound NIC (Wi-Fi <-> Ethernet) or was
+   * rebuilt on another port, and keep the host-TUN bypass warning current when TUN is toggled later.
+   */
+  startNetworkMonitor(intervalMs = NETWORK_MONITOR_INTERVAL_MS): void {
+    if (this.networkMonitor) return
+    this.networkMonitor = setInterval(() => {
+      void this.checkNetworkRoutes()
+    }, intervalMs)
+    this.networkMonitor.unref?.()
+  }
+
+  async checkNetworkRoutes(): Promise<void> {
+    if (this.networkCheckRunning || this.views.size === 0) return
+    this.networkCheckRunning = true
+    try {
+      let issuesChanged = false
+      for (const managed of Array.from(this.views.values())) {
+        const { accountId } = managed
+        if (this.views.get(accountId) !== managed || this.preparing.has(accountId)) continue
+        const stale = this.getStaleCoreRoute(managed)
+        if (stale === 'nic_lost') {
+          // Give the replacement NIC one more interval to finish DHCP/route setup before re-verifying.
+          managed.nicLostChecks += 1
+          if (managed.nicLostChecks < 2) continue
+        } else {
+          managed.nicLostChecks = 0
+        }
+        if (stale) {
+          await this.reconnectAccountRoute(managed).catch((err) => {
+            console.warn(`[MuseIsle] Failed to reconnect account route ${accountId}:`, err)
+          })
+        } else if (this.refreshTunBypassIssue(accountId)) {
+          issuesChanged = true
+        }
+      }
+      if (issuesChanged) this.emitRuntimeUpdated()
+    } finally {
+      this.networkCheckRunning = false
+    }
+  }
+
   async dispose(): Promise<void> {
+    if (this.networkMonitor) {
+      clearInterval(this.networkMonitor)
+      this.networkMonitor = undefined
+    }
     this.detachAllFromWindow()
     const ids = Array.from(this.views.keys())
     for (const id of ids) {
@@ -1026,6 +1131,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       managed.bridgeInjected === wantBridge &&
       managed.proxyReady &&
       managed.proxyConfigKey === proxyConfigKey &&
+      !this.getStaleCoreRoute(managed) &&
       assignedSlotHealthy &&
       state.proxyStatus !== 'blocked_fail_closed' &&
       state.proxyStatus !== 'error' &&
@@ -1074,6 +1180,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     let proxyUrl: string | undefined
     let relayProxyUrl: string | undefined
     let isManagedCoreTunnel = false
+    let outboundInterface: string | undefined
+    let tunBypassUnavailable: ResolvedSlotTransport['tunBypassUnavailable']
     let proxyProtocol: ProxyProtocol | undefined = assignedSlot?.protocol ?? assignedSlot?.scheme
     try {
       try {
@@ -1081,6 +1189,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         proxyUrl = resolved.proxyUrl
         relayProxyUrl = resolved.relayProxyUrl
         isManagedCoreTunnel = resolved.isManagedCoreTunnel
+        outboundInterface = resolved.outboundInterface
+        tunBypassUnavailable = resolved.tunBypassUnavailable
         proxyProtocol = resolved.protocol ?? proxyProtocol
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
@@ -1259,6 +1369,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           state.localBridgeUrl = localBridgeUrl
           state.relayActive = Boolean(effectiveRelay)
           state.relayEndpoint = effectiveRelay ? sanitizeProxyEndpoint(effectiveRelay) : undefined
+          state.outboundInterface = outboundInterface
+          state.tunBypassUnavailable = tunBypassUnavailable
           state.lastError = undefined
         } catch (err) {
           const message = `Failed to start local proxy bridge: ${err instanceof Error ? err.message : String(err)}`
@@ -1289,8 +1401,10 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         state.localBridgeUrl = undefined
         state.relayActive = false
         state.relayEndpoint = undefined
+        this.clearOutboundRouteState(state)
         state.lastError = undefined
       }
+      this.refreshTunBypassIssue(account.id)
 
       // Step 5: Create WebContentsView with strict VisibilityGuard preload gating.
       if (!managed) {
@@ -1331,6 +1445,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           proxyReady: true,
           proxyConfigKey,
           proxySlotId: account.proxySlotId ?? undefined,
+          coreTunnelUrl: isManagedCoreTunnel ? proxyUrl : undefined,
+          nicLostChecks: 0,
           loadedEntryUrl: false,
           lastActiveAt: Date.now()
         }
@@ -1343,6 +1459,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         managed.proxyReady = true
         managed.proxyConfigKey = proxyConfigKey
         managed.proxySlotId = account.proxySlotId ?? undefined
+        managed.coreTunnelUrl = isManagedCoreTunnel ? proxyUrl : undefined
+        managed.nicLostChecks = 0
         managed.lastActiveAt = Date.now()
       }
     } finally {
@@ -1492,6 +1610,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     state.localBridgeUrl = undefined
     state.relayActive = undefined
     state.relayEndpoint = undefined
+    this.clearOutboundRouteState(state)
     state.liveState = 'blocked'
     state.lastError = reason
     state.checkedAt = Date.now()
@@ -1522,6 +1641,95 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       })
     }
     this.emitRuntimeUpdated()
+  }
+
+  /**
+   * Detect a connected account whose bridge no longer reaches a usable core tunnel:
+   * - `tunnel_replaced`: the shared slot tunnel was rebuilt on another port (e.g. a peer re-resolved the NIC).
+   * - `nic_lost`: the auto-detected NIC went down while another physical NIC is available.
+   * A manually specified NIC is never overridden, and with no NIC available the tunnel is left as is.
+   */
+  private getStaleCoreRoute(managed: ManagedAccountView): 'tunnel_replaced' | 'nic_lost' | undefined {
+    if (!managed.proxyReady || !managed.coreTunnelUrl || !managed.proxySlotId) return undefined
+    if (this.customResolveProxyUrl || managed.view.webContents.isDestroyed()) return undefined
+    if (this.states.get(managed.accountId)?.proxyStatus !== 'connected') return undefined
+    const route = this.coreManager?.getSlotTunnelRoute(managed.proxySlotId)
+    if (!route) return undefined
+    if (route.localUrl !== managed.coreTunnelUrl) return 'tunnel_replaced'
+    if (!route.outboundInterface || this.store.getSettings().isolation.bypassTunInterface?.trim()) {
+      return undefined
+    }
+    const available = this.hostNetwork.listPhysicalInterfaceNames()
+    return available.length > 0 && !available.includes(route.outboundInterface)
+      ? 'nic_lost'
+      : undefined
+  }
+
+  /** Re-resolve, re-verify and re-attach the proxy in place, keeping the page (reloaded only if it had failed). */
+  private async reconnectAccountRoute(managed: ManagedAccountView): Promise<void> {
+    const { accountId } = managed
+    const account = this.store.getAccount(accountId)
+    if (!account) return
+    const pageHadFailed = this.getOrCreateState(accountId).liveState === 'error'
+    await this.prepareAccountView(account, managed.loadedEntryUrl)
+    if (
+      pageHadFailed &&
+      this.views.get(accountId) === managed &&
+      managed.proxyReady &&
+      !managed.view.webContents.isDestroyed()
+    ) {
+      managed.view.webContents.reload()
+    }
+    this.syncAttachedViews()
+    this.emitRuntimeUpdated()
+  }
+
+  private clearOutboundRouteState(state: AccountRuntimeState): void {
+    state.outboundInterface = undefined
+    state.tunBypassUnavailable = undefined
+    state.tunBypassIssue = undefined
+  }
+
+  /** Recompute the host-TUN bypass warning; returns true when it changed. */
+  private refreshTunBypassIssue(accountId: string): boolean {
+    const state = this.getOrCreateState(accountId)
+    const mayBeAffected =
+      state.proxyStatus === 'connected' &&
+      Boolean(state.tunBypassUnavailable || state.outboundInterface)
+    const hostTun = mayBeAffected ? this.hostNetwork.detectHostTun() : undefined
+    let reason: TunBypassIssueReason | undefined
+    if (hostTun) {
+      reason =
+        state.outboundInterface?.toLowerCase() === hostTun.toLowerCase()
+          ? 'interface_is_tun'
+          : state.tunBypassUnavailable
+    }
+
+    if (!reason && state.proxyStatus === 'connected') this.alertedTunIssues.delete(accountId)
+
+    const previous = state.tunBypassIssue
+    if (previous?.reason === reason && previous?.hostTunInterface === (reason ? hostTun : undefined)) {
+      return false
+    }
+    if (!reason || !hostTun) {
+      state.tunBypassIssue = undefined
+      return true
+    }
+
+    const message = describeTunBypassIssue(reason, hostTun)
+    state.tunBypassIssue = { reason, hostTunInterface: hostTun, message }
+    if (this.alertedTunIssues.get(accountId) !== reason) {
+      this.alertedTunIssues.set(accountId, reason)
+      this.emitIsolationAlert({
+        severity: 'warning',
+        accountId,
+        code: 'tun_bypass_inactive',
+        message,
+        detail: { reason, hostTunInterface: hostTun },
+        timestamp: Date.now()
+      })
+    }
+    return true
   }
 
   private acquireSlotLease(slotId?: string | null): () => void {
@@ -1570,6 +1778,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     proxyUrl?: string
     relayProxyUrl?: string
     isManagedCoreTunnel: boolean
+    outboundInterface?: string
+    tunBypassUnavailable?: ResolvedSlotTransport['tunBypassUnavailable']
     protocol?: ProxyProtocol
   }> {
     const slot = account.proxySlotId ? this.store.getProxySlot(account.proxySlotId) : undefined
@@ -1610,6 +1820,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       proxyUrl: resolved.proxyUrl,
       relayProxyUrl: resolved.relayProxyUrl,
       isManagedCoreTunnel: resolved.isManagedCoreTunnel,
+      outboundInterface: resolved.outboundInterface,
+      tunBypassUnavailable: resolved.tunBypassUnavailable,
       protocol: slot.protocol ?? slot.scheme
     }
   }

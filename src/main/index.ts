@@ -282,6 +282,8 @@ async function bootstrap(): Promise<void> {
     }
   })
 
+  runtime.startNetworkMonitor()
+
   const museBridge = new MuseBridge({
     store: appStore,
     runtime,

@@ -10,7 +10,7 @@ import {
   parseProxyLine,
   unbracketProxyHost
 } from '@shared/proxyUrl'
-import type { IsolationSettings, ProxySlot } from '@shared/types'
+import type { IsolationSettings, ProxySlot, TunBypassIssueReason } from '@shared/types'
 import type { SecretStore } from '../store/secretStore'
 import { resolveOutboundBypassInterface } from './networkInterface'
 import type { ProxyCoreManager } from './proxyCoreManager'
@@ -22,6 +22,10 @@ export interface ResolvedSlotTransport {
   isManagedCoreTunnel: boolean
   /** Mainland relay URL applicable to standard HTTP/SOCKS5 slots (undefined for core tunnels since mihomo handles dialer-proxy). */
   relayProxyUrl?: string
+  /** NIC the core tunnel binds to; undefined when traffic follows the host routing table (incl. host TUN). */
+  outboundInterface?: string
+  /** Set when TUN bypass is enabled and applicable to this slot, but could not be applied. */
+  tunBypassUnavailable?: Exclude<TunBypassIssueReason, 'interface_is_tun'>
 }
 
 export async function loadSlotCoreNode(
@@ -163,19 +167,24 @@ export async function resolveSlotForRuntime(params: {
     return {
       proxyUrl: handle.localUrl,
       isManagedCoreTunnel: true,
-      relayProxyUrl: undefined
+      relayProxyUrl: undefined,
+      outboundInterface,
+      ...(isolation?.bypassHostTun !== false && !chainThroughRelay && !outboundInterface
+        ? { tunBypassUnavailable: 'interface_not_found' as const }
+        : {})
     }
   }
 
   const proxyUrl = await resolveStandardSlotProxyUrl(slot, secretStore)
   const relayProxyUrl = resolveConfiguredRelayProxy(isolation)
 
-  if (
-    isolation?.bypassHostTun !== false &&
-    !relayProxyUrl &&
-    !isLoopbackProxyUrl(proxyUrl) &&
-    coreManager?.resolveCoreBinary()
-  ) {
+  const bypassApplicable =
+    isolation?.bypassHostTun !== false && !relayProxyUrl && !isLoopbackProxyUrl(proxyUrl)
+  let tunBypassUnavailable: ResolvedSlotTransport['tunBypassUnavailable']
+
+  if (bypassApplicable && !coreManager?.resolveCoreBinary()) {
+    tunBypassUnavailable = 'core_missing'
+  } else if (bypassApplicable && coreManager) {
     const outboundInterface = await resolveOutboundBypassInterface({
       bypassHostTun: isolation?.bypassHostTun,
       bypassTunInterface: isolation?.bypassTunInterface,
@@ -190,14 +199,17 @@ export async function resolveSlotForRuntime(params: {
       return {
         proxyUrl: handle.localUrl,
         isManagedCoreTunnel: true,
-        relayProxyUrl: undefined
+        relayProxyUrl: undefined,
+        outboundInterface
       }
     }
+    tunBypassUnavailable = 'interface_not_found'
   }
 
   return {
     proxyUrl,
     isManagedCoreTunnel: false,
-    relayProxyUrl
+    relayProxyUrl,
+    ...(tunBypassUnavailable ? { tunBypassUnavailable } : {})
   }
 }

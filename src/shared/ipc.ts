@@ -167,6 +167,7 @@ export interface IsolationAlertEvent {
     | 'account_quarantined'
     | 'shared_proxy_quarantined'
     | 'adapter_degraded'
+    | 'tun_bypass_inactive'
   message: string
   detail?: Record<string, unknown>
   timestamp: number

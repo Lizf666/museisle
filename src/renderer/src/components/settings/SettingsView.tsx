@@ -420,7 +420,9 @@ export function SettingsView() {
         draft.relayProxyEnabled && draft.chainCoreThroughRelay
           ? '内置核心走前置中转'
           : draft.bypassHostTun
-            ? `绕过宿主机 TUN (${draft.bypassTunInterface || detectedPhysicalInterface || '自动'})`
+            ? draft.bypassTunInterface || detectedPhysicalInterface
+              ? `绕过宿主机 TUN (${draft.bypassTunInterface || detectedPhysicalInterface})`
+              : '未识别到物理网卡，绕过宿主机 TUN 暂不生效'
             : '未开启绕过宿主机 TUN'
       pushToast({
         tone: 'success',

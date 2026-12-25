@@ -386,6 +386,7 @@ export function SubscriptionImportCard() {
 
         <div className="flex flex-wrap items-center gap-1.5">
           {bypassHostTun &&
+            coreStatus?.available &&
             !chainCoreThroughRelay &&
             (bypassTunInterface.trim() || coreStatus?.detectedPhysicalInterface) && (
               <span

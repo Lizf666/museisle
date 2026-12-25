@@ -60,6 +60,29 @@ export function isNonRoutableOrFakeIpv4(ip: string): boolean {
   return false
 }
 
+const PROXY_TUN_NAME_RE =
+  /(?:meta\b|mihomo|clash|sing[-_ ]?box|surge|shadowrocket|neko(?:box|ray)|v2ray|xray)/i
+
+/**
+ * Detect a proxy-client TUN adapter that currently captures host traffic (Clash/Mihomo/Surge/Sing-box).
+ * Matches the Fake-IP range, known client adapter names, or Sing-box's default TUN addresses. Generic
+ * VPN/mesh adapters (Tailscale, WireGuard, corporate VPN) are not reported: they are usually split-tunnel.
+ */
+export function detectHostTunInterface(
+  ifaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces()
+): string | undefined {
+  for (const [name, addrs] of Object.entries(ifaces)) {
+    const ipv4 = (addrs ?? [])
+      .filter((a) => (a.family === 'IPv4' || (a.family as unknown) === 4) && !a.internal)
+      .map((a) => a.address)
+    if (ipv4.length === 0) continue
+    if (ipv4.some((ip) => /^198\.1[89]\./.test(ip))) return name
+    if (PROXY_TUN_NAME_RE.test(name)) return name
+    if (/^u?tun\d*$/i.test(name) && ipv4.some((ip) => /^172\.1[89]\.0\.1$/.test(ip))) return name
+  }
+  return undefined
+}
+
 /**
  * Collect live non-virtual IPv4 interfaces from `os.networkInterfaces()`.
  */
@@ -181,12 +204,16 @@ export async function detectPhysicalNetworkInterface(
 ): Promise<PhysicalNetworkInterface | undefined> {
   const isDefaultCall = !opts?.platform && !opts?.interfaces && !opts?.execRouteCmd
   const now = Date.now()
+  const physical = listPhysicalNetworkInterfaces(opts?.interfaces)
   if (isDefaultCall && !opts?.forceRefresh && cachedDetection && now - cachedDetection.at < CACHE_TTL_MS) {
-    return cachedDetection.result
+    // Never serve a cached NIC that has since gone down (or a cached miss once a NIC came up).
+    const cachedName = cachedDetection.result?.name
+    if (cachedName ? physical.some((p) => p.name === cachedName) : physical.length === 0) {
+      return cachedDetection.result
+    }
   }
 
   const platform = opts?.platform ?? process.platform
-  const physical = listPhysicalNetworkInterfaces(opts?.interfaces)
   const byName = new Map(physical.map((p) => [p.name, p]))
   const byAddr = new Map(physical.map((p) => [p.address, p]))
 

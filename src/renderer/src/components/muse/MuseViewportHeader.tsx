@@ -115,6 +115,9 @@ export function MuseViewportHeader({
     runtime?.network.relayEndpoint ||
     (settings.isolation.relayProxyEnabled ? settings.isolation.relayProxyUrl?.trim() : undefined)
 
+  const tunBypassIssue = runtime?.network.tunBypassIssue
+  const outboundInterface = runtime?.network.outboundInterface
+
   const commitNote = async () => {
     const trimmed = draftNote.trim()
     setEditingNote(false)
@@ -414,6 +417,31 @@ export function MuseViewportHeader({
                           : maxAccountsPerProxy === 1
                             ? '1:1 独占 (1/1)'
                             : `当前独享 (${Math.max(1, slotAssignedCount)}/${maxAccountsPerProxy})`}
+                    </span>
+                  </>
+                )}
+
+                {(tunBypassIssue || outboundInterface) && (
+                  <>
+                    <span className="text-ink-muted">绕过 TUN</span>
+                    <span
+                      title={tunBypassIssue?.message}
+                      className={cn(
+                        'text-[11px] font-medium',
+                        tunBypassIssue
+                          ? 'text-status-attention-ink'
+                          : 'truncate text-status-online-ink'
+                      )}
+                    >
+                      {tunBypassIssue
+                        ? `未生效 · ${
+                            tunBypassIssue.reason === 'core_missing'
+                              ? '未安装内置核心'
+                              : tunBypassIssue.reason === 'interface_not_found'
+                                ? '未识别到物理网卡'
+                                : '指定的网卡就是 TUN'
+                          }`
+                        : `已绑定网卡 ${outboundInterface}`}
                     </span>
                   </>
                 )}
