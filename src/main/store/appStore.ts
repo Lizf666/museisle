@@ -77,7 +77,8 @@ export function createDefaultSettings(): AppSettings {
       chainCoreThroughRelay: false,
       proxyCoreBinaryPath: '',
       bypassHostTun: true,
-      bypassTunInterface: ''
+      bypassTunInterface: '',
+      blockDirectIpMatch: false
     },
     memory: {
       manualObserverMode: 'off',
@@ -389,7 +390,11 @@ function mergeSettings(raw: unknown): AppSettings {
       bypassTunInterface:
         typeof isolation.bypassTunInterface === 'string'
           ? isolation.bypassTunInterface.trim()
-          : (defaults.isolation.bypassTunInterface ?? '')
+          : (defaults.isolation.bypassTunInterface ?? ''),
+      blockDirectIpMatch:
+        typeof isolation.blockDirectIpMatch === 'boolean'
+          ? isolation.blockDirectIpMatch
+          : Boolean(defaults.isolation.blockDirectIpMatch)
     },
     memory: {
       manualObserverMode:

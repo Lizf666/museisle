@@ -66,7 +66,8 @@ const DEFAULT_SETTINGS: AppSettings = {
     chainCoreThroughRelay: false,
     proxyCoreBinaryPath: '',
     bypassHostTun: true,
-    bypassTunInterface: ''
+    bypassTunInterface: '',
+    blockDirectIpMatch: false
   },
   memory: {
     manualObserverMode: 'off',

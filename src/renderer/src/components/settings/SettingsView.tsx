@@ -127,6 +127,9 @@ export function SettingsView() {
   const [blockCnLeakedProxy, setBlockCnLeakedProxy] = useState(
     Boolean(settings.isolation.blockCnLeakedProxy)
   )
+  const [blockDirectIpMatch, setBlockDirectIpMatch] = useState(
+    Boolean(settings.isolation.blockDirectIpMatch)
+  )
   const [maxAccountsPerProxy, setMaxAccountsPerProxy] = useState(
     clampMaxAccountsPerProxy(settings.isolation.maxAccountsPerProxy)
   )
@@ -186,6 +189,7 @@ export function SettingsView() {
     setPreLaunchProxyCheck(settings.isolation.preLaunchProxyCheck)
     setCheckCnLeakOnProbe(settings.isolation.checkCnLeakOnProbe !== false)
     setBlockCnLeakedProxy(Boolean(settings.isolation.blockCnLeakedProxy))
+    setBlockDirectIpMatch(Boolean(settings.isolation.blockDirectIpMatch))
     setMaxAccountsPerProxy(clampMaxAccountsPerProxy(settings.isolation.maxAccountsPerProxy))
     setRelayProxyEnabled(Boolean(settings.isolation.relayProxyEnabled))
     setRelayProxyUrl(settings.isolation.relayProxyUrl ?? '')
@@ -330,6 +334,7 @@ export function SettingsView() {
       chainCoreThroughRelay,
       bypassHostTun,
       bypassTunInterface: bypassTunInterface.trim(),
+      blockDirectIpMatch,
       proxyCoreBinaryPath: proxyCoreBinaryPath.trim()
     }
   }
@@ -1454,7 +1459,16 @@ export function SettingsView() {
                       onChange={(e) => setEnforceExitIpCheck(e.target.checked)}
                       className="accent-accent-600"
                     />
-                    启动前校验出口 IP（始终拦截本机直连 IP 泄露；当设置了复用上限时同步拦截超限复用）
+                    启动前校验出口 IP（验证代理连通并同步地区/时区；当设置了复用上限时同步拦截超限复用）
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-ink-secondary">
+                    <input
+                      type="checkbox"
+                      checked={blockDirectIpMatch}
+                      onChange={(e) => setBlockDirectIpMatch(e.target.checked)}
+                      className="accent-accent-600"
+                    />
+                    拦截与本机当前出口 IP 相同的代理（默认关闭；若允许账号与宿主机 TUN 共用同一节点 IP 请保持关闭）
                   </label>
                   <label className="flex cursor-pointer items-center gap-2 text-ink-secondary">
                     <input

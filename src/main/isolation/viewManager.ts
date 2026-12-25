@@ -719,6 +719,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         blockCnLeakedProxy: Boolean(settings.isolation.blockCnLeakedProxy),
         otherAccounts: this.store.listAccounts(),
         enforceExitIpCheck: settings.isolation.enforceExitIpCheck,
+        blockDirectIpMatch: Boolean(settings.isolation.blockDirectIpMatch),
         maxAccountsPerProxy: settings.isolation.maxAccountsPerProxy
       })
       if (verification.directExitIp) {
@@ -1123,6 +1124,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           blockCnLeakedProxy: Boolean(settings.isolation.blockCnLeakedProxy),
           otherAccounts: this.store.listAccounts(),
           enforceExitIpCheck: settings.isolation.enforceExitIpCheck,
+          blockDirectIpMatch: Boolean(settings.isolation.blockDirectIpMatch),
           maxAccountsPerProxy: settings.isolation.maxAccountsPerProxy
         })
         if (verification.directExitIp) {

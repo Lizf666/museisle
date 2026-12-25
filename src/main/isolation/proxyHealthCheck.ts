@@ -485,7 +485,13 @@ export interface VerifyAccountEgressParams {
   directExitIp?: string
   /** Whether to probe host direct IP when `directExitIp` is not supplied (default true). */
   checkDirectIp?: boolean
-  /** True when `proxyUrl` points to MuseIsle's own built-in core loopback listener (so direct-IP check still applies). */
+  /**
+   * Block launch when the proxy exit IP equals the host's current direct/TUN exit IP.
+   * Defaults to `true` when omitted for direct unit-test compatibility, while AppStore defaults
+   * `isolation.blockDirectIpMatch` to `false` so accounts can intentionally share the host TUN node.
+   */
+  blockDirectIpMatch?: boolean
+  /** True when `proxyUrl` points to MuseIsle's own built-in core loopback listener (so direct-IP check still applies when enabled). */
   isManagedCoreTunnel?: boolean
   /** Run Instagram CN geo-leak ("送中") detection during pre-launch verification. */
   checkCnLeak?: boolean
@@ -509,9 +515,9 @@ export interface AccountEgressVerification {
  * Pre-launch anti-chain-ban egress verification gate:
  * 1. Probes real `exitIp` & `country` through the account's assigned proxy (and optional relay).
  * 2. Optionally checks Instagram `country_code` ("送中") and blocks launch if `blockCnLeakedProxy` is enabled.
- * 3. When `strictProxyOnly` & `enforceExitIpCheck`, verifies `exitIp !== directExitIp`.
- * 4. Calls `detectExitIpCollision` against all other active/recent accounts; allows intentional
- *    same-slot sharing up to `maxAccountsPerProxy` (1..3) while blocking cross-slot collisions.
+ * 3. When `strictProxyOnly`, `enforceExitIpCheck`, and `blockDirectIpMatch !== false`, verifies `exitIp !== directExitIp`.
+ * 4. Calls `detectExitIpCollision` against all other active/recent accounts; allows unlimited sharing when
+ *    `maxAccountsPerProxy === 0` or caps up to `1..3`.
  * 5. Maps detected `country` to suggested `timezone` & `locale`.
  */
 export async function verifyAccountEgress(
@@ -562,12 +568,13 @@ export async function verifyAccountEgress(
   }
 
   const skipDirectIpDueToLoopback = !params.isManagedCoreTunnel && isLoopbackProxyUrl(proxyUrl)
+  const shouldEnforceDirectIpMatch =
+    params.blockDirectIpMatch !== false && account.strictProxyOnly && !skipDirectIpDueToLoopback
 
-  let directExitIp = skipDirectIpDueToLoopback ? undefined : params.directExitIp
+  let directExitIp = shouldEnforceDirectIpMatch ? params.directExitIp : undefined
   if (
-    !skipDirectIpDueToLoopback &&
+    shouldEnforceDirectIpMatch &&
     enforceExitIpCheck &&
-    account.strictProxyOnly &&
     !directExitIp &&
     params.checkDirectIp !== false
   ) {
@@ -592,7 +599,7 @@ export async function verifyAccountEgress(
       accountId: account.id,
       proxySlotId: account.proxySlotId,
       exitIp: probe.exitIp,
-      directExitIp: account.strictProxyOnly && !skipDirectIpDueToLoopback ? directExitIp : undefined,
+      directExitIp: shouldEnforceDirectIpMatch ? directExitIp : undefined,
       otherAccounts: others,
       maxAccountsPerProxy: params.maxAccountsPerProxy
     })

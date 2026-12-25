@@ -561,6 +561,8 @@ export interface IsolationSettings {
   bypassHostTun?: boolean
   /** Optional explicit physical interface name for TUN bypass (e.g. `en0`, `WLAN`, `eth0`; empty = auto-detect). */
   bypassTunInterface?: string
+  /** Block launch when a proxy's exit IP matches the host's current direct/TUN exit IP (default `false`, allowing accounts to share the same node as host TUN). */
+  blockDirectIpMatch?: boolean
 }
 
 export type ThemeMode = 'system' | 'light' | 'dark'

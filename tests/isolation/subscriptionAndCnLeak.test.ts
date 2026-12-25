@@ -1224,6 +1224,57 @@ proxies:
       await new Promise<void>((resolve) => srv.close(() => resolve()))
     }
   })
+
+  it('allows account proxy exit IP to match host/TUN IP by default (blockDirectIpMatch: false) while still blocking when explicitly enabled', async () => {
+    const dir = makeTempDir()
+    const store = new AppStore(dir)
+    expect(store.getSettings().isolation.blockDirectIpMatch).toBe(false)
+
+    const acc = await store.createAccount({
+      name: 'Same-As-Host-TUN',
+      strictProxyOnly: true
+    })
+
+    // Default behavior (`blockDirectIpMatch: false`): sharing host TUN's exit IP is allowed,
+    // without issuing a redundant direct-IP probe, while still recording the verified exit IP.
+    const calls: Array<string | undefined> = []
+    const allowed = await verifyAccountEgress({
+      account: acc,
+      proxyUrl: 'http://127.0.0.1:41234',
+      isManagedCoreTunnel: true,
+      otherAccounts: [acc],
+      enforceExitIpCheck: true,
+      blockDirectIpMatch: false,
+      directExitIp: '203.0.113.88',
+      maxAccountsPerProxy: 0,
+      probeOptions: {
+        fetchImpl: async (proxyUrl) => {
+          calls.push(proxyUrl)
+          return new Response('ip=203.0.113.88\nloc=JP\n', { status: 200 })
+        }
+      }
+    })
+    expect(allowed.ok).toBe(true)
+    expect(allowed.probe?.exitIp).toBe('203.0.113.88')
+    expect(calls).toEqual(['http://127.0.0.1:41234'])
+
+    // Opt-in strict check (`blockDirectIpMatch: true`): still blocks matching host direct IP.
+    const blocked = await verifyAccountEgress({
+      account: acc,
+      proxyUrl: 'http://127.0.0.1:41234',
+      isManagedCoreTunnel: true,
+      otherAccounts: [acc],
+      enforceExitIpCheck: true,
+      blockDirectIpMatch: true,
+      directExitIp: '203.0.113.88',
+      maxAccountsPerProxy: 0,
+      probeOptions: {
+        fetchImpl: async () => new Response('ip=203.0.113.88\nloc=JP\n', { status: 200 })
+      }
+    })
+    expect(blocked.ok).toBe(false)
+    expect(blocked.collision.reason).toBe('matches_direct_ip')
+  })
 })
 
 
