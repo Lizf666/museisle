@@ -64,6 +64,7 @@ function formatProxyOption(
           ? ` [IG:${slot.lastIgCountryCode}≠${country}]`
           : ` [IG:${slot.lastIgCountryCode}]`
         : ''
+  const failedTag = slot.lastError ? ' [⚠️上次连接失败]' : ''
   const region = country ? `[${country}] ` : ''
   const latency = slot.lastLatencyMs ? ` · ${Math.round(slot.lastLatencyMs)}ms` : ''
   const name = slot.label
@@ -93,7 +94,7 @@ function formatProxyOption(
   } else if (isCurrent) {
     capacityTag = ' [当前]'
   }
-  return `${protoTag}${region}${name}${latency}${cnTag}${capacityTag}`
+  return `${protoTag}${region}${name}${latency}${failedTag}${cnTag}${capacityTag}`
 }
 
 export function AccountModal() {
@@ -142,6 +143,8 @@ export function AccountModal() {
       const aIsCurrent = editingAccount?.proxySlotId === a.id ? 0 : 1
       const bIsCurrent = editingAccount?.proxySlotId === b.id ? 0 : 1
       if (aIsCurrent !== bIsCurrent) return aIsCurrent - bIsCurrent
+      const failedDiff = Number(Boolean(a.lastError)) - Number(Boolean(b.lastError))
+      if (failedDiff !== 0) return failedDiff
       const aCn = cnRank(a.lastCnLeakStatus)
       const bCn = cnRank(b.lastCnLeakStatus)
       if (aCn !== bCn) return aCn - bCn
@@ -173,13 +176,17 @@ export function AccountModal() {
   }, [proxyPools, availableSlots])
 
   const poolStatsById = useMemo(() => {
-    const map = new Map<string, { healthy: number; clean: number }>()
+    const map = new Map<string, { healthy: number; clean: number; failed: number }>()
     for (const slot of proxies) {
       if (slot.status === 'quarantined' || slot.status === 'error') continue
       const pid = normalizeSlotPoolId(slot.poolId)
-      const cur = map.get(pid) ?? { healthy: 0, clean: 0 }
-      cur.healthy += 1
-      if (slot.lastCnLeakStatus === 'clean') cur.clean += 1
+      const cur = map.get(pid) ?? { healthy: 0, clean: 0, failed: 0 }
+      if (slot.lastError) {
+        cur.failed += 1
+      } else {
+        cur.healthy += 1
+        if (slot.lastCnLeakStatus === 'clean') cur.clean += 1
+      }
       map.set(pid, cur)
     }
     return map
@@ -595,11 +602,12 @@ export function AccountModal() {
                 {proxyPools.length > 0 && (
                   <optgroup label="按代理池绑定（从该池内自动择优分配）">
                     {proxyPools.map((pool) => {
-                      const st = poolStatsById.get(pool.id) ?? { healthy: 0, clean: 0 }
+                      const st = poolStatsById.get(pool.id) ?? { healthy: 0, clean: 0, failed: 0 }
                       return (
                         <option key={`${POOL_OPTION_PREFIX}${pool.id}`} value={`${POOL_OPTION_PREFIX}${pool.id}`}>
                           [代理池] {pool.name}（{st.healthy} 可用
                           {st.clean > 0 ? ` · ${st.clean} 未送中` : ''}
+                          {st.failed > 0 ? ` · ${st.failed} 连接失败` : ''}
                           {pool.autoFailover ? ' · 池自动切换已开' : ''}）
                         </option>
                       )

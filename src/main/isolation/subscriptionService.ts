@@ -39,7 +39,7 @@ import type { AppStore } from '../store/appStore'
 import type { SecretStore } from '../store/secretStore'
 import { resolveOutboundBypassInterface } from './networkInterface'
 import type { ProxyCoreManager } from './proxyCoreManager'
-import { probeProxyUrl, runWithConcurrency } from './proxyHealthCheck'
+import { NODE_CONNECT_TIMEOUT_MS, probeProxyUrl, runWithConcurrency } from './proxyHealthCheck'
 import { directFetch, directFetchWithDoH, proxyFetch } from './proxyTransport'
 import { buildMihomoNodeFromStandardUrl, loadSlotCoreNode, resolveStandardSlotProxyUrl } from './slotResolver'
 import {
@@ -490,7 +490,7 @@ export class SubscriptionService {
 
     const checkCnLeak = input.checkCnLeak !== false
     const concurrency = Math.max(1, Math.min(10, Math.round(input.concurrency ?? 5)))
-    const timeoutMs = Math.max(2_000, Math.min(30_000, Math.round(input.timeoutMs ?? 12_000)))
+    const timeoutMs = Math.max(2_000, Math.min(30_000, Math.round(input.timeoutMs ?? NODE_CONNECT_TIMEOUT_MS)))
     const cnLeakTimeoutMs = Math.max(timeoutMs, 20_000)
 
     const isolation = this.appStore.getSettings().isolation
@@ -1084,7 +1084,7 @@ export class SubscriptionService {
               probe = await probeProxyUrl(url, {
                 relayProxyUrl,
                 checkCnLeak,
-                timeoutMs: 12_000,
+                timeoutMs: NODE_CONNECT_TIMEOUT_MS,
                 cnLeakTimeoutMs: 20_000,
                 fetchImpl: this.fetchImpl
               })
@@ -1113,7 +1113,7 @@ export class SubscriptionService {
                 const probe: ProxyProbeResult = localUrl
                   ? await probeProxyUrl(localUrl, {
                       checkCnLeak,
-                      timeoutMs: 12_000,
+                      timeoutMs: NODE_CONNECT_TIMEOUT_MS,
                       cnLeakTimeoutMs: 20_000,
                       fetchImpl: this.fetchImpl
                     })

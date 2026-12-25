@@ -1655,7 +1655,16 @@ export function SettingsView() {
                                   送中 (IG:{slot.lastIgCountryCode ?? 'CN'})
                                 </span>
                               )}
+                              {slot.lastCnLeakStatus === 'clean' && slot.lastError && (
+                                <span
+                                  title="节点最近一次连接失败，未送中是之前的检测结果，恢复连接后会重新确认"
+                                  className="rounded-full bg-sunken px-2 py-0.2 text-[10.5px] text-ink-faint"
+                                >
+                                  连接失败 · 上次未送中 (IG:{slot.lastIgCountryCode ?? '--'})
+                                </span>
+                              )}
                               {slot.lastCnLeakStatus === 'clean' &&
+                                !slot.lastError &&
                                 (slot.lastCountry &&
                                 slot.lastIgCountryCode &&
                                 slot.lastCountry !== slot.lastIgCountryCode ? (

@@ -44,7 +44,11 @@ import type {
 import type { AccountAvatarService } from '../isolation/accountAvatarService'
 import { resolveOutboundBypassInterface } from '../isolation/networkInterface'
 import type { ProxyCoreManager } from '../isolation/proxyCoreManager'
-import { probeProxyUrl, runWithConcurrency } from '../isolation/proxyHealthCheck'
+import {
+  NODE_CONNECT_TIMEOUT_MS,
+  probeProxyUrl,
+  runWithConcurrency
+} from '../isolation/proxyHealthCheck'
 import {
   buildMihomoNodeFromStandardUrl,
   loadSlotCoreNode,
@@ -165,11 +169,11 @@ async function probeAndPersistSlot(
   let result: ProxyProbeResult
   try {
     if (preboundLocalUrl) {
-      result = await probeProxyUrl(preboundLocalUrl, { checkCnLeak, timeoutMs: 12_000 })
+      result = await probeProxyUrl(preboundLocalUrl, { checkCnLeak, timeoutMs: NODE_CONNECT_TIMEOUT_MS })
     } else if (slot.coreManaged) {
       const liveUrl = coreManager?.getSlotTunnelUrl(slot.id)
       if (liveUrl) {
-        result = await probeProxyUrl(liveUrl, { checkCnLeak, timeoutMs: 12_000 })
+        result = await probeProxyUrl(liveUrl, { checkCnLeak, timeoutMs: NODE_CONNECT_TIMEOUT_MS })
       } else {
         if (!coreManager) {
           throw new Error(`Built-in proxy core unavailable for ${slot.protocol ?? 'core'} slot ${slot.id}`)
@@ -195,7 +199,7 @@ async function probeAndPersistSlot(
             if (!tempUrl) {
               return { ok: false, error: '未能启动内置代理核心临时监听端口', checkedAt: Date.now() }
             }
-            return await probeProxyUrl(tempUrl, { checkCnLeak, timeoutMs: 12_000 })
+            return await probeProxyUrl(tempUrl, { checkCnLeak, timeoutMs: NODE_CONNECT_TIMEOUT_MS })
           },
           {
             relayProxyUrl,
@@ -209,7 +213,7 @@ async function probeAndPersistSlot(
       const relayProxyUrl = resolveConfiguredRelayProxy(isolation)
       const liveUrl = coreManager?.getSlotTunnelUrl(slot.id)
       if (liveUrl) {
-        result = await probeProxyUrl(liveUrl, { checkCnLeak, timeoutMs: 12_000 })
+        result = await probeProxyUrl(liveUrl, { checkCnLeak, timeoutMs: NODE_CONNECT_TIMEOUT_MS })
       } else if (
         isolation.bypassHostTun !== false &&
         !relayProxyUrl &&
@@ -234,15 +238,23 @@ async function probeAndPersistSlot(
               if (!tempUrl) {
                 return { ok: false, error: '未能启动内置代理核心临时监听端口', checkedAt: Date.now() }
               }
-              return await probeProxyUrl(tempUrl, { checkCnLeak, timeoutMs: 12_000 })
+              return await probeProxyUrl(tempUrl, { checkCnLeak, timeoutMs: NODE_CONNECT_TIMEOUT_MS })
             },
             { outboundInterface }
           )
         } else {
-          result = await probeProxyUrl(proxyUrl, { relayProxyUrl, checkCnLeak })
+          result = await probeProxyUrl(proxyUrl, {
+            relayProxyUrl,
+            checkCnLeak,
+            timeoutMs: NODE_CONNECT_TIMEOUT_MS
+          })
         }
       } else {
-        result = await probeProxyUrl(proxyUrl, { relayProxyUrl, checkCnLeak })
+        result = await probeProxyUrl(proxyUrl, {
+          relayProxyUrl,
+          checkCnLeak,
+          timeoutMs: NODE_CONNECT_TIMEOUT_MS
+        })
       }
     }
   } catch (err) {

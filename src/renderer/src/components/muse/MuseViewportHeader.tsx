@@ -160,7 +160,10 @@ export function MuseViewportHeader({
           ? `出口 ${snapshot.verifiedExitIp} (${snapshot.verifiedCountry ?? '--'})${sharedSummary}${cnSummary} · 延迟 ${snapshot.latencyMs ?? '--'}ms${
               snapshot.relayActive ? ` · 经中转 ${snapshot.relayEndpoint ?? '已启用'}` : ''
             } · WebRTC/QUIC/DNS/CDP 正常`
-          : snapshot.lastError || `状态：${snapshot.proxyStatus}`
+          : snapshot.lastError ||
+            (snapshot.proxyStatus === 'connected'
+              ? `代理已连接，但未能查到出口 IP${cnSummary}`
+              : `状态：${snapshot.proxyStatus}`)
       })
     } catch (err) {
       pushToast({
@@ -347,7 +350,10 @@ export function MuseViewportHeader({
 
                 <span className="text-ink-muted">出口 IP</span>
                 <span className="truncate font-mono text-[11px] text-ink">
-                  {proxyBadge.exitIp || (proxySlot ? `${proxySlot.host}:${proxySlot.port}` : '未绑定')}
+                  {proxyBadge.exitIp ||
+                    (proxySlot
+                      ? `${runtime?.network.proxyStatus === 'connected' ? '未查到' : '待检测'} · ${proxySlot.host}:${proxySlot.port}`
+                      : '未绑定')}
                 </span>
 
                 <span className="text-ink-muted">同 IP 号数</span>
@@ -405,8 +411,13 @@ export function MuseViewportHeader({
                         runtime?.network.verifiedCountry ??
                         account?.lastVerifiedCountry ??
                         proxySlot.lastCountry
+                      const isStale =
+                        cnStatus === 'clean' &&
+                        Boolean(proxySlot.lastError || runtime?.network.nodeUnreachable)
                       const geoMismatch =
-                        cnStatus === 'clean' && Boolean(igCode && exitCountry && igCode !== exitCountry)
+                        cnStatus === 'clean' &&
+                        !isStale &&
+                        Boolean(igCode && exitCountry && igCode !== exitCountry)
                       return (
                         <span
                           title={
@@ -420,7 +431,7 @@ export function MuseViewportHeader({
                               ? 'text-status-error-ink'
                               : geoMismatch
                                 ? 'text-status-attention-ink'
-                                : cnStatus === 'clean'
+                                : cnStatus === 'clean' && !isStale
                                   ? 'text-status-online-ink'
                                   : 'text-ink-muted'
                           )}
@@ -430,7 +441,7 @@ export function MuseViewportHeader({
                             : geoMismatch
                               ? `未送中 · 地区错配 (IG:${igCode} ≠ ${exitCountry})`
                               : cnStatus === 'clean'
-                                ? `未送中 (IG: ${igCode ?? '--'})`
+                                ? `${isStale ? '节点连接失败 · 上次' : ''}未送中 (IG: ${igCode ?? '--'})`
                                 : cnStatus === 'unknown'
                                   ? 'IG 未知'
                                   : '未检测'}

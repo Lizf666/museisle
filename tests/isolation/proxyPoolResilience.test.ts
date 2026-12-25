@@ -7,7 +7,12 @@ import type { ProxySlot } from '../../src/shared/types'
 import { BLOCKING_PROXY_RULE } from '../../src/shared/proxyUrl'
 import { LocalProxyBridgeManager } from '../../src/main/isolation/localProxyBridge'
 import type { ProxyCoreManager } from '../../src/main/isolation/proxyCoreManager'
-import { checkProxyReachable, probeProxyUrl } from '../../src/main/isolation/proxyHealthCheck'
+import {
+  checkProxyReachable,
+  NODE_CONNECT_TIMEOUT_MS,
+  probeProxyUrl,
+  verifyAccountEgress
+} from '../../src/main/isolation/proxyHealthCheck'
 import type { WebContentsViewLike } from '../../src/main/isolation/runtimeProvider'
 import { SubscriptionService } from '../../src/main/isolation/subscriptionService'
 import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
@@ -640,6 +645,43 @@ describe('checkProxyReachable', () => {
     expect(fallback.ok).toBe(true)
   })
 
+  it('retries slow failures while a node finishes its handshake, but not refusals', async () => {
+    const startedAt = Date.now()
+    let calls = 0
+    // The core drops each dial after 40 ms until the node is up after 100 ms.
+    const handshaking = async (): Promise<Response> => {
+      calls += 1
+      await new Promise((r) => setTimeout(r, 40))
+      if (Date.now() - startedAt < 100) throw new Error('ECONNRESET')
+      return new Response(null, { status: 204 })
+    }
+    const opts = { urls: [urls[0]!], slowFailureMs: 20, timeoutMs: 2_000 }
+    expect(await checkProxyReachable('http://n:1', { ...opts, fetchImpl: handshaking })).toEqual({ ok: true })
+    expect(calls).toBeGreaterThan(1)
+
+    const refused = vi.fn(async (): Promise<Response> => {
+      throw new Error('ECONNREFUSED')
+    })
+    expect((await checkProxyReachable('http://n:1', { ...opts, fetchImpl: refused })).ok).toBe(false)
+    expect(refused).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops retrying a dead node at the time limit', async () => {
+    const startedAt = Date.now()
+    const dead = async (): Promise<Response> => {
+      await new Promise((r) => setTimeout(r, 30))
+      throw new Error('ECONNRESET')
+    }
+    const res = await checkProxyReachable('http://n:1', {
+      urls: [urls[0]!],
+      slowFailureMs: 10,
+      timeoutMs: 150,
+      fetchImpl: dead
+    })
+    expect(res.ok).toBe(false)
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
+  })
+
   it('fails on rejected credentials and lets a fail-fast probe stop early', async () => {
     const fetchImpl = vi.fn(async () => new Response(null, { status: 407 }))
     expect(await checkProxyReachable('http://n:1', { urls, fallbackDelayMs: 1, fetchImpl })).toMatchObject({
@@ -664,5 +706,69 @@ describe('checkProxyReachable', () => {
     })
     expect(probe.ok).toBe(false)
     expect(targets).not.toContain('https://probe.invalid/trace')
+  })
+})
+
+describe('launch check of a node that tests as usable', () => {
+  /** Reaches the web and Instagram, but every IP lookup site refuses it. */
+  const lookupBlocked =
+    (igCountry = 'US') =>
+    async (_proxy: string | undefined, url: string): Promise<Response> => {
+      if (url.includes('gstatic')) return new Response(null, { status: 204 })
+      if (url.includes('instagram')) return new Response(`{"country_code":"${igCountry}"}`)
+      throw new Error('ECONNRESET')
+    }
+  const verify = async (overrides: Partial<Parameters<typeof verifyAccountEgress>[0]> = {}) => {
+    const { store } = makeStores()
+    return verifyAccountEgress({
+      account: await store.createAccount({ name: 'A' }),
+      proxyUrl: 'http://203.0.113.10:8080',
+      otherAccounts: [],
+      enforceExitIpCheck: true,
+      blockDirectIpMatch: false,
+      maxAccountsPerProxy: 0,
+      checkCnLeak: true,
+      blockCnLeakedProxy: true,
+      probeOptions: { fetchImpl: lookupBlocked() },
+      ...overrides
+    })
+  }
+
+  it('accepts a node whose exit IP cannot be looked up when no rule needs the IP', async () => {
+    const res = await verify()
+    expect(res).toMatchObject({ ok: true, probe: { ok: true, cnLeakStatus: 'clean' } })
+    expect(res.probe?.exitIp).toBeUndefined()
+  })
+
+  it('still blocks it when a sharing limit or the host-IP rule cannot be checked, or it is CN-leaked', async () => {
+    const limited = await verify({ maxAccountsPerProxy: 1 })
+    expect(limited).toMatchObject({ ok: false, error: expect.stringContaining('每个 IP 的账号上限') })
+    const hostIp = await verify({ blockDirectIpMatch: true, directExitIp: '203.0.113.98' })
+    expect(hostIp).toMatchObject({ ok: false, error: expect.stringContaining('与本机当前出口 IP 相同') })
+    const leaked = await verify({ probeOptions: { fetchImpl: lookupBlocked('CN') } })
+    expect(leaked).toMatchObject({ ok: false, cnLeakBlocked: true })
+  })
+
+  it.each([false, true])('waits as long as the settings page does (auto-failover: %s)', async (failFast) => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    await verify({
+      checkCnLeak: false,
+      blockCnLeakedProxy: false,
+      probeOptions: { failFast, fetchImpl: lookupBlocked() }
+    })
+    expect(timeout.mock.calls.length).toBeGreaterThan(0)
+    expect(new Set(timeout.mock.calls.map(([ms]) => ms))).toEqual(new Set([NODE_CONNECT_TIMEOUT_MS]))
+  })
+
+  it('does not keep showing the exit IP of the previous node', async () => {
+    const { store } = makeStores()
+    const acc = await store.createAccount({ name: 'A' })
+    await store.updateAccount(acc.id, { lastVerifiedExitIp: '203.0.113.7', lastVerifiedCountry: 'JP' })
+    const kept = await store.updateAccount(acc.id, { name: 'B' })
+    expect(kept.lastVerifiedExitIp).toBe('203.0.113.7')
+    const cleared = await store.updateAccount(acc.id, { lastVerifiedExitIp: null, lastVerifiedCountry: null })
+    expect(cleared.lastVerifiedExitIp).toBeUndefined()
+    expect(cleared.lastVerifiedCountry).toBeUndefined()
+    expect(cleared.fingerprint).toEqual(kept.fingerprint)
   })
 })

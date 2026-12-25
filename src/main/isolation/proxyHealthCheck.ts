@@ -13,7 +13,13 @@ import {
 import { isIP } from 'node:net'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { detectExitIpCollision, type ExitIpRecord } from '@shared/proxyPool'
+import {
+  clampMaxAccountsPerProxy,
+  DEFAULT_MAX_ACCOUNTS_PER_PROXY,
+  detectExitIpCollision,
+  UNLIMITED_ACCOUNTS_PER_PROXY,
+  type ExitIpRecord
+} from '@shared/proxyPool'
 import { isLoopbackProxyUrl, resolveChainedRelayUrl } from '@shared/proxyUrl'
 import type {
   CnLeakCheckResult,
@@ -36,10 +42,17 @@ export const INSTAGRAM_CN_LEAK_UA = 'Mozilla/5.0 Mobile'
 const REACHABILITY_URLS = [
   'https://www.gstatic.com/generate_204',
   'https://www.cloudflare.com/cdn-cgi/trace',
-  'https://1.1.1.1/cdn-cgi/trace'
+  'https://1.1.1.1/cdn-cgi/trace',
+  'https://api.ipify.org?format=json'
 ] as const
-const REACHABILITY_TIMEOUT_MS = 6_000
+/**
+ * How long a node may take to answer. Shared by the settings page, subscription import, launch, failover and
+ * the health check, so opening an account is not stricter than testing its node.
+ */
+export const NODE_CONNECT_TIMEOUT_MS = 12_000
 const REACHABILITY_FALLBACK_DELAY_MS = 1_500
+/** A failure slower than this is a dial timeout, not a refusal: the node may still be finishing its handshake. */
+const REACHABILITY_SLOW_FAILURE_MS = 3_000
 const DEFAULT_TIMEOUT_MS = 8_000
 const DEFAULT_CN_LEAK_TIMEOUT_MS = 20_000
 const DEFAULT_DIRECT_IP_TIMEOUT_MS = 3_000
@@ -62,7 +75,7 @@ export interface ProxyProbeOptions {
   cnLeakUrl?: string
   /** Timeout in ms for Instagram CN-leak check (default 20000ms). */
   cnLeakTimeoutMs?: number
-  /** Give up after one short reachability check instead of waiting for every target to time out. */
+  /** Give up after one reachability check of `timeoutMs` instead of waiting for every target to time out. */
   failFast?: boolean
   /** Optional custom fetch implementation for tests. */
   fetchImpl?: (proxyUrl: string | undefined, url: string, init?: RequestInit) => Promise<Response>
@@ -239,6 +252,7 @@ export async function probeProxyUrl(
 
   if (opts?.failFast && proxyUrl) {
     const reachable = await checkProxyReachable(proxyUrl, {
+      timeoutMs,
       relayProxyUrl: opts.relayProxyUrl,
       fetchImpl: opts.fetchImpl
     })
@@ -331,6 +345,8 @@ export interface ProxyReachabilityOptions {
   timeoutMs?: number
   /** Delay before the fallback targets are tried alongside the first one. */
   fallbackDelayMs?: number
+  /** Failures slower than this are retried until `timeoutMs`; faster ones are final. */
+  slowFailureMs?: number
   urls?: readonly string[]
   fetchImpl?: ProxyProbeOptions['fetchImpl']
 }
@@ -338,13 +354,16 @@ export interface ProxyReachabilityOptions {
 /**
  * Cheap "does this node still forward traffic" check: one tiny request, plus fallback targets when the first
  * is slow or blocked by the node. Any answer from any target counts; no exit IP or geo lookup is made.
+ * Refused requests fail at once; slow ones are retried until `timeoutMs`, because the core gives up on a single
+ * dial after about 5 s while a node's first handshake can take longer.
  */
 export async function checkProxyReachable(
   proxyUrl: string,
   opts?: ProxyReachabilityOptions
 ): Promise<{ ok: boolean; error?: string }> {
-  const timeoutMs = opts?.timeoutMs ?? REACHABILITY_TIMEOUT_MS
+  const timeoutMs = opts?.timeoutMs ?? NODE_CONNECT_TIMEOUT_MS
   const fallbackDelayMs = opts?.fallbackDelayMs ?? REACHABILITY_FALLBACK_DELAY_MS
+  const slowFailureMs = opts?.slowFailureMs ?? REACHABILITY_SLOW_FAILURE_MS
   const relayActive = Boolean(resolveChainedRelayUrl(proxyUrl, opts?.relayProxyUrl))
   const fetcher =
     opts?.fetchImpl ??
@@ -353,13 +372,23 @@ export async function checkProxyReachable(
   const done = new AbortController()
   const signal = AbortSignal.any([done.signal, AbortSignal.timeout(timeoutMs)])
 
-  const attempt = async (target: string, delayMs: number): Promise<void> => {
-    if (delayMs > 0) await sleep(delayMs, undefined, { signal })
+  const request = async (target: string): Promise<void> => {
     const response = await fetcher(proxyUrl, target, { method: 'GET', redirect: 'manual', signal })
     await response.body?.cancel().catch(() => undefined)
     if (response.status === 407) throw new Error('407 Proxy Authentication Required')
     if (response.status === 502 || response.status === 503 || response.status === 504) {
       throw new Error(`Proxy returned HTTP ${response.status}`)
+    }
+  }
+  const attempt = async (target: string, delayMs: number): Promise<void> => {
+    if (delayMs > 0) await sleep(delayMs, undefined, { signal })
+    while (true) {
+      const startedAt = performance.now()
+      try {
+        return await request(target)
+      } catch (err) {
+        if (signal.aborted || performance.now() - startedAt < slowFailureMs) throw err
+      }
     }
   }
 
@@ -608,6 +637,7 @@ export async function verifyAccountEgress(
     params.checkCnLeak || params.blockCnLeakedProxy || params.probeOptions?.checkCnLeak
   )
   const mergedProbeOptions: ProxyProbeOptions = {
+    timeoutMs: NODE_CONNECT_TIMEOUT_MS,
     ...params.probeOptions,
     relayProxyUrl: params.relayProxyUrl ?? params.probeOptions?.relayProxyUrl,
     checkCnLeak: shouldCheckCnLeak
@@ -640,6 +670,19 @@ export async function verifyAccountEgress(
   const skipDirectIpDueToLoopback = !params.isManagedCoreTunnel && isLoopbackProxyUrl(proxyUrl)
   const shouldEnforceDirectIpMatch =
     params.blockDirectIpMatch !== false && account.strictProxyOnly && !skipDirectIpDueToLoopback
+
+  // The node works but blocks every IP lookup site: only refuse it when a rule has to compare the exit IP.
+  if (enforceExitIpCheck && !probe.exitIp) {
+    const hasSharingLimit =
+      clampMaxAccountsPerProxy(params.maxAccountsPerProxy, DEFAULT_MAX_ACCOUNTS_PER_PROXY) !==
+      UNLIMITED_ACCOUNTS_PER_PROXY
+    if (!hasSharingLimit && !shouldEnforceDirectIpMatch) {
+      return { ok: true, probe, collision: { ok: true } }
+    }
+    const rule = hasSharingLimit ? '每个 IP 的账号上限' : '拦截与本机当前出口 IP 相同'
+    const message = `节点可以连通，但查不到它的出口 IP，无法核对「${rule}」，已拦截启动。请更换节点，或在设置中关闭该限制`
+    return { ok: false, probe, collision: { ok: false, reason: 'probe_failed', message }, error: message }
+  }
 
   let directExitIp = shouldEnforceDirectIpMatch ? params.directExitIp : undefined
   if (

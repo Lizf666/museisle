@@ -797,10 +797,12 @@ export class AppStore {
         avatar: patch.avatar === undefined ? prev.avatar : (patch.avatar ?? undefined),
         health: patch.health ?? prev.health,
         lastVerifiedExitIp:
-          patch.lastVerifiedExitIp !== undefined ? patch.lastVerifiedExitIp : prev.lastVerifiedExitIp,
+          patch.lastVerifiedExitIp !== undefined
+            ? (patch.lastVerifiedExitIp ?? undefined)
+            : prev.lastVerifiedExitIp,
         lastVerifiedCountry:
           patch.lastVerifiedCountry !== undefined
-            ? patch.lastVerifiedCountry
+            ? (patch.lastVerifiedCountry ?? undefined)
             : prev.lastVerifiedCountry,
         lastLatencyMs: patch.lastLatencyMs !== undefined ? patch.lastLatencyMs : prev.lastLatencyMs,
         lastVerifiedAt:

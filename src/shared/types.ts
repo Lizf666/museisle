@@ -197,8 +197,9 @@ export interface UpdateAccountInput {
   /** Update or clear (`null`) the locally cached Muse avatar metadata. */
   avatar?: AccountAvatar | null
   health?: AccountHealth
-  lastVerifiedExitIp?: string
-  lastVerifiedCountry?: string
+  /** Pass `null` when the current node's exit IP / country could not be determined. */
+  lastVerifiedExitIp?: string | null
+  lastVerifiedCountry?: string | null
   lastLatencyMs?: number
   lastVerifiedAt?: number
   quarantinedReason?: string

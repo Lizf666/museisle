@@ -884,8 +884,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           const prevFp = account.fingerprint
           const updatedAccount = await this.store
             .updateAccount(account.id, {
-              lastVerifiedExitIp: verification.probe.exitIp,
-              lastVerifiedCountry: verification.probe.country,
+              lastVerifiedExitIp: verification.probe.exitIp ?? null,
+              lastVerifiedCountry: verification.probe.country ?? null,
               lastLatencyMs: verification.probe.latencyMs,
               lastVerifiedAt: verification.probe.checkedAt
             })
@@ -1611,8 +1611,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
             state.checkedAt = verification.probe.checkedAt
             const updatedAccount = await this.store
               .updateAccount(account.id, {
-                lastVerifiedExitIp: verification.probe.exitIp,
-                lastVerifiedCountry: verification.probe.country,
+                lastVerifiedExitIp: verification.probe.exitIp ?? null,
+                lastVerifiedCountry: verification.probe.country ?? null,
                 lastLatencyMs: verification.probe.latencyMs,
                 lastVerifiedAt: verification.probe.checkedAt
               })
