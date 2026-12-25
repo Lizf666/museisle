@@ -185,6 +185,9 @@ export function MuseViewportHost() {
   const pushToast = useAppStore((s) => s.pushToast)
 
   const viewportContainerRef = useRef<HTMLDivElement>(null)
+  /** Identifies the latest show/hide request, so an older one stops once it is outdated. */
+  const layoutRunRef = useRef(0)
+  const hideNativeRef = useRef(false)
   const [verifyingId, setVerifyingId] = useState<string | null>(null)
 
   const proxyMap = useMemo(() => {
@@ -238,6 +241,7 @@ export function MuseViewportHost() {
     hasPendingApprovalBanner: pendingApprovals.length > 0,
     hasSelectedAccount: Boolean(primaryAccount)
   })
+  hideNativeRef.current = hideNative
 
   const primaryId = primaryAccount?.id ?? null
   const secondaryId = secondaryAccount?.id ?? null
@@ -252,6 +256,8 @@ export function MuseViewportHost() {
     async (activateViews: boolean) => {
       const api = getMuseIsleApi()
       if (!api) return
+      if (activateViews) layoutRunRef.current += 1
+      const run = layoutRunRef.current
 
       if (hideNative || !primaryId || (primaryBlocked && (!secondaryId || secondaryBlocked))) {
         await api.views.hideAll().catch(() => undefined)
@@ -269,6 +275,8 @@ export function MuseViewportHost() {
       if (activateViews) {
         if (!primaryBlocked) {
           await api.views.activate(primaryId, bounds.primary, 'primary').catch(() => undefined)
+          // The first page can take seconds; a dialog may have been opened since.
+          if (run !== layoutRunRef.current) return
         }
         if (splitActive && secondaryId && bounds.secondary && !secondaryBlocked) {
           await api.views.activate(secondaryId, bounds.secondary, 'secondary').catch(() => undefined)
@@ -337,7 +345,7 @@ export function MuseViewportHost() {
           detail: '正在重新挂载原生 Muse 视图'
         })
         const container = viewportContainerRef.current
-        if (!hideNative && container) {
+        if (!hideNativeRef.current && container) {
           const rect = container.getBoundingClientRect()
           if (rect.width > 0 && rect.height > 0) {
             const splitActive = Boolean(splitViewEnabled && secondaryAccount)

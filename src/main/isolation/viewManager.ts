@@ -323,6 +323,11 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   private readonly preparing = new Map<string, Promise<AccountRuntimeSnapshot>>()
   private readonly activeSlotOps = new Map<string, number>()
 
+  /**
+   * Set by `hideAll()` until the UI asks for a page again. Work that finishes in between (a slow first load,
+   * a reconnect, a node switch) must not put its page on top of an open dialog.
+   */
+  private viewsHidden = false
   private splitLayout: SplitViewLayout = {
     enabled: false,
     primaryAccountId: null,
@@ -378,6 +383,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       throw new Error(`Account not found: ${accountId}`)
     }
 
+    this.viewsHidden = false
     if (slot === 'secondary') {
       this.splitLayout = {
         enabled: true,
@@ -412,6 +418,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   }
 
   async hideAll(): Promise<void> {
+    this.viewsHidden = true
     this.detachAllFromWindow()
     this.emitRuntimeUpdated()
   }
@@ -2531,6 +2538,10 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   private syncAttachedViews(): void {
     const win = this.hostWindow
     if (!win || win.isDestroyed()) return
+    if (this.viewsHidden) {
+      this.detachAllFromWindow()
+      return
+    }
 
     const desired = new Set<string>()
     if (this.splitLayout.primaryAccountId && this.views.has(this.splitLayout.primaryAccountId)) {
