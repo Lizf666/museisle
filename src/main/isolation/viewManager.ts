@@ -1818,6 +1818,10 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       releaseSlotLease()
     }
 
+    if (originalBinding.proxySlotId && originalBinding.proxySlotId !== account.proxySlotId) {
+      await this.stopSlotTunnelIfUnused(originalBinding.proxySlotId, account.id)
+    }
+
     // Attach the view immediately before awaiting `loadURL(MUSE_ENTRY_URL)` so Chromium
     // renders progressively instead of keeping the user stuck on a static placeholder.
     this.syncAttachedViews()
@@ -2174,8 +2178,14 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       if (!candidate) return false
 
       const check = await this.checkSlotReachable(account, candidate.id, isolation)
-      if (this.disposed || !this.canCheckNodeHealth(managed)) return true
-      if (this.store.getAccount(account.id)?.proxySlotId !== deadSlotId) return true
+      if (
+        this.disposed ||
+        !this.canCheckNodeHealth(managed) ||
+        this.store.getAccount(account.id)?.proxySlotId !== deadSlotId
+      ) {
+        if (check.ok) await this.stopSlotTunnelIfUnused(candidate.id, account.id)
+        return true
+      }
       if (!check.ok) {
         excluded.add(candidate.id)
         failed.push({ slotId: candidate.id, error: check.error ?? 'Proxy connection failed' })
@@ -2190,6 +2200,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         failoverFromLabel: deadSlot?.label || (deadSlot ? `${deadSlot.host}:${deadSlot.port}` : deadSlotId),
         failoverReason: `使用途中节点无响应：${error}`
       })
+      if (this.store.getAccount(account.id)?.proxySlotId !== candidate.id) {
+        await this.stopSlotTunnelIfUnused(candidate.id, account.id)
+      }
       return true
     }
     return false

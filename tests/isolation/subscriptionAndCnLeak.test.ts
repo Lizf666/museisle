@@ -341,9 +341,14 @@ describe('proxyCoreManager helpers: Mihomo YAML generation & ZIP extraction', ()
     )
 
     const doc = yamlLoad(rendered) as {
+      profile?: Record<string, unknown>
       listeners: Array<{ port: number; proxy: string }>
       proxies: Array<Record<string, unknown>>
     }
+    expect(doc.profile).toEqual({
+      'store-selected': false,
+      'store-fake-ip': false
+    })
     expect(doc.listeners).toHaveLength(2)
     const ovpn = doc.proxies.find((p) => p.type === 'openvpn')!
     expect(ovpn['remote-dns-resolve']).toBe(true)

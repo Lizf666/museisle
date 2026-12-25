@@ -471,6 +471,10 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
     }
     let crash: ((slotId: string, err: Error) => void) | undefined
     const startedWith: Array<{ slotId: string; uuid: unknown }> = []
+    const stoppedSlotIds: string[] = []
+    let customCheckNodeReachable:
+      | ((params: { proxyUrl: string; relayProxyUrl?: string }) => Promise<{ ok: boolean; error?: string }>)
+      | undefined
     const electron = makeElectron()
     const bridgeManager = new LocalProxyBridgeManager()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:52001')
@@ -480,6 +484,8 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
       secretStore,
       bridgeManager,
       electronDeps: electron.deps,
+      checkNodeReachable: async (params) =>
+        customCheckNodeReachable ? customCheckNodeReachable(params) : { ok: true },
       coreManager: {
         resolveCoreBinary: () => ({ binaryPath: '/mock/mihomo', source: 'bundled' }),
         ensureSlotTunnel: async (
@@ -492,7 +498,9 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
           return { localUrl: `http://127.0.0.1:${slotId === added[0]!.id ? 41001 : 41002}` }
         },
         getSlotTunnelRoute: () => undefined,
-        stopSlotTunnel: async () => undefined,
+        stopSlotTunnel: async (slotId: string) => {
+          stoppedSlotIds.push(slotId)
+        },
         closeAll: async () => undefined
       } as unknown as ProxyCoreManager,
       verifyEgress: async () => ({
@@ -501,7 +509,23 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
         collision: { ok: true }
       })
     })
-    return { store, secretStore, secretFor, slots: added, accounts, electron, runtime, startedWith, crash: () => crash! }
+    return {
+      store,
+      secretStore,
+      secretFor,
+      slots: added,
+      accounts,
+      electron,
+      runtime,
+      startedWith,
+      stoppedSlotIds,
+      setCheckNodeReachable: (
+        fn: (params: { proxyUrl: string; relayProxyUrl?: string }) => Promise<{ ok: boolean; error?: string }>
+      ) => {
+        customCheckNodeReachable = fn
+      },
+      crash: () => crash!
+    }
   }
 
   it('moves only the open account; closed ones stay closed and keep their node', async () => {
@@ -531,6 +555,61 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
     ])
     expect(t.electron.counters.views).toBe(1)
     expect(t.runtime.getAccountRuntimeSnapshot(t.accounts[0]!.id).network.proxyStatus).toBe('connected')
+  })
+
+  it('stops the dead core tunnel after the last open account fails over to a healthy node', async () => {
+    const t = await makeCoreRuntime(2)
+    await t.runtime.activateAccount(t.accounts[0]!.id, BOUNDS)
+    await t.runtime.activateAccount(t.accounts[1]!.id, BOUNDS)
+
+    // C1 stops answering while its mihomo process stays alive; C2 answers.
+    t.setCheckNodeReachable(async ({ proxyUrl }) =>
+      proxyUrl.endsWith(':41002') ? { ok: true } : { ok: false, error: 'timed out' }
+    )
+    const base = Date.now()
+    const clock = vi.spyOn(Date, 'now')
+    clock.mockReturnValue(base + 60_000)
+    await t.runtime.checkNodeHealth()
+    clock.mockReturnValue(base + 120_000)
+    await t.runtime.checkNodeHealth()
+    clock.mockRestore()
+
+    expect(t.runtime.getAccountRuntimeSnapshot(t.accounts[0]!.id).network.proxySlotId).toBe(t.slots[1]!.id)
+    expect(t.runtime.getAccountRuntimeSnapshot(t.accounts[1]!.id).network.proxySlotId).toBe(t.slots[1]!.id)
+    expect(t.stoppedSlotIds).toContain(t.slots[0]!.id)
+    expect(t.stoppedSlotIds).not.toContain(t.slots[1]!.id)
+  })
+
+  it('stops a pre-checked candidate tunnel if the account is closed while pre-check is in flight', async () => {
+    const t = await makeCoreRuntime(1)
+    await t.runtime.activateAccount(t.accounts[0]!.id, BOUNDS)
+
+    let releaseCandidateCheck!: () => void
+    const candidateCheckStarted = new Promise<void>((resolve) => {
+      t.setCheckNodeReachable(async ({ proxyUrl }) => {
+        if (proxyUrl.endsWith(':41001')) return { ok: false, error: 'timed out' }
+        resolve()
+        await new Promise<void>((r) => {
+          releaseCandidateCheck = r
+        })
+        return { ok: true }
+      })
+    })
+
+    const base = Date.now()
+    const clock = vi.spyOn(Date, 'now')
+    clock.mockReturnValue(base + 60_000)
+    await t.runtime.checkNodeHealth()
+    clock.mockReturnValue(base + 120_000)
+    const secondCheck = t.runtime.checkNodeHealth()
+
+    await candidateCheckStarted
+    await t.runtime.destroyAccountView(t.accounts[0]!.id)
+    releaseCandidateCheck()
+    await secondCheck
+    clock.mockRestore()
+
+    expect(t.stoppedSlotIds).toContain(t.slots[1]!.id)
   })
 })
 
@@ -566,6 +645,13 @@ describe('checkProxyReachable', () => {
     expect(await checkProxyReachable('http://n:1', { urls, fallbackDelayMs: 1, fetchImpl })).toMatchObject({
       ok: false,
       error: expect.stringContaining('407')
+    })
+    const fetch502 = vi.fn(async () => new Response(null, { status: 502 }))
+    expect(
+      await checkProxyReachable('http://n:1', { urls, fallbackDelayMs: 1, fetchImpl: fetch502 })
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('502')
     })
     const targets: string[] = []
     const probe = await probeProxyUrl('http://n:1', {

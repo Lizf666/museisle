@@ -358,6 +358,9 @@ export async function checkProxyReachable(
     const response = await fetcher(proxyUrl, target, { method: 'GET', redirect: 'manual', signal })
     await response.body?.cancel().catch(() => undefined)
     if (response.status === 407) throw new Error('407 Proxy Authentication Required')
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
+      throw new Error(`Proxy returned HTTP ${response.status}`)
+    }
   }
 
   try {

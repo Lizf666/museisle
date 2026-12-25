@@ -477,6 +477,12 @@ export function buildMihomoConfigYaml(
     'allow-lan': false,
     ipv6: false,
     mode: 'global',
+    // Never open `<homeDir>/cache.db` (bbolt exclusive flock), so multiple concurrent per-slot
+    // mihomo instances and temporary probe/failover listeners never block or 502 each other.
+    profile: {
+      'store-selected': false,
+      'store-fake-ip': false
+    },
     ...(effectiveTopLevelInterface ? { 'interface-name': effectiveTopLevelInterface } : {}),
     // Resolve proxy server domains via clean DoH/public DNS (no `listen` port bound)
     // to bypass Mainland ISP DNS poisoning and host Clash Verge Fake-IP (198.18.x.x) loops.
@@ -940,6 +946,12 @@ export class ProxyCoreManager {
           }
         }
         if (readyPorts.size === ports.length) {
+          // mihomo binds its listener sockets slightly before finishing provider/outbound registration;
+          // wait briefly so the first request never hits a transient 502/ECONNRESET startup window.
+          await new Promise((r) => setTimeout(r, 100))
+          if (exitedEarly) {
+            throw new Error(exitedEarly)
+          }
           child.off('exit', onEarlyExit)
           // mihomo reads and closes `-f configPath` completely before binding listeners;
           // unlink immediately so decrypted proxy secrets do not linger on disk.
