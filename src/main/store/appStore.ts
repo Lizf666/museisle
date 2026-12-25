@@ -14,9 +14,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import {
   CHROME_DESKTOP_VERSIONS,
+  buildChromeUserAgentBrands,
   inferDeviceOsFromFingerprint,
   pickDevicePreset,
-  resolveTargetDeviceOs
+  resolveTargetDeviceOs,
+  syncFingerprintChromeVersion
 } from '@shared/deviceProfiles'
 import {
   DEFAULT_GEO_COUNTRY,
@@ -145,7 +147,6 @@ export function createDeterministicFingerprint(
   )
   const preset = pickDevicePreset(profileSeed, targetOs, options?.usedPresetCounts)
   const version = CHROME_DESKTOP_VERSIONS[digest[0]! % CHROME_DESKTOP_VERSIONS.length]!
-  const major = version.split('.')[0]!
   const noiseSeed = digest.readUInt32BE(4)
   const geoMode: FingerprintGeoMode = overrides?.geoMode ?? 'auto_proxy'
   const regionPreset = overrides?.regionCode
@@ -167,18 +168,10 @@ export function createDeterministicFingerprint(
     overrides?.userAgent ??
     `Mozilla/5.0 (${preset.uaPlatformToken}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`
 
-  const notABrandFullVersion = ['24', '0', '0', '0'].join('.')
+  const { brands, fullVersionList } = buildChromeUserAgentBrands(version)
   const userAgentMetadata = overrides?.userAgentMetadata ?? {
-    brands: [
-      { brand: 'Chromium', version: major },
-      { brand: 'Google Chrome', version: major },
-      { brand: 'Not:A-Brand', version: '24' }
-    ],
-    fullVersionList: [
-      { brand: 'Chromium', version },
-      { brand: 'Google Chrome', version },
-      { brand: 'Not:A-Brand', version: notABrandFullVersion }
-    ],
+    brands,
+    fullVersionList,
     fullVersion: version,
     platform: preset.chPlatform,
     platformVersion: preset.platformVersion,
@@ -640,6 +633,33 @@ export class AppStore {
 
   getAccount(accountId: string): MuseAccount | undefined {
     return this.listAccounts().find((a) => a.id === accountId)
+  }
+
+  /**
+   * Synchronize stale persisted Chrome versions (e.g. Electron 35's Chrome 134/135) and GREASE
+   * brand metadata to the current Chromium 156 engine without touching OS, preset, GPU, screen,
+   * geo, noiseSeed, or session cookies.
+   */
+  async migrateStaleChromeVersions(): Promise<number> {
+    return this.withLock(() => {
+      const accounts = this.listAccounts()
+      let migrated = 0
+      const now = Date.now()
+      const next = accounts.map((account) => {
+        const res = syncFingerprintChromeVersion(account.fingerprint)
+        if (!res.changed) return account
+        migrated += 1
+        return {
+          ...account,
+          fingerprint: res.fingerprint,
+          updatedAt: now
+        }
+      })
+      if (migrated > 0) {
+        writeJsonAtomic(this.accountsPath, next)
+      }
+      return migrated
+    })
   }
 
   async createAccount(input: CreateAccountInput): Promise<MuseAccount> {

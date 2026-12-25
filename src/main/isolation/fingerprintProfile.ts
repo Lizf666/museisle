@@ -26,6 +26,8 @@ export type CdpMessageListener = (
   sessionId: string
 ) => void
 
+export type CdpDetachListener = (event: unknown, reason: string) => void
+
 export interface CdpDebuggerLike {
   isAttached(): boolean
   attach(protocolVersion?: string): void
@@ -36,7 +38,9 @@ export interface CdpDebuggerLike {
     sessionId?: string
   ): Promise<unknown>
   on?(event: 'message', listener: CdpMessageListener): unknown
+  on?(event: 'detach', listener: CdpDetachListener): unknown
   off?(event: 'message', listener: CdpMessageListener): unknown
+  off?(event: 'detach', listener: CdpDetachListener): unknown
 }
 
 export interface DebuggerHost {
@@ -59,6 +63,7 @@ function mapPlatformToNavigatorPlatform(platform: string): string {
 }
 
 function buildWorkerPreludeScript(workerConfig: {
+  seed: number
   platform: string
   hardwareConcurrency: number
   deviceMemory: number
@@ -68,9 +73,6 @@ function buildWorkerPreludeScript(workerConfig: {
   webgpu: { vendor: string; architecture: string; device: string; description: string }
 }): string {
   return `(() => {
-  const GUARD = Symbol.for('museisle.cdp.worker.fp.v1');
-  if (globalThis[GUARD]) return;
-  Object.defineProperty(globalThis, GUARD, { value: true, configurable: false, enumerable: false });
   const cfg = ${JSON.stringify(workerConfig)};
 
   const nativeMap = new WeakMap();
@@ -147,6 +149,97 @@ function buildWorkerPreludeScript(workerConfig: {
   if (typeof WebGLRenderingContext !== 'undefined') patchWebGLProto(WebGLRenderingContext);
   if (typeof WebGL2RenderingContext !== 'undefined') patchWebGLProto(WebGL2RenderingContext);
 
+  // OffscreenCanvas 2D deterministic, idempotent 1-bit LSB perturbation (matches main-thread Canvas).
+  const seed = cfg.seed >>> 0;
+  const channel1 = (seed >>> 2) % 3;
+  const channel2 = (channel1 + 1 + ((seed >>> 4) & 1)) % 3;
+  const stride = 97 + (seed % 53);
+  const forceLsbBit = (val, targetBit) => {
+    if ((val & 1) === targetBit) return val;
+    if (val === 255) return 254;
+    if (val === 0) return 1;
+    return targetBit === 1 ? val + 1 : val - 1;
+  };
+  const findVisiblePixel = (data, pixelCount, startPixel) => {
+    if (pixelCount <= 0) return -1;
+    const step = pixelCount > 4096 ? Math.max(1, Math.floor(pixelCount / 4096)) : 1;
+    for (let i = 0; i < pixelCount; i += step) {
+      const p = (startPixel + i) % pixelCount;
+      if (data[p * 4 + 3] > 0) return p;
+    }
+    if (step > 1) {
+      for (let i = 0; i < pixelCount; i += 1) {
+        const p = (startPixel + i) % pixelCount;
+        if (data[p * 4 + 3] > 0) return p;
+      }
+    }
+    return -1;
+  };
+  const perturbImageData = (imageData) => {
+    if (!imageData || !imageData.data || imageData.data.length < 4) return false;
+    const data = imageData.data;
+    const pixelCount = Math.floor(data.length / 4);
+    const p1 = findVisiblePixel(data, pixelCount, seed % pixelCount);
+    if (p1 < 0) return false;
+    data[p1 * 4 + channel1] = forceLsbBit(data[p1 * 4 + channel1], 1);
+    if (pixelCount > 1) {
+      const p2 = findVisiblePixel(data, pixelCount, (p1 + stride) % pixelCount);
+      if (p2 >= 0 && p2 !== p1) {
+        data[p2 * 4 + channel2] = forceLsbBit(data[p2 * 4 + channel2], 0);
+      }
+    }
+    return true;
+  };
+
+  const origOffscreenGetImageData =
+    typeof OffscreenCanvasRenderingContext2D !== 'undefined' &&
+    OffscreenCanvasRenderingContext2D.prototype
+      ? OffscreenCanvasRenderingContext2D.prototype.getImageData
+      : null;
+  if (typeof origOffscreenGetImageData === 'function') {
+    OffscreenCanvasRenderingContext2D.prototype.getImageData = markNative(
+      function getImageData(sx, sy, sw, sh) {
+        const result = origOffscreenGetImageData.apply(this, arguments);
+        perturbImageData(result);
+        return result;
+      },
+      'getImageData'
+    );
+  }
+  if (
+    typeof OffscreenCanvas !== 'undefined' &&
+    OffscreenCanvas.prototype &&
+    typeof OffscreenCanvas.prototype.convertToBlob === 'function'
+  ) {
+    const origConvertToBlob = OffscreenCanvas.prototype.convertToBlob;
+    OffscreenCanvas.prototype.convertToBlob = markNative(function convertToBlob() {
+      try {
+        if (
+          origOffscreenGetImageData &&
+          this &&
+          this.width > 0 &&
+          this.height > 0 &&
+          this.width <= 1024 &&
+          this.height <= 1024
+        ) {
+          const copy = new OffscreenCanvas(this.width, this.height);
+          const ctx = copy.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(this, 0, 0);
+            const img = origOffscreenGetImageData.call(ctx, 0, 0, copy.width, copy.height);
+            if (perturbImageData(img)) {
+              ctx.putImageData(img, 0, 0);
+              return origConvertToBlob.apply(copy, arguments);
+            }
+          }
+        }
+      } catch {
+        // Fall back to native convertToBlob for tainted, WebGL, or detached OffscreenCanvases.
+      }
+      return origConvertToBlob.apply(this, arguments);
+    }, 'convertToBlob');
+  }
+
   const patchedGpuProtos = new WeakSet();
   const patchGpuProto = (proto) => {
     if (!proto || proto === Object.prototype || patchedGpuProtos.has(proto)) return;
@@ -201,6 +294,7 @@ export function buildWorkerFingerprintPrelude(profile: FingerprintProfile): stri
   const languages = buildLanguagesList(profile.locale, profile.acceptLanguage)
   const deviceMemory = clampRealChromeDeviceMemory(profile.deviceMemory)
   return buildWorkerPreludeScript({
+    seed: profile.noiseSeed >>> 0,
     platform: mapPlatformToNavigatorPlatform(profile.userAgentMetadata.platform),
     hardwareConcurrency: profile.hardwareConcurrency,
     deviceMemory,
@@ -253,13 +347,9 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
   }
 
   return `(() => {
-  const GUARD = Symbol.for('museisle.cdp.fp.v4');
-  if (globalThis[GUARD]) return;
-  Object.defineProperty(globalThis, GUARD, { value: true, configurable: false, enumerable: false });
-
   const cfg = ${JSON.stringify(config)};
 
-  // Lightweight Function.prototype.toString masking (no JS Proxy).
+  // Lightweight Function.prototype.toString masking (no JS Proxy, zero global symbols).
   const nativeMap = new WeakMap();
   const origFnToString = Function.prototype.toString;
   const markNative = (fn, name) => {
@@ -316,7 +406,7 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
     defineGetter(Navigator.prototype, 'languages', Object.freeze(cfg.languages.slice()));
   }
 
-  // 2. Screen geometry consistency (matching OS menu bar / taskbar offsets).
+  // 2. Screen & window geometry consistency (matching OS menu bar / taskbar offsets).
   if (typeof Screen !== 'undefined' && Screen.prototype) {
     defineGetter(Screen.prototype, 'width', cfg.screen.width);
     defineGetter(Screen.prototype, 'height', cfg.screen.height);
@@ -328,17 +418,146 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
     defineGetter(Screen.prototype, 'pixelDepth', cfg.screen.pixelDepth);
   }
   if (typeof window !== 'undefined' && cfg.screen.devicePixelRatio) {
-    try {
-      // Native Chrome exposes window.devicePixelRatio as a writable data property, not a getter.
-      Object.defineProperty(window, 'devicePixelRatio', {
-        value: cfg.screen.devicePixelRatio,
-        writable: true,
-        configurable: true,
-        enumerable: true
-      });
-    } catch {
-      // Ignore restricted realm.
+    // When CDP Emulation.setDeviceMetricsOverride already applied the target DPR natively,
+    // keep the untouched C++ property; otherwise install a compatible fallback.
+    if (window.devicePixelRatio !== cfg.screen.devicePixelRatio) {
+      try {
+        const dprDesc = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+        if (dprDesc && typeof dprDesc.get === 'function') {
+          const origDprGet = dprDesc.get;
+          const dprGetter = function () {
+            origDprGet.call(this);
+            return cfg.screen.devicePixelRatio;
+          };
+          try {
+            Object.defineProperty(dprGetter, 'name', { value: 'get devicePixelRatio', configurable: true });
+          } catch {}
+          markNative(dprGetter, 'get devicePixelRatio');
+          Object.defineProperty(window, 'devicePixelRatio', {
+            get: dprGetter,
+            set: dprDesc.set,
+            configurable: true,
+            enumerable: true
+          });
+        } else {
+          Object.defineProperty(window, 'devicePixelRatio', {
+            value: cfg.screen.devicePixelRatio,
+            writable: true,
+            configurable: true,
+            enumerable: true
+          });
+        }
+      } catch {
+        // Ignore restricted realm.
+      }
     }
+
+    // Clamp window outerWidth/outerHeight/screenX/screenY so the window is never reported as
+    // physically larger than the spoofed monitor or smaller than innerWidth/innerHeight.
+    const readWindowProp = (prop) => {
+      const desc = Object.getOwnPropertyDescriptor(window, prop);
+      if (desc && typeof desc.get === 'function') {
+        const origGet = desc.get;
+        return () => {
+          try {
+            return Number(origGet.call(window)) || 0;
+          } catch {
+            return 0;
+          }
+        };
+      }
+      if (desc && typeof desc.value === 'number') {
+        return () => Number(window[prop]) || 0;
+      }
+      return null;
+    };
+
+    const readInnerWidth = readWindowProp('innerWidth');
+    const readInnerHeight = readWindowProp('innerHeight');
+    const readOrigOuterWidth = readWindowProp('outerWidth');
+    const readOrigOuterHeight = readWindowProp('outerHeight');
+    const readOrigScreenX = readWindowProp('screenX') || readWindowProp('screenLeft');
+    const readOrigScreenY = readWindowProp('screenY') || readWindowProp('screenTop');
+
+    const chromeFrameW = cfg.os === 'macos' ? 0 : 16;
+    const chromeFrameH = cfg.os === 'macos' ? 87 : 88;
+
+    const computeOuterWidth = () => {
+      const iw = readInnerWidth ? Math.max(0, readInnerWidth()) : 0;
+      if (iw <= 0) {
+        const ow = readOrigOuterWidth ? Math.max(0, readOrigOuterWidth()) : cfg.screen.availWidth;
+        return Math.min(cfg.screen.availWidth, ow || cfg.screen.availWidth);
+      }
+      const desired = iw + chromeFrameW;
+      if (iw <= cfg.screen.availWidth) {
+        return Math.min(cfg.screen.availWidth, Math.max(iw, desired));
+      }
+      if (iw <= cfg.screen.width) {
+        return Math.min(cfg.screen.width, Math.max(iw, desired));
+      }
+      return iw;
+    };
+
+    const computeOuterHeight = () => {
+      const ih = readInnerHeight ? Math.max(0, readInnerHeight()) : 0;
+      if (ih <= 0) {
+        const oh = readOrigOuterHeight ? Math.max(0, readOrigOuterHeight()) : cfg.screen.availHeight;
+        return Math.min(cfg.screen.availHeight, oh || cfg.screen.availHeight);
+      }
+      const desired = ih + chromeFrameH;
+      if (ih <= cfg.screen.availHeight) {
+        return Math.min(cfg.screen.availHeight, Math.max(ih, desired));
+      }
+      if (ih <= cfg.screen.height) {
+        return Math.min(cfg.screen.height, Math.max(ih, desired));
+      }
+      return ih;
+    };
+
+    const computeScreenX = () => {
+      const minX = cfg.screen.availLeft;
+      const maxX = Math.max(minX, cfg.screen.availLeft + cfg.screen.availWidth - computeOuterWidth());
+      const raw = readOrigScreenX ? readOrigScreenX() : minX;
+      return Math.max(minX, Math.min(maxX, raw));
+    };
+
+    const computeScreenY = () => {
+      const minY = cfg.screen.availTop;
+      const maxY = Math.max(minY, cfg.screen.availTop + cfg.screen.availHeight - computeOuterHeight());
+      const raw = readOrigScreenY ? readOrigScreenY() : minY;
+      return Math.max(minY, Math.min(maxY, raw));
+    };
+
+    const defineWindowMetric = (prop, computeFn) => {
+      const origDesc = Object.getOwnPropertyDescriptor(window, prop);
+      if (!origDesc && !readInnerWidth && !readInnerHeight) return;
+      try {
+        const origGet = origDesc && typeof origDesc.get === 'function' ? origDesc.get : null;
+        const getter = function () {
+          if (origGet) origGet.call(this);
+          return computeFn();
+        };
+        try {
+          Object.defineProperty(getter, 'name', { value: 'get ' + prop, configurable: true });
+        } catch {}
+        markNative(getter, 'get ' + prop);
+        Object.defineProperty(window, prop, {
+          get: getter,
+          set: origDesc && typeof origDesc.set === 'function' ? origDesc.set : undefined,
+          configurable: true,
+          enumerable: true
+        });
+      } catch {
+        // Ignore restricted realm.
+      }
+    };
+
+    defineWindowMetric('outerWidth', computeOuterWidth);
+    defineWindowMetric('outerHeight', computeOuterHeight);
+    defineWindowMetric('screenX', computeScreenX);
+    defineWindowMetric('screenLeft', computeScreenX);
+    defineWindowMetric('screenY', computeScreenY);
+    defineWindowMetric('screenTop', computeScreenY);
   }
 
   // 3. WebGL1 & WebGL2 unmasked vendor/renderer alignment (prevents Windows UA + Apple GPU mismatch).
@@ -365,9 +584,9 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
   // Anchors on actual non-transparent pixels so canvases with transparent (0,0) corners still differentiate.
   const seed = cfg.seed >>> 0;
   const delta1 = (seed & 1) === 0 ? 1 : -1;
-  const delta2 = ((seed >> 1) & 1) === 0 ? 1 : -1;
-  const channel1 = (seed >> 2) % 3;
-  const channel2 = (channel1 + 1 + ((seed >> 4) & 1)) % 3;
+  const delta2 = ((seed >>> 1) & 1) === 0 ? 1 : -1;
+  const channel1 = (seed >>> 2) % 3;
+  const channel2 = (channel1 + 1 + ((seed >>> 4) & 1)) % 3;
   const stride = 97 + (seed % 53);
   const audioStep = (((seed >>> 6) % 17) - 8) || 3;
   const audioOffset = audioStep * 1e-7;
@@ -476,6 +695,57 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
         return origToBlob.apply(this, arguments);
       }, 'toBlob');
     }
+  }
+
+  // 4b. OffscreenCanvas 2D idempotent perturbation (keeps main-thread HTMLCanvasElement,
+  //     main-thread OffscreenCanvas, and Worker OffscreenCanvas 100% consistent).
+  const origOffscreenGetImageData =
+    typeof OffscreenCanvasRenderingContext2D !== 'undefined' &&
+    OffscreenCanvasRenderingContext2D.prototype
+      ? OffscreenCanvasRenderingContext2D.prototype.getImageData
+      : null;
+  if (typeof origOffscreenGetImageData === 'function') {
+    OffscreenCanvasRenderingContext2D.prototype.getImageData = markNative(
+      function getImageData(sx, sy, sw, sh) {
+        const result = origOffscreenGetImageData.apply(this, arguments);
+        perturbImageData(result);
+        return result;
+      },
+      'getImageData'
+    );
+  }
+  if (
+    typeof OffscreenCanvas !== 'undefined' &&
+    OffscreenCanvas.prototype &&
+    typeof OffscreenCanvas.prototype.convertToBlob === 'function'
+  ) {
+    const origConvertToBlob = OffscreenCanvas.prototype.convertToBlob;
+    OffscreenCanvas.prototype.convertToBlob = markNative(function convertToBlob() {
+      try {
+        if (
+          origOffscreenGetImageData &&
+          this &&
+          this.width > 0 &&
+          this.height > 0 &&
+          this.width <= 1024 &&
+          this.height <= 1024
+        ) {
+          const copy = new OffscreenCanvas(this.width, this.height);
+          const ctx = copy.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(this, 0, 0);
+            const img = origOffscreenGetImageData.call(ctx, 0, 0, copy.width, copy.height);
+            if (perturbImageData(img)) {
+              ctx.putImageData(img, 0, 0);
+              return origConvertToBlob.apply(copy, arguments);
+            }
+          }
+        }
+      } catch {
+        // Fall back to native convertToBlob for tainted, WebGL, or detached OffscreenCanvases.
+      }
+      return origConvertToBlob.apply(this, arguments);
+    }, 'convertToBlob');
   }
 
   // 5. Deterministic, idempotent AudioContext micro-perturbation (~1e-7, sub-audible).
@@ -828,6 +1098,36 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
       }, 'getFloatTimeDomainData');
     }
   }
+
+  // 10. SpeechSynthesis voice list OS-coherence guard (hides macOS Siri/Tingting voices on Windows profiles and vice versa).
+  if (
+    typeof SpeechSynthesis !== 'undefined' &&
+    SpeechSynthesis.prototype &&
+    typeof SpeechSynthesis.prototype.getVoices === 'function'
+  ) {
+    const origGetVoices = SpeechSynthesis.prototype.getVoices;
+    SpeechSynthesis.prototype.getVoices = markNative(function getVoices() {
+      const voices = origGetVoices.apply(this, arguments);
+      if (!Array.isArray(voices) || voices.length === 0) return voices;
+      if (cfg.os === 'windows') {
+        return voices.filter((voice) => {
+          if (!voice) return false;
+          const uri = typeof voice.voiceURI === 'string' ? voice.voiceURI.toLowerCase() : '';
+          if (uri.startsWith('com.apple.')) return false;
+          const name = typeof voice.name === 'string' ? voice.name : '';
+          return name.startsWith('Microsoft ') || name.startsWith('Google ');
+        });
+      }
+      if (cfg.os === 'macos') {
+        return voices.filter((voice) => {
+          if (!voice) return false;
+          const name = typeof voice.name === 'string' ? voice.name : '';
+          return !name.startsWith('Microsoft ');
+        });
+      }
+      return voices;
+    }, 'getVoices');
+  }
 })();`
 }
 
@@ -869,10 +1169,29 @@ interface AutoAttachState {
   scriptIdentifier?: string
   timeoutMs: number
   listener: CdpMessageListener
+  detachListener: CdpDetachListener
 }
 
 const autoAttachRegistry = new WeakMap<CdpDebuggerLike, AutoAttachState>()
 const scriptIdentifierRegistry = new WeakMap<CdpDebuggerLike, string>()
+
+function cleanupDebuggerRegistry(dbg: CdpDebuggerLike): void {
+  const existing = autoAttachRegistry.get(dbg)
+  if (existing) {
+    try {
+      dbg.off?.('message', existing.listener)
+    } catch {
+      // Ignore listener removal errors during teardown.
+    }
+    try {
+      dbg.off?.('detach', existing.detachListener)
+    } catch {
+      // Ignore listener removal errors during teardown.
+    }
+    autoAttachRegistry.delete(dbg)
+  }
+  scriptIdentifierRegistry.delete(dbg)
+}
 
 function buildUserAgentOverrideParams(profile: FingerprintProfile): Record<string, unknown> {
   return {
@@ -891,6 +1210,22 @@ function buildUserAgentOverrideParams(profile: FingerprintProfile): Record<strin
       bitness: profile.userAgentMetadata.bitness ?? '64',
       wow64: profile.userAgentMetadata.wow64 ?? false
     }
+  }
+}
+
+function buildDeviceMetricsOverrideParams(profile: FingerprintProfile): Record<string, unknown> {
+  const screen = resolveEffectiveScreenMetrics(profile)
+  return {
+    // width=0, height=0 disables viewport override so the WebContentsView keeps resizing naturally
+    // while Chromium's CSS media queries (device-width/device-height/resolution) and DPR match the profile.
+    width: 0,
+    height: 0,
+    deviceScaleFactor: screen.devicePixelRatio,
+    mobile: false,
+    screenWidth: screen.width,
+    screenHeight: screen.height,
+    positionX: screen.availLeft,
+    positionY: screen.availTop
   }
 }
 
@@ -969,7 +1304,7 @@ async function handleAttachedChildTarget(
         )
       ]
       if (WORKER_TARGET_TYPES.has(targetType)) {
-        // Inject worker hardware/platform/WebGL/WebGPU overrides natively via CDP BEFORE
+        // Inject worker hardware/platform/WebGL/WebGPU/OffscreenCanvas overrides natively via CDP BEFORE
         // the worker script executes, without calling Runtime.enable or hijacking window.Worker.
         tasks.push(
           sendCdpCommandWithTimeout(
@@ -1022,10 +1357,11 @@ async function handleAttachedChildTarget(
 /**
  * Attach CDP debugger (if needed) and apply the account's frozen `FingerprintProfile`.
  *
- * Commands executed:
+ * Commands executed (pipelined in a single FIFO CDP batch to minimize popup attach latency):
  * - `Page.enable`
  * - `Emulation.setTimezoneOverride`
  * - `Emulation.setLocaleOverride`
+ * - `Emulation.setDeviceMetricsOverride` (`width: 0, height: 0` so CSS media queries & DPR match while viewport resizes naturally)
  * - `Network.setUserAgentOverride` (with full `userAgentMetadata` Client Hints)
  * - `Page.addScriptToEvaluateOnNewDocument` (deterministic micro-perturbation script)
  * - `Target.setAutoAttach` (propagates UA/Client Hints/timezone/locale and worker prelude
@@ -1044,71 +1380,28 @@ export async function applyFingerprintViaCdp(
   const timeoutMs = options?.commandTimeoutMs ?? DEFAULT_CDP_COMMAND_TIMEOUT_MS
   try {
     if (!dbg.isAttached()) {
+      cleanupDebuggerRegistry(dbg)
       dbg.attach('1.3')
-    }
-
-    await sendCdpCommandWithTimeout(dbg, 'Page.enable', undefined, timeoutMs).catch(() => undefined)
-
-    await sendCdpCommandWithTimeout(
-      dbg,
-      'Emulation.setTimezoneOverride',
-      { timezoneId: profile.timezone },
-      timeoutMs
-    )
-
-    await sendCdpCommandWithTimeout(
-      dbg,
-      'Emulation.setLocaleOverride',
-      { locale: profile.locale },
-      timeoutMs
-    ).catch(() => {
-      // Older Chromium builds may ignore duplicate locale overrides on the same target.
-    })
-
-    await sendCdpCommandWithTimeout(
-      dbg,
-      'Network.setUserAgentOverride',
-      buildUserAgentOverrideParams(profile),
-      timeoutMs
-    )
-
-    const prevScriptId = scriptIdentifierRegistry.get(dbg)
-    if (prevScriptId) {
-      await sendCdpCommandWithTimeout(
-        dbg,
-        'Page.removeScriptToEvaluateOnNewDocument',
-        { identifier: prevScriptId },
-        timeoutMs
-      ).catch(() => undefined)
-      scriptIdentifierRegistry.delete(dbg)
     }
 
     const source = buildFingerprintInitScript(profile)
     const workerSource = buildWorkerFingerprintPrelude(profile)
-    const addRes = (await sendCdpCommandWithTimeout(
-      dbg,
-      'Page.addScriptToEvaluateOnNewDocument',
-      { source },
-      timeoutMs
-    )) as { identifier?: string } | undefined
-    if (addRes?.identifier) {
-      scriptIdentifierRegistry.set(dbg, addRes.identifier)
-    }
+    const prevScriptId = scriptIdentifierRegistry.get(dbg)
 
+    let autoAttachState: AutoAttachState | undefined
     if (typeof dbg.on === 'function') {
       const existing = autoAttachRegistry.get(dbg)
       if (existing) {
         existing.profile = profile
         existing.source = source
         existing.workerSource = workerSource
-        existing.scriptIdentifier = addRes?.identifier
         existing.timeoutMs = timeoutMs
+        autoAttachState = existing
       } else {
         const state: AutoAttachState = {
           profile,
           source,
           workerSource,
-          scriptIdentifier: addRes?.identifier,
           timeoutMs,
           listener: (_event, method, params) => {
             if (method !== 'Target.attachedToTarget') return
@@ -1127,22 +1420,97 @@ export async function applyFingerprintViaCdp(
               waitingForDebugger,
               state.timeoutMs
             )
+          },
+          detachListener: () => {
+            cleanupDebuggerRegistry(dbg)
           }
         }
         autoAttachRegistry.set(dbg, state)
         dbg.on('message', state.listener)
+        dbg.on('detach', state.detachListener)
+        autoAttachState = state
       }
+    }
 
-      await sendCdpCommandWithTimeout(
-        dbg,
-        'Target.setAutoAttach',
-        {
-          autoAttach: true,
-          waitForDebuggerOnStart: true,
-          flatten: true
-        },
-        timeoutMs
-      ).catch(() => undefined)
+    // Pipeline all CDP commands in strict FIFO order within a single IPC turn so newly created
+    // OAuth popups receive timezone, locale, screen/DPR, UA, and init script before navigation completes.
+    const pageEnableTask = sendCdpCommandWithTimeout(dbg, 'Page.enable', undefined, timeoutMs).catch(
+      () => undefined
+    )
+    const tzTask = sendCdpCommandWithTimeout(
+      dbg,
+      'Emulation.setTimezoneOverride',
+      { timezoneId: profile.timezone },
+      timeoutMs
+    )
+    const localeTask = sendCdpCommandWithTimeout(
+      dbg,
+      'Emulation.setLocaleOverride',
+      { locale: profile.locale },
+      timeoutMs
+    ).catch(() => {
+      // Older Chromium builds may ignore duplicate locale overrides on the same target.
+    })
+    const metricsTask = sendCdpCommandWithTimeout(
+      dbg,
+      'Emulation.setDeviceMetricsOverride',
+      buildDeviceMetricsOverrideParams(profile),
+      timeoutMs
+    ).catch(() => undefined)
+    const uaTask = sendCdpCommandWithTimeout(
+      dbg,
+      'Network.setUserAgentOverride',
+      buildUserAgentOverrideParams(profile),
+      timeoutMs
+    )
+    const removePrevTask = prevScriptId
+      ? (() => {
+          scriptIdentifierRegistry.delete(dbg)
+          return sendCdpCommandWithTimeout(
+            dbg,
+            'Page.removeScriptToEvaluateOnNewDocument',
+            { identifier: prevScriptId },
+            timeoutMs
+          ).catch(() => undefined)
+        })()
+      : Promise.resolve()
+    const addScriptTask = sendCdpCommandWithTimeout(
+      dbg,
+      'Page.addScriptToEvaluateOnNewDocument',
+      { source },
+      timeoutMs
+    )
+    const autoAttachTask =
+      typeof dbg.on === 'function'
+        ? sendCdpCommandWithTimeout(
+            dbg,
+            'Target.setAutoAttach',
+            {
+              autoAttach: true,
+              waitForDebuggerOnStart: true,
+              flatten: true
+            },
+            timeoutMs
+          ).catch(() => undefined)
+        : Promise.resolve()
+
+    const [, , , , , , addResRaw] = await Promise.all([
+      pageEnableTask,
+      tzTask,
+      localeTask,
+      metricsTask,
+      uaTask,
+      removePrevTask,
+      addScriptTask,
+      autoAttachTask
+    ])
+
+    const addRes = addResRaw as { identifier?: string } | undefined
+    if (addRes?.identifier) {
+      scriptIdentifierRegistry.set(dbg, addRes.identifier)
+      if (autoAttachState) {
+        autoAttachState.scriptIdentifier = addRes.identifier
+      }
     }
 
     return {
@@ -1160,16 +1528,7 @@ export async function applyFingerprintViaCdp(
 
 export function detachFingerprintDebugger(host: DebuggerHost): void {
   try {
-    const existing = autoAttachRegistry.get(host.debugger)
-    if (existing) {
-      try {
-        host.debugger.off?.('message', existing.listener)
-      } catch {
-        // Ignore listener removal errors during teardown.
-      }
-      autoAttachRegistry.delete(host.debugger)
-    }
-    scriptIdentifierRegistry.delete(host.debugger)
+    cleanupDebuggerRegistry(host.debugger)
     if (!host.isDestroyed?.() && host.debugger.isAttached()) {
       host.debugger.detach()
     }

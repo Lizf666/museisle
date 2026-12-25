@@ -61,6 +61,117 @@ export const CHROME_DESKTOP_VERSIONS = [
 
 export const DEFAULT_CHROME_VERSION = '156.0.8078.159'
 export const DEFAULT_CHROME_MAJOR = '156'
+/** Chromium 156 native GREASE brand tuple (`156 % 3 === 0` -> `"Not:A-Brand";v="8"`). */
+export const DEFAULT_CHROME_GREASE_BRAND = 'Not:A-Brand'
+export const DEFAULT_CHROME_GREASE_VERSION = '8'
+export const DEFAULT_CHROME_GREASE_FULL_VERSION = '8.0.0.0'
+
+/**
+ * Build Chrome 156 `brands` and `fullVersionList` matching real Chromium 156 GREASE order & version.
+ */
+export function buildChromeUserAgentBrands(fullVersion: string = DEFAULT_CHROME_VERSION): {
+  brands: Array<{ brand: string; version: string }>
+  fullVersionList: Array<{ brand: string; version: string }>
+} {
+  const major = fullVersion.split('.')[0] || DEFAULT_CHROME_MAJOR
+  return {
+    brands: [
+      { brand: DEFAULT_CHROME_GREASE_BRAND, version: DEFAULT_CHROME_GREASE_VERSION },
+      { brand: 'Chromium', version: major },
+      { brand: 'Google Chrome', version: major }
+    ],
+    fullVersionList: [
+      { brand: DEFAULT_CHROME_GREASE_BRAND, version: DEFAULT_CHROME_GREASE_FULL_VERSION },
+      { brand: 'Chromium', version: fullVersion },
+      { brand: 'Google Chrome', version: fullVersion }
+    ]
+  }
+}
+
+function hashSeedUint32(seed: string): number {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return hash >>> 0
+}
+
+/**
+ * Deterministically pick a Chrome 156 stable build string for a given profile seed.
+ */
+export function pickChromeVersionForSeed(seed: string): string {
+  const idx = hashSeedUint32(seed || 'museisle') % CHROME_DESKTOP_VERSIONS.length
+  return CHROME_DESKTOP_VERSIONS[idx] ?? DEFAULT_CHROME_VERSION
+}
+
+function brandListEquals(
+  a: ReadonlyArray<{ brand: string; version: string }> | undefined,
+  b: ReadonlyArray<{ brand: string; version: string }>
+): boolean {
+  if (!a || a.length !== b.length) return false
+  for (let i = 0; i < b.length; i += 1) {
+    if (a[i]?.brand !== b[i]?.brand || a[i]?.version !== b[i]?.version) {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * Gently upgrade stale persisted Chrome versions (e.g. Electron 35's Chrome 134/135) and stale
+ * GREASE brand tuples to match the current Chromium 156 engine — mirroring a natural Chrome
+ * auto-update on the exact same machine while preserving OS, preset, GPU, screen, geo, noiseSeed,
+ * and cookies untouched.
+ */
+export function syncFingerprintChromeVersion(fp: FingerprintProfile): {
+  fingerprint: FingerprintProfile
+  changed: boolean
+} {
+  const uaMatch = /\bChrome\/(\d+)\.(\d+)\.(\d+)\.(\d+)\b/.exec(fp.userAgent)
+  if (!uaMatch) {
+    return { fingerprint: fp, changed: false }
+  }
+
+  const currentMajor = uaMatch[1]!
+  const currentFullVersion = `${uaMatch[1]}.${uaMatch[2]}.${uaMatch[3]}.${uaMatch[4]}`
+  const targetFullVersion =
+    currentMajor === DEFAULT_CHROME_MAJOR
+      ? currentFullVersion
+      : pickChromeVersionForSeed(fp.profileSeed || fp.userAgent)
+
+  const nextUserAgent =
+    currentFullVersion === targetFullVersion
+      ? fp.userAgent
+      : fp.userAgent.replace(/\bChrome\/\d+\.\d+\.\d+\.\d+\b/, `Chrome/${targetFullVersion}`)
+
+  const { brands, fullVersionList } = buildChromeUserAgentBrands(targetFullVersion)
+  const meta = fp.userAgentMetadata
+
+  const changed =
+    nextUserAgent !== fp.userAgent ||
+    meta.fullVersion !== targetFullVersion ||
+    !brandListEquals(meta.brands, brands) ||
+    !brandListEquals(meta.fullVersionList, fullVersionList)
+
+  if (!changed) {
+    return { fingerprint: fp, changed: false }
+  }
+
+  return {
+    fingerprint: {
+      ...fp,
+      userAgent: nextUserAgent,
+      userAgentMetadata: {
+        ...meta,
+        brands,
+        fullVersionList,
+        fullVersion: targetFullVersion
+      }
+    },
+    changed: true
+  }
+}
 
 function makeMacPreset(input: {
   id: string

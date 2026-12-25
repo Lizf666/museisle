@@ -1780,10 +1780,11 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         // Disable non-proxied WebRTC UDP to prevent local LAN/WAN IP leaks.
         view.webContents.setWebRTCIPHandlingPolicy?.('disable_non_proxied_udp')
 
-        // Confine Muse & OAuth popups strictly to this account's partition & UA.
+        // Confine Muse & OAuth popups strictly to this account's partition & latest fingerprint.
         attachOAuthPopupGuard(view.webContents, {
           partition,
           fingerprint: account.fingerprint,
+          getFingerprint: () => this.store.getAccount(account.id)?.fingerprint ?? account.fingerprint,
           openExternal: this.deps.openExternal
         })
 
@@ -1950,6 +1951,45 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         this.emitRuntimeUpdated()
       }
     )
+
+    // Restore CDP fingerprint overrides if DevTools closes or Chromium detaches the debugger
+    // externally (e.g. renderer process swap), without fighting intentional view teardown.
+    webContents.on('devtools-closed', () => {
+      void this.reapplyFingerprintForView(accountId, webContents)
+    })
+
+    webContents.debugger?.on?.('detach', () => {
+      const managed = this.views.get(accountId)
+      if (!managed || managed.view.webContents !== webContents || webContents.isDestroyed()) {
+        return
+      }
+      managed.cdpFingerprintApplied = false
+      const state = this.getOrCreateState(accountId)
+      state.cdpFingerprintApplied = false
+      this.emitRuntimeUpdated()
+      if (!webContents.isDevToolsOpened?.()) {
+        setTimeout(() => {
+          void this.reapplyFingerprintForView(accountId, webContents)
+        }, 50)
+      }
+    })
+  }
+
+  private async reapplyFingerprintForView(
+    accountId: string,
+    webContents: WebContentsLike
+  ): Promise<void> {
+    if (this.disposed || webContents.isDestroyed()) return
+    const managed = this.views.get(accountId)
+    if (!managed || managed.view.webContents !== webContents) return
+    const account = this.store.getAccount(accountId)
+    if (!account) return
+    const fpRes = await applyFingerprintViaCdp(webContents, account.fingerprint)
+    if (this.views.get(accountId) !== managed || webContents.isDestroyed()) return
+    managed.cdpFingerprintApplied = fpRes.applied
+    const state = this.getOrCreateState(accountId)
+    state.cdpFingerprintApplied = fpRes.applied
+    this.emitRuntimeUpdated()
   }
 
   private recordPageLoadError(accountId: string, description: string): void {

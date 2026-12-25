@@ -9,8 +9,8 @@
 
 import { BrowserWindow, clipboard, dialog, shell } from 'electron'
 import {
-  DEFAULT_CHROME_MAJOR,
   DEFAULT_CHROME_VERSION,
+  buildChromeUserAgentBrands,
   clampRealChromeDeviceMemory
 } from '@shared/deviceProfiles'
 import type { FingerprintProfile, UserAgentBrand } from '@shared/types'
@@ -128,6 +128,8 @@ export interface PopupGuardWebContentsLike extends DebuggerHost {
 export interface OAuthPopupGuardOptions {
   partition: string
   fingerprint: FingerprintProfile
+  /** Optional dynamic getter so popups opened after geo/fingerprint updates receive the latest profile. */
+  getFingerprint?: () => FingerprintProfile
   /** Injectable external opener (defaults to Electron `shell.openExternal`). */
   openExternal?: (url: string) => void | Promise<void>
   /**
@@ -378,15 +380,15 @@ export function installSessionHeaderGuard(
   const ua = normalizeChromeUserAgent(fingerprint.userAgent)
   const meta = fingerprint.userAgentMetadata
   const deviceMemoryHeader = String(clampRealChromeDeviceMemory(fingerprint.deviceMemory))
+  const fallbackBrandLists = buildChromeUserAgentBrands(DEFAULT_CHROME_VERSION)
   const brandsHeader =
     meta.brands.length > 0
       ? formatBrandListHeader(meta.brands)
-      : `"Chromium";v="${DEFAULT_CHROME_MAJOR}", "Google Chrome";v="${DEFAULT_CHROME_MAJOR}", "Not:A-Brand";v="24"`
-  const notABrandFullVersion = ['24', '0', '0', '0'].join('.')
+      : formatBrandListHeader(fallbackBrandLists.brands)
   const fullVersionHeader =
     meta.fullVersionList && meta.fullVersionList.length > 0
       ? formatBrandListHeader(meta.fullVersionList)
-      : `"Chromium";v="${DEFAULT_CHROME_VERSION}", "Google Chrome";v="${DEFAULT_CHROME_VERSION}", "Not:A-Brand";v="${notABrandFullVersion}"`
+      : formatBrandListHeader(fallbackBrandLists.fullVersionList)
 
   ses.setUserAgent?.(ua, fingerprint.acceptLanguage)
 
@@ -566,19 +568,32 @@ export function attachOAuthPopupGuard(
   webContents: PopupGuardWebContentsLike,
   options: OAuthPopupGuardOptions
 ): void {
-  const ua = normalizeChromeUserAgent(options.fingerprint.userAgent)
-  webContents.setUserAgent?.(ua)
+  const resolveFingerprint = (): FingerprintProfile =>
+    options.getFingerprint?.() ?? options.fingerprint
+  const initialUa = normalizeChromeUserAgent(resolveFingerprint().userAgent)
+  webContents.setUserAgent?.(initialUa)
 
-  webContents.setWindowOpenHandler((details) => evaluatePopupOpenRequest(details.url, options))
+  webContents.setWindowOpenHandler((details) =>
+    evaluatePopupOpenRequest(details.url, {
+      ...options,
+      fingerprint: resolveFingerprint()
+    })
+  )
 
   webContents.on('did-create-window', (childWindow: unknown) => {
     const win = childWindow as { webContents?: PopupGuardWebContentsLike } | null
     const childContents = win?.webContents
     if (!childContents) return
 
-    childContents.setUserAgent?.(ua)
+    const fp = resolveFingerprint()
+    childContents.setUserAgent?.(normalizeChromeUserAgent(fp.userAgent))
     childContents.setWebRTCIPHandlingPolicy?.('disable_non_proxied_udp')
     attachOAuthPopupGuard(childContents, options)
-    void applyFingerprintViaCdp(childContents, options.fingerprint)
+    void applyFingerprintViaCdp(childContents, fp)
+    childContents.on('devtools-closed', () => {
+      if (!childContents.isDestroyed?.()) {
+        void applyFingerprintViaCdp(childContents, resolveFingerprint())
+      }
+    })
   })
 }

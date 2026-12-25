@@ -48,6 +48,7 @@ export interface WebContentsLike {
   setUserAgent(userAgent: string): void
   setWebRTCIPHandlingPolicy?(policy: string): void
   openDevTools(options?: { mode?: 'right' | 'bottom' | 'undocked' | 'detach' }): void
+  isDevToolsOpened?(): boolean
   close(): void
   executeJavaScript<T = unknown>(code: string, userGesture?: boolean): Promise<T>
   send(channel: string, ...args: unknown[]): void

@@ -5,6 +5,8 @@ import vm from 'node:vm'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   CHROME_DESKTOP_VERSIONS,
+  DEFAULT_CHROME_GREASE_FULL_VERSION,
+  DEFAULT_CHROME_GREASE_VERSION,
   DEFAULT_CHROME_MAJOR,
   MACOS_DEVICE_PRESETS,
   WINDOWS_DEVICE_PRESETS,
@@ -12,7 +14,8 @@ import {
   inferDeviceOsFromFingerprint,
   resolveEffectiveScreenMetrics,
   resolveEffectiveWebglProfile,
-  resolveEffectiveWebgpuInfo
+  resolveEffectiveWebgpuInfo,
+  syncFingerprintChromeVersion
 } from '@shared/deviceProfiles'
 import type { FingerprintProfile, MuseAccount } from '@shared/types'
 import {
@@ -21,6 +24,7 @@ import {
   buildWorkerFingerprintPrelude,
   detachFingerprintDebugger,
   type CdpDebuggerLike,
+  type CdpDetachListener,
   type CdpMessageListener
 } from '../../src/main/isolation/fingerprintProfile'
 import {
@@ -992,6 +996,7 @@ describe('hardened CDP fingerprint init script execution', () => {
       sessionId?: string
     }> = []
     const listeners = new Set<CdpMessageListener>()
+    const detachListeners = new Set<CdpDetachListener>()
     let attached = false
     let failLocaleOnChild = false
     let scriptCounter = 0
@@ -1004,12 +1009,20 @@ describe('hardened CDP fingerprint init script execution', () => {
       detach: () => {
         attached = false
       },
-      on(_event, listener) {
-        listeners.add(listener)
-      },
-      off(_event, listener) {
-        listeners.delete(listener)
-      },
+      on: ((event: string, listener: CdpMessageListener | CdpDetachListener) => {
+        if (event === 'detach') {
+          detachListeners.add(listener as CdpDetachListener)
+        } else if (event === 'message') {
+          listeners.add(listener as CdpMessageListener)
+        }
+      }) as CdpDebuggerLike['on'],
+      off: ((event: string, listener: CdpMessageListener | CdpDetachListener) => {
+        if (event === 'detach') {
+          detachListeners.delete(listener as CdpDetachListener)
+        } else if (event === 'message') {
+          listeners.delete(listener as CdpMessageListener)
+        }
+      }) as CdpDebuggerLike['off'],
       async sendCommand(method, params, sessionId) {
         commands.push({ method, params, sessionId })
         if (failLocaleOnChild && sessionId && method === 'Emulation.setLocaleOverride') {
@@ -1027,6 +1040,18 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(res.applied).toBe(true)
     expect(res.scriptIdentifier).toBe('script-1')
     expect(listeners.size).toBe(1)
+    expect(detachListeners.size).toBe(1)
+    expect(
+      commands.some(
+        (c) =>
+          c.method === 'Emulation.setDeviceMetricsOverride' &&
+          c.params?.width === 0 &&
+          c.params?.height === 0 &&
+          c.params?.deviceScaleFactor === macFp.screen.devicePixelRatio &&
+          c.params?.screenWidth === macFp.screen.width &&
+          c.params?.screenHeight === macFp.screen.height
+      )
+    ).toBe(true)
     expect(
       commands.some(
         (c) =>
@@ -1064,7 +1089,8 @@ describe('hardened CDP fingerprint init script execution', () => {
         (c) =>
           c.method === 'Runtime.evaluate' &&
           typeof c.params?.expression === 'string' &&
-          c.params.expression.includes('museisle.cdp.worker.fp.v1')
+          c.params.expression.includes('OffscreenCanvasRenderingContext2D') &&
+          !c.params.expression.toLowerCase().includes('museisle')
       )
     ).toBe(true)
     expect(workerCmds.some((c) => c.method === 'Runtime.runIfWaitingForDebugger')).toBe(true)
@@ -1075,6 +1101,7 @@ describe('hardened CDP fingerprint init script execution', () => {
     const res2 = await applyFingerprintViaCdp({ debugger: dbg }, updatedFp)
     expect(res2.scriptIdentifier).toBe('script-2')
     expect(listeners.size).toBe(1)
+    expect(detachListeners.size).toBe(1)
     expect(
       commands.some(
         (c) =>
@@ -1104,6 +1131,19 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(oopifCmds.some((c) => c.method === 'Target.setAutoAttach')).toBe(true)
     expect(oopifCmds.some((c) => c.method === 'Runtime.runIfWaitingForDebugger')).toBe(true)
     expect(oopifCmds.some((c) => c.method === 'Runtime.enable')).toBe(false)
+
+    // External detach (e.g. DevTools or renderer swap) clears registries so a subsequent re-apply starts clean.
+    attached = false
+    for (const dl of Array.from(detachListeners)) {
+      dl({}, 'replaced_with_devtools')
+    }
+    expect(listeners.size).toBe(0)
+    expect(detachListeners.size).toBe(0)
+    const res3 = await applyFingerprintViaCdp({ debugger: dbg }, updatedFp)
+    expect(res3.applied).toBe(true)
+    expect(attached).toBe(true)
+    expect(listeners.size).toBe(1)
+    expect(detachListeners.size).toBe(1)
 
     // Default-deny session permissions: geolocation, media, clipboard-read, notifications, etc. MUST be denied.
     let checkHandler: ((wc: unknown, perm: string, origin: string) => boolean) | null = null
@@ -1207,9 +1247,13 @@ describe('hardened CDP fingerprint init script execution', () => {
     await new Promise((r) => setTimeout(r, 10))
     expect(openedExternals).toEqual(['https://external.example.com/approved'])
 
-    // OAuth popups created via did-create-window must inherit disable_non_proxied_udp WebRTC policy.
+    // OAuth popups created via did-create-window must inherit disable_non_proxied_udp, use dynamic
+    // getFingerprint(), and re-apply CDP overrides on devtools-closed.
     const parentEvents = new Map<string, (...args: unknown[]) => void>()
+    const popupEvents = new Map<string, (...args: unknown[]) => void>()
     const popupWebrtcPolicies: string[] = []
+    const popupCdpTimezones: string[] = []
+    let activePopupFp = macFp
     attachOAuthPopupGuard(
       {
         debugger: dbg,
@@ -1218,27 +1262,337 @@ describe('hardened CDP fingerprint init script execution', () => {
           parentEvents.set(ev, cb)
         }
       },
-      { partition: 'persist:test', fingerprint: macFp }
+      {
+        partition: 'persist:test',
+        fingerprint: macFp,
+        getFingerprint: () => activePopupFp
+      }
     )
+    activePopupFp = updatedFp
     parentEvents.get('did-create-window')?.({
       webContents: {
         debugger: {
           isAttached: () => true,
           attach: () => undefined,
           detach: () => undefined,
-          sendCommand: async () => ({})
+          sendCommand: async (method: string, params?: Record<string, unknown>) => {
+            if (method === 'Emulation.setTimezoneOverride' && typeof params?.timezoneId === 'string') {
+              popupCdpTimezones.push(params.timezoneId)
+            }
+            return {}
+          }
         },
         setWindowOpenHandler: () => undefined,
-        on: () => undefined,
+        on: (ev: string, cb: (...args: unknown[]) => void) => {
+          popupEvents.set(ev, cb)
+        },
         setWebRTCIPHandlingPolicy: (p: string) => {
           popupWebrtcPolicies.push(p)
         }
       }
     })
+    await new Promise((r) => setTimeout(r, 15))
     expect(popupWebrtcPolicies).toEqual(['disable_non_proxied_udp'])
+    expect(popupCdpTimezones).toEqual(['America/New_York'])
 
-    // Detach removes the message listener cleanly.
+    // Closing DevTools on the popup re-applies the latest fingerprint via CDP.
+    activePopupFp = { ...updatedFp, timezone: 'Europe/London' }
+    popupEvents.get('devtools-closed')?.()
+    await new Promise((r) => setTimeout(r, 15))
+    expect(popupCdpTimezones).toEqual(['America/New_York', 'Europe/London'])
+
+    // Detach removes both message and detach listeners cleanly.
     detachFingerprintDebugger({ debugger: dbg })
     expect(listeners.size).toBe(0)
+    expect(detachListeners.size).toBe(0)
+  })
+
+  it('leaves zero global symbols, aligns Chromium 156 GREASE & legacy Chrome UA migration, clamps window geometry, perturbs OffscreenCanvas 2D, and filters cross-OS SpeechSynthesis voices', async () => {
+    const macFp = createDeterministicFingerprint('audit-fix-mac', { regionCode: 'JP' }, {
+      deviceOs: 'macos'
+    })
+    const macFpOther = createDeterministicFingerprint('audit-fix-mac-other', { regionCode: 'JP' }, {
+      deviceOs: 'macos'
+    })
+    const winFp = createDeterministicFingerprint('audit-fix-win', { regionCode: 'US' }, {
+      deviceOs: 'windows'
+    })
+
+    // 1. Zero global symbols and zero "museisle" marker string in both init script & worker prelude.
+    const initScript = buildFingerprintInitScript(macFp)
+    const workerPrelude = buildWorkerFingerprintPrelude(macFp)
+    expect(initScript.toLowerCase()).not.toContain('museisle')
+    expect(workerPrelude.toLowerCase()).not.toContain('museisle')
+
+    // 2. Chromium 156 GREASE brand & idempotent legacy Chrome 134/135 migration.
+    expect(macFp.userAgentMetadata.brands[0]).toEqual({
+      brand: 'Not:A-Brand',
+      version: DEFAULT_CHROME_GREASE_VERSION
+    })
+    expect(macFp.userAgentMetadata.fullVersionList?.[0]).toEqual({
+      brand: 'Not:A-Brand',
+      version: DEFAULT_CHROME_GREASE_FULL_VERSION
+    })
+
+    const legacyChrome134: FingerprintProfile = {
+      ...winFp,
+      profileSeed: 'legacy-134-seed',
+      userAgent:
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.6998.166 Safari/537.36',
+      userAgentMetadata: {
+        ...winFp.userAgentMetadata,
+        brands: [
+          { brand: 'Chromium', version: '134' },
+          { brand: 'Google Chrome', version: '134' },
+          { brand: 'Not:A-Brand', version: '24' }
+        ],
+        fullVersionList: [
+          { brand: 'Chromium', version: '134.0.6998.166' },
+          { brand: 'Google Chrome', version: '134.0.6998.166' },
+          { brand: 'Not:A-Brand', version: '24.0.0.0' }
+        ],
+        fullVersion: '134.0.6998.166'
+      }
+    }
+    const synced = syncFingerprintChromeVersion(legacyChrome134)
+    expect(synced.changed).toBe(true)
+    expect(synced.fingerprint.userAgent).toContain('Chrome/156.0.8078.')
+    expect(synced.fingerprint.userAgent).toContain('Windows NT 10.0; Win64; x64')
+    expect(synced.fingerprint.userAgentMetadata.brands[0]).toEqual({ brand: 'Not:A-Brand', version: '8' })
+    expect(synced.fingerprint.userAgentMetadata.fullVersionList?.[0]).toEqual({
+      brand: 'Not:A-Brand',
+      version: '8.0.0.0'
+    })
+    // OS, seed, screen, WebGL, geo remain 100% preserved.
+    expect(synced.fingerprint.profileSeed).toBe(legacyChrome134.profileSeed)
+    expect(synced.fingerprint.deviceOs).toBe(legacyChrome134.deviceOs)
+    expect(synced.fingerprint.webgl).toEqual(legacyChrome134.webgl)
+    expect(synced.fingerprint.screen).toEqual(legacyChrome134.screen)
+    expect(synced.fingerprint.timezone).toBe(legacyChrome134.timezone)
+    expect(syncFingerprintChromeVersion(synced.fingerprint).changed).toBe(false)
+
+    // Non-Chrome custom UAs must not be touched.
+    const customNonChrome = { ...winFp, userAgent: 'Mozilla/5.0 Firefox/135.0' }
+    expect(syncFingerprintChromeVersion(customNonChrome).changed).toBe(false)
+
+    // Store-level startup migration persists atomically and is idempotent.
+    const dir = makeTempDir()
+    const legacyAccount: MuseAccount = {
+      id: 'acc-legacy-134',
+      name: 'Legacy 134',
+      roleNote: '',
+      visibility: 'team',
+      pinned: false,
+      proxySlotId: null,
+      strictProxyOnly: true,
+      fingerprint: legacyChrome134,
+      health: 'active',
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000
+    }
+    writeFileSync(join(dir, 'accounts.json'), JSON.stringify([legacyAccount], null, 2))
+    const store = new AppStore(dir)
+    expect(await store.migrateStaleChromeVersions()).toBe(1)
+    expect(await store.migrateStaleChromeVersions()).toBe(0)
+    const afterMig = store.getAccount('acc-legacy-134')!
+    expect(afterMig.fingerprint.userAgent).toContain('Chrome/156.0.8078.')
+    expect(afterMig.fingerprint.userAgentMetadata.brands[0]).toEqual({
+      brand: 'Not:A-Brand',
+      version: '8'
+    })
+
+    // 3. Window geometry clamping, OffscreenCanvas 2D perturbation (main + Worker),
+    //    SpeechSynthesis cross-OS filtering, and zero global symbols in mock realm.
+    const makePixelGrid = (w: number, h: number) => {
+      const data = new Uint8ClampedArray(w * h * 4)
+      for (let y = 4; y < 20; y += 1) {
+        for (let x = 4; x < 20; x += 1) {
+          const i = (y * w + x) * 4
+          data[i] = 100
+          data[i + 1] = 140
+          data[i + 2] = 180
+          data[i + 3] = 255
+        }
+      }
+      return data
+    }
+
+    function runAuditRealm(profile: FingerprintProfile) {
+      class MockScreen {}
+      class MockOffscreenCtx2D {
+        private pixels: Uint8ClampedArray
+        constructor(public canvas: MockOffscreenCanvas) {
+          this.pixels = makePixelGrid(canvas.width, canvas.height)
+        }
+        drawImage(src: MockOffscreenCanvas) {
+          this.pixels = new Uint8ClampedArray(src._ctx.pixels)
+        }
+        getImageData(_x: number, _y: number, _w: number, _h: number) {
+          return { data: new Uint8ClampedArray(this.pixels) }
+        }
+        putImageData(img: { data: Uint8ClampedArray }) {
+          this.pixels = new Uint8ClampedArray(img.data)
+        }
+        _rawPixels() {
+          return this.pixels
+        }
+      }
+      class MockOffscreenCanvas {
+        _ctx: MockOffscreenCtx2D
+        constructor(
+          public width: number,
+          public height: number
+        ) {
+          this._ctx = new MockOffscreenCtx2D(this)
+        }
+        getContext(type: string) {
+          return type === '2d' ? this._ctx : null
+        }
+        async convertToBlob() {
+          return { bytes: new Uint8Array(this._ctx._rawPixels()) }
+        }
+      }
+      class MockSpeechSynthesis {
+        getVoices() {
+          return [
+            { name: 'Samantha', voiceURI: 'com.apple.voice.compact.en-US.Samantha', lang: 'en-US' },
+            { name: 'Tingting', voiceURI: 'com.apple.voice.compact.zh-CN.Tingting', lang: 'zh-CN' },
+            { name: 'Microsoft Zira - English (United States)', voiceURI: 'Microsoft Zira', lang: 'en-US' },
+            { name: 'Google US English', voiceURI: 'Google US English', lang: 'en-US' }
+          ]
+        }
+      }
+
+      const sandbox: Record<string, unknown> = {
+        Screen: MockScreen,
+        CanvasRenderingContext2D: MockOffscreenCtx2D,
+        OffscreenCanvasRenderingContext2D: MockOffscreenCtx2D,
+        OffscreenCanvas: MockOffscreenCanvas,
+        SpeechSynthesis: MockSpeechSynthesis,
+        Uint8ClampedArray,
+        Uint8Array
+      }
+      // Simulate host BrowserWindow larger than spoofed 13" screen (outerHeight=1200 > 956)
+      Object.defineProperties(sandbox, {
+        innerWidth: { get: () => 1200, configurable: true, enumerable: true },
+        innerHeight: { get: () => 800, configurable: true, enumerable: true },
+        outerWidth: { get: () => 1800, set: () => undefined, configurable: true, enumerable: true },
+        outerHeight: { get: () => 1200, set: () => undefined, configurable: true, enumerable: true },
+        screenX: { get: () => 900, set: () => undefined, configurable: true, enumerable: true },
+        screenLeft: { get: () => 900, set: () => undefined, configurable: true, enumerable: true },
+        screenY: { get: () => 500, set: () => undefined, configurable: true, enumerable: true },
+        screenTop: { get: () => 500, set: () => undefined, configurable: true, enumerable: true },
+        devicePixelRatio: { get: () => 1, set: () => undefined, configurable: true, enumerable: true }
+      })
+      sandbox.window = sandbox
+      sandbox.globalThis = sandbox
+      sandbox.screen = new MockScreen()
+      sandbox.speechSynthesis = new MockSpeechSynthesis()
+
+      const ctx = vm.createContext(sandbox)
+      vm.runInContext(buildFingerprintInitScript(profile), ctx)
+
+      return {
+        sandbox,
+        makeOffscreen: () => new MockOffscreenCanvas(32, 32),
+        speech: sandbox.speechSynthesis as MockSpeechSynthesis,
+        evalInRealm: (code: string) => vm.runInContext(code, ctx)
+      }
+    }
+
+    const macRealm = runAuditRealm(macFp)
+    const macRealmOther = runAuditRealm(macFpOther)
+    const winRealm = runAuditRealm(winFp)
+
+    // Zero own symbols on window!
+    expect(Object.getOwnPropertySymbols(macRealm.sandbox)).toEqual([])
+    expect(macRealm.evalInRealm('Object.getOwnPropertySymbols(window)')).toEqual([])
+
+    // Window geometry clamped cleanly inside spoofed screen and >= innerWidth/innerHeight!
+    const effScreen = resolveEffectiveScreenMetrics(macFp)
+    expect(macRealm.sandbox.outerWidth).toBeGreaterThanOrEqual(1200)
+    expect(macRealm.sandbox.outerWidth).toBeLessThanOrEqual(effScreen.availWidth)
+    expect(macRealm.sandbox.outerHeight).toBeGreaterThanOrEqual(800)
+    expect(macRealm.sandbox.outerHeight).toBeLessThanOrEqual(effScreen.availHeight)
+    expect(macRealm.sandbox.screenX).toBeGreaterThanOrEqual(effScreen.availLeft)
+    expect(
+      (macRealm.sandbox.screenX as number) + (macRealm.sandbox.outerWidth as number)
+    ).toBeLessThanOrEqual(effScreen.availLeft + effScreen.availWidth)
+    expect(macRealm.sandbox.screenY).toBeGreaterThanOrEqual(effScreen.availTop)
+    expect(
+      (macRealm.sandbox.screenY as number) + (macRealm.sandbox.outerHeight as number)
+    ).toBeLessThanOrEqual(effScreen.availTop + effScreen.availHeight)
+    expect(macRealm.sandbox.devicePixelRatio).toBe(effScreen.devicePixelRatio)
+
+    // OffscreenCanvas 2D getImageData & convertToBlob are deterministic, idempotent, and account-distinct.
+    const offA = macRealm.makeOffscreen()
+    const offB = macRealmOther.makeOffscreen()
+    const offPixelsA = offA.getContext('2d')!.getImageData(0, 0, 32, 32).data
+    const offPixelsB = offB.getContext('2d')!.getImageData(0, 0, 32, 32).data
+    expect(Buffer.from(offPixelsA).equals(Buffer.from(offPixelsB))).toBe(false)
+    const blobOffA = await offA.convertToBlob()
+    const blobOffB = await offB.convertToBlob()
+    expect(Buffer.from(blobOffA.bytes).equals(Buffer.from(blobOffB.bytes))).toBe(false)
+    expect(macRealm.evalInRealm('OffscreenCanvasRenderingContext2D.prototype.getImageData.length')).toBe(4)
+    expect(macRealm.evalInRealm('OffscreenCanvas.prototype.convertToBlob.length')).toBe(0)
+
+    // 50 repeated OffscreenCanvas read/write cycles must never drift by more than 1.
+    const offEdit = macRealm.makeOffscreen()
+    const offEditCtx = offEdit.getContext('2d')!
+    const origOff = new Uint8ClampedArray(offEditCtx._rawPixels())
+    for (let i = 0; i < 50; i += 1) {
+      offEditCtx.putImageData(offEditCtx.getImageData(0, 0, 32, 32))
+    }
+    const finalOff = offEditCtx._rawPixels()
+    let maxOffDrift = 0
+    for (let i = 0; i < origOff.length; i += 1) {
+      maxOffDrift = Math.max(maxOffDrift, Math.abs(finalOff[i]! - origOff[i]!))
+    }
+    expect(maxOffDrift).toBeLessThanOrEqual(1)
+
+    // Worker prelude OffscreenCanvas produces identical pixels to main-thread OffscreenCanvas and leaves zero global symbols!
+    class WorkerOffscreenCtx2D {
+      private pixels = makePixelGrid(32, 32)
+      getImageData(_x: number, _y: number, _w: number, _h: number) {
+        return { data: new Uint8ClampedArray(this.pixels) }
+      }
+    }
+    const wSandbox: Record<string, unknown> = {
+      OffscreenCanvasRenderingContext2D: WorkerOffscreenCtx2D,
+      Uint8ClampedArray
+    }
+    wSandbox.globalThis = wSandbox
+    const wCtx = vm.createContext(wSandbox)
+    vm.runInContext(workerPrelude, wCtx)
+    expect(Object.getOwnPropertySymbols(wSandbox)).toEqual([])
+    const workerOffPixels = new WorkerOffscreenCtx2D().getImageData(0, 0, 32, 32).data
+    expect(Buffer.from(workerOffPixels).equals(Buffer.from(offPixelsA))).toBe(true)
+
+    // High-bit 32-bit unsigned noiseSeed (>= 0x80000000) must still perturb RGB channels (not negative alpha index!).
+    const highBitFp = { ...macFp, noiseSeed: 0xfffffffd }
+    const highBitRealm = runAuditRealm(highBitFp)
+    const highBitPixels = highBitRealm.makeOffscreen().getContext('2d')!.getImageData(0, 0, 32, 32).data
+    let highBitRgbDiffs = 0
+    for (let i = 0; i < highBitPixels.length; i += 4) {
+      if (highBitPixels[i + 3] === 255) {
+        if (highBitPixels[i] !== 100 || highBitPixels[i + 1] !== 140 || highBitPixels[i + 2] !== 180) {
+          highBitRgbDiffs += 1
+        }
+      }
+    }
+    expect(highBitRgbDiffs).toBeGreaterThanOrEqual(1)
+
+    // SpeechSynthesis voice filtering: Windows profile hides macOS voices; macOS profile hides Microsoft voices.
+    const winVoices = winRealm.speech.getVoices().map((v) => v.name)
+    expect(winVoices).not.toContain('Samantha')
+    expect(winVoices).not.toContain('Tingting')
+    expect(winVoices).toContain('Microsoft Zira - English (United States)')
+    expect(winVoices).toContain('Google US English')
+
+    const macVoices = macRealm.speech.getVoices().map((v) => v.name)
+    expect(macVoices).toContain('Samantha')
+    expect(macVoices).toContain('Tingting')
+    expect(macVoices).toContain('Google US English')
+    expect(macVoices).not.toContain('Microsoft Zira - English (United States)')
   })
 })

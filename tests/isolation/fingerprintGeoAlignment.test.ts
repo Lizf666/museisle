@@ -147,7 +147,8 @@ describe('Fingerprint APAC defaults, auto-follow proxy, and locked region mode',
     expect(fp.acceptLanguage).toContain('en-SG')
 
     const notABrand = fp.userAgentMetadata.fullVersionList?.find((b) => b.brand === 'Not:A-Brand')
-    expect(notABrand?.version).toBe(['24', '0', '0', '0'].join('.'))
+    expect(notABrand?.version).toBe('8.0.0.0')
+    expect(fp.userAgentMetadata.brands[0]).toEqual({ brand: 'Not:A-Brand', version: '8' })
   })
 
   it('auto-aligns fingerprint to proxy country on create, proxy switch, and egress verification', async () => {

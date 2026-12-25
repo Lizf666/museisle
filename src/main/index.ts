@@ -175,6 +175,7 @@ async function bootstrap(): Promise<void> {
     safeStorage
   })
   const appStore = new AppStore(userDataDir)
+  await appStore.migrateStaleChromeVersions().catch(() => 0)
   const initialSettings = appStore.getSettings()
   syncNativeWindowTheme(initialSettings.theme)
   const memoryStore = new MemoryStore(userDataDir)
