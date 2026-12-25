@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import vm from 'node:vm'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  CHROME_134_VERSIONS,
+  CHROME_DESKTOP_VERSIONS,
+  DEFAULT_CHROME_MAJOR,
   MACOS_DEVICE_PRESETS,
   WINDOWS_DEVICE_PRESETS,
   clampRealChromeDeviceMemory,
@@ -49,10 +50,11 @@ afterEach(() => {
 })
 
 describe('coherent macOS & Windows device profile library', () => {
-  it('contains distinct, internally coherent macOS (20) and Windows (16) presets aligned with Chrome 134', () => {
+  it('contains distinct, internally coherent macOS (20) and Windows (16) presets aligned with Electron Chromium', () => {
     expect(MACOS_DEVICE_PRESETS.length).toBeGreaterThanOrEqual(18)
     expect(WINDOWS_DEVICE_PRESETS.length).toBeGreaterThanOrEqual(16)
-    expect(CHROME_134_VERSIONS.every((v) => v.startsWith('134.0.6998.'))).toBe(true)
+    expect(DEFAULT_CHROME_MAJOR).toBe('156')
+    expect(CHROME_DESKTOP_VERSIONS.every((v) => v.startsWith('156.0.8078.'))).toBe(true)
 
     const allIds = new Set<string>()
     for (const p of MACOS_DEVICE_PRESETS) {
@@ -90,7 +92,7 @@ describe('coherent macOS & Windows device profile library', () => {
     })
     expect(macFp.deviceOs).toBe('macos')
     expect(macFp.userAgent).toContain('Macintosh; Intel Mac OS X 10_15_7')
-    expect(macFp.userAgent).toContain('Chrome/134.0.6998.')
+    expect(macFp.userAgent).toContain('Chrome/156.0.8078.')
     expect(macFp.userAgentMetadata.platform).toBe('macOS')
     expect(macFp.userAgentMetadata.architecture).toBe('arm')
     expect(macFp.webgl?.vendor).toBe('Google Inc. (Apple)')
@@ -101,7 +103,7 @@ describe('coherent macOS & Windows device profile library', () => {
     })
     expect(winFp.deviceOs).toBe('windows')
     expect(winFp.userAgent).toContain('Windows NT 10.0; Win64; x64')
-    expect(winFp.userAgent).toContain('Chrome/134.0.6998.')
+    expect(winFp.userAgent).toContain('Chrome/156.0.8078.')
     expect(winFp.userAgentMetadata.platform).toBe('Windows')
     expect(winFp.userAgentMetadata.architecture).toBe('x86')
     expect(winFp.webgl?.renderer).toContain('Direct3D11')

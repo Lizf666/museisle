@@ -2,7 +2,7 @@
  * Coherent, realistic macOS & Windows device profile library for per-account fingerprint isolation.
  *
  * Design principles:
- * - Aligns Chrome major version with Electron 35's real Chromium 134 engine (`134.0.6998.x`)
+ * - Aligns Chrome major version with Electron 45's real Chromium 156 engine (`156.0.8078.x`)
  *   so TLS JA3/JA4, HTTP/2 SETTINGS, and Web API surface match the claimed User-Agent & Client Hints.
  * - Guarantees internal consistency across UA, Client Hints (`platform`, `platformVersion`,
  *   `architecture`, `bitness`), `hardwareConcurrency`, `deviceMemory` (Chrome cap <= 8 GB),
@@ -46,21 +46,21 @@ export interface DevicePreset {
 }
 
 /**
- * Genuine Chrome 134 desktop stable builds matching Electron 35's Chromium 134 engine.
+ * Chrome 156 desktop stable builds matching Electron 45's Chromium 156 engine (`156.0.8078.x`).
  */
-export const CHROME_134_VERSIONS = [
-  '134.0.6998.35',
-  '134.0.6998.88',
-  '134.0.6998.118',
-  '134.0.6998.135',
-  '134.0.6998.166',
-  '134.0.6998.177',
-  '134.0.6998.205',
-  '134.0.6998.208'
+export const CHROME_DESKTOP_VERSIONS = [
+  '156.0.8078.45',
+  '156.0.8078.79',
+  '156.0.8078.108',
+  '156.0.8078.132',
+  '156.0.8078.159',
+  '156.0.8078.176',
+  '156.0.8078.194',
+  '156.0.8078.211'
 ] as const
 
-export const DEFAULT_CHROME_VERSION = '134.0.6998.166'
-export const DEFAULT_CHROME_MAJOR = '134'
+export const DEFAULT_CHROME_VERSION = '156.0.8078.159'
+export const DEFAULT_CHROME_MAJOR = '156'
 
 function makeMacPreset(input: {
   id: string
@@ -702,7 +702,7 @@ export interface FingerprintWebgpuInfo {
 }
 
 /**
- * Derive privacy-normalized Chrome 134 / Dawn `GPUAdapterInfo` fields matching the account's
+ * Derive privacy-normalized Chrome 156 / Dawn `GPUAdapterInfo` fields matching the account's
  * effective OS & WebGL GPU so a Windows profile on macOS never leaks `vendor: "apple"`.
  */
 export function resolveEffectiveWebgpuInfo(fp: FingerprintProfile): FingerprintWebgpuInfo {

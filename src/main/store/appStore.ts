@@ -13,7 +13,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import {
-  CHROME_134_VERSIONS,
+  CHROME_DESKTOP_VERSIONS,
   inferDeviceOsFromFingerprint,
   pickDevicePreset,
   resolveTargetDeviceOs
@@ -144,7 +144,7 @@ export function createDeterministicFingerprint(
     hostPlatform
   )
   const preset = pickDevicePreset(profileSeed, targetOs, options?.usedPresetCounts)
-  const version = CHROME_134_VERSIONS[digest[0]! % CHROME_134_VERSIONS.length]!
+  const version = CHROME_DESKTOP_VERSIONS[digest[0]! % CHROME_DESKTOP_VERSIONS.length]!
   const major = version.split('.')[0]!
   const noiseSeed = digest.readUInt32BE(4)
   const geoMode: FingerprintGeoMode = overrides?.geoMode ?? 'auto_proxy'

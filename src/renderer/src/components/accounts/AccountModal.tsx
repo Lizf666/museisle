@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import {
   clampRealChromeDeviceMemory,
+  DEFAULT_CHROME_MAJOR,
   formatShortWebglRenderer,
   inferDeviceOsFromFingerprint,
   MACOS_DEVICE_PRESETS,
@@ -931,7 +932,7 @@ export function AccountModal() {
                   </>
                 ) : (
                   <div className="col-span-2 font-sans text-[11px] leading-4 text-ink-muted">
-                    创建时自动冻结 Profile Seed、Chrome 134 UA、WebGL 显卡、屏幕参数与 Canvas/Audio 微扰，时区与语言按上方地区策略生效。
+                    创建时自动冻结 Profile Seed、Chrome {DEFAULT_CHROME_MAJOR} UA、WebGL 显卡、屏幕参数与 Canvas/Audio 微扰，时区与语言按上方地区策略生效。
                   </div>
                 )}
               </div>
