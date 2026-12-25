@@ -560,52 +560,111 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
       return out;
     };
 
-    const makeVirtualDevice = (spec) => {
-      const proto =
-        (spec.kind === 'audioinput' || spec.kind === 'videoinput') &&
-        typeof InputDeviceInfo !== 'undefined' &&
-        InputDeviceInfo.prototype
-          ? InputDeviceInfo.prototype
-          : typeof MediaDeviceInfo !== 'undefined' && MediaDeviceInfo.prototype
-            ? MediaDeviceInfo.prototype
-            : Object.prototype;
-      const dev = Object.create(proto);
-      const defineReadonly = (k, v) => {
-        Object.defineProperty(dev, k, {
-          value: v,
-          writable: false,
+    const virtualDeviceData = new WeakMap();
+    const hasMediaDeviceProto =
+      typeof MediaDeviceInfo !== 'undefined' && Boolean(MediaDeviceInfo.prototype);
+
+    if (hasMediaDeviceProto) {
+      const patchDeviceGetter = (prop) => {
+        try {
+          const origDesc = Object.getOwnPropertyDescriptor(MediaDeviceInfo.prototype, prop);
+          const origGet = origDesc && typeof origDesc.get === 'function' ? origDesc.get : null;
+          const getter = function () {
+            const virtual = virtualDeviceData.get(this);
+            if (virtual) return virtual[prop];
+            if (origGet) return origGet.call(this);
+            throw new TypeError('Illegal invocation');
+          };
+          try {
+            Object.defineProperty(getter, 'name', { value: 'get ' + prop, configurable: true });
+          } catch {}
+          markNative(getter, 'get ' + prop);
+          Object.defineProperty(MediaDeviceInfo.prototype, prop, {
+            get: getter,
+            configurable: true,
+            enumerable: true
+          });
+        } catch {}
+      };
+      patchDeviceGetter('deviceId');
+      patchDeviceGetter('kind');
+      patchDeviceGetter('label');
+      patchDeviceGetter('groupId');
+
+      const origToJSON =
+        typeof MediaDeviceInfo.prototype.toJSON === 'function'
+          ? MediaDeviceInfo.prototype.toJSON
+          : null;
+      try {
+        Object.defineProperty(MediaDeviceInfo.prototype, 'toJSON', {
+          value: markNative(function toJSON() {
+            const virtual = virtualDeviceData.get(this);
+            if (virtual) {
+              return {
+                deviceId: virtual.deviceId,
+                kind: virtual.kind,
+                label: virtual.label,
+                groupId: virtual.groupId
+              };
+            }
+            if (origToJSON) return origToJSON.apply(this, arguments);
+            throw new TypeError('Illegal invocation');
+          }, 'toJSON'),
+          writable: true,
           enumerable: true,
           configurable: true
         });
-      };
-      defineReadonly('deviceId', spec.deviceId);
-      defineReadonly('kind', spec.kind);
-      defineReadonly('label', spec.label);
-      defineReadonly('groupId', spec.groupId);
-      Object.defineProperty(dev, 'toJSON', {
-        value: markNative(function toJSON() {
+      } catch {}
+
+      if (typeof InputDeviceInfo !== 'undefined' && InputDeviceInfo.prototype) {
+        const origGetCaps =
+          typeof InputDeviceInfo.prototype.getCapabilities === 'function'
+            ? InputDeviceInfo.prototype.getCapabilities
+            : null;
+        try {
+          Object.defineProperty(InputDeviceInfo.prototype, 'getCapabilities', {
+            value: markNative(function getCapabilities() {
+              const virtual = virtualDeviceData.get(this);
+              if (virtual && (virtual.kind === 'audioinput' || virtual.kind === 'videoinput')) {
+                return {};
+              }
+              if (origGetCaps) return origGetCaps.apply(this, arguments);
+              throw new TypeError('Illegal invocation');
+            }, 'getCapabilities'),
+            writable: true,
+            enumerable: true,
+            configurable: true
+          });
+        } catch {}
+      }
+    }
+
+    const makeVirtualDevice = (spec) => {
+      if (hasMediaDeviceProto) {
+        const proto =
+          (spec.kind === 'audioinput' || spec.kind === 'videoinput') &&
+          typeof InputDeviceInfo !== 'undefined' &&
+          InputDeviceInfo.prototype
+            ? InputDeviceInfo.prototype
+            : MediaDeviceInfo.prototype;
+        const dev = Object.create(proto);
+        virtualDeviceData.set(dev, spec);
+        return dev;
+      }
+      return {
+        deviceId: spec.deviceId,
+        kind: spec.kind,
+        label: spec.label,
+        groupId: spec.groupId,
+        toJSON() {
           return {
             deviceId: spec.deviceId,
             kind: spec.kind,
             label: spec.label,
             groupId: spec.groupId
           };
-        }, 'toJSON'),
-        writable: true,
-        enumerable: false,
-        configurable: true
-      });
-      if (spec.kind === 'audioinput' || spec.kind === 'videoinput') {
-        Object.defineProperty(dev, 'getCapabilities', {
-          value: markNative(function getCapabilities() {
-            return {};
-          }, 'getCapabilities'),
-          writable: true,
-          enumerable: false,
-          configurable: true
-        });
-      }
-      return dev;
+        }
+      };
     };
 
     const audioGroupId = makeHexId('audio-group');
@@ -790,14 +849,30 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
     typeof Blob === 'function'
   ) {
     const blobRegistry = new Map();
-    const MAX_TRACKED_BLOBS = 256;
+    const MAX_TRACKED_BLOBS = 64;
+    const MAX_TRACKED_BLOB_BYTES = 4 * 1024 * 1024;
     const origCreateObjectURL = URL.createObjectURL;
     const origRevokeObjectURL = URL.revokeObjectURL;
     const origWorker = Worker;
 
+    const isCandidateWorkerBlob = (obj) => {
+      if (!obj || typeof obj !== 'object') return false;
+      const isBlob =
+        obj instanceof Blob || Object.prototype.toString.call(obj) === '[object Blob]';
+      if (!isBlob) return false;
+      if (typeof obj.size === 'number' && obj.size > MAX_TRACKED_BLOB_BYTES) return false;
+      const mime = typeof obj.type === 'string' ? obj.type.toLowerCase().trim() : '';
+      if (!mime) return true;
+      return (
+        mime.includes('javascript') ||
+        mime.includes('ecmascript') ||
+        mime.startsWith('text/plain')
+      );
+    };
+
     URL.createObjectURL = markNative(function createObjectURL(obj) {
       const url = origCreateObjectURL.apply(this, arguments);
-      if (typeof url === 'string' && obj instanceof Blob) {
+      if (typeof url === 'string' && isCandidateWorkerBlob(obj)) {
         if (blobRegistry.size >= MAX_TRACKED_BLOBS) {
           const oldestKey = blobRegistry.keys().next().value;
           if (oldestKey !== undefined) blobRegistry.delete(oldestKey);
@@ -911,11 +986,14 @@ const WORKER_OR_FRAME_TARGET_TYPES = new Set([
 
 interface AutoAttachState {
   profile: FingerprintProfile
+  source: string
+  scriptIdentifier?: string
   timeoutMs: number
   listener: CdpMessageListener
 }
 
 const autoAttachRegistry = new WeakMap<CdpDebuggerLike, AutoAttachState>()
+const scriptIdentifierRegistry = new WeakMap<CdpDebuggerLike, string>()
 
 function buildUserAgentOverrideParams(profile: FingerprintProfile): Record<string, unknown> {
   return {
@@ -971,6 +1049,7 @@ async function handleAttachedChildTarget(
   dbg: CdpDebuggerLike,
   childSessionId: string,
   profile: FingerprintProfile,
+  initScriptSource: string,
   targetType: string,
   waitingForDebugger: boolean,
   timeoutMs: number
@@ -979,7 +1058,7 @@ async function handleAttachedChildTarget(
   try {
     if (WORKER_OR_FRAME_TARGET_TYPES.has(targetType)) {
       const uaOverrideParams = buildUserAgentOverrideParams(profile)
-      await Promise.allSettled([
+      const tasks: Promise<unknown>[] = [
         sendCdpCommandWithTimeout(
           dbg,
           'Emulation.setTimezoneOverride',
@@ -1008,7 +1087,30 @@ async function handleAttachedChildTarget(
           childTimeoutMs,
           childSessionId
         )
-      ])
+      ]
+      if (targetType === 'iframe') {
+        tasks.push(
+          sendCdpCommandWithTimeout(
+            dbg,
+            'Page.addScriptToEvaluateOnNewDocument',
+            { source: initScriptSource },
+            childTimeoutMs,
+            childSessionId
+          ),
+          sendCdpCommandWithTimeout(
+            dbg,
+            'Target.setAutoAttach',
+            {
+              autoAttach: true,
+              waitForDebuggerOnStart: true,
+              flatten: true
+            },
+            childTimeoutMs,
+            childSessionId
+          )
+        )
+      }
+      await Promise.allSettled(tasks)
     }
   } finally {
     // Always resume paused child targets; NEVER call Runtime.enable (preserves anti-CDP stealth).
@@ -1077,6 +1179,17 @@ export async function applyFingerprintViaCdp(
       timeoutMs
     )
 
+    const prevScriptId = scriptIdentifierRegistry.get(dbg)
+    if (prevScriptId) {
+      await sendCdpCommandWithTimeout(
+        dbg,
+        'Page.removeScriptToEvaluateOnNewDocument',
+        { identifier: prevScriptId },
+        timeoutMs
+      ).catch(() => undefined)
+      scriptIdentifierRegistry.delete(dbg)
+    }
+
     const source = buildFingerprintInitScript(profile)
     const addRes = (await sendCdpCommandWithTimeout(
       dbg,
@@ -1084,15 +1197,22 @@ export async function applyFingerprintViaCdp(
       { source },
       timeoutMs
     )) as { identifier?: string } | undefined
+    if (addRes?.identifier) {
+      scriptIdentifierRegistry.set(dbg, addRes.identifier)
+    }
 
     if (typeof dbg.on === 'function') {
       const existing = autoAttachRegistry.get(dbg)
       if (existing) {
         existing.profile = profile
+        existing.source = source
+        existing.scriptIdentifier = addRes?.identifier
         existing.timeoutMs = timeoutMs
       } else {
         const state: AutoAttachState = {
           profile,
+          source,
+          scriptIdentifier: addRes?.identifier,
           timeoutMs,
           listener: (_event, method, params) => {
             if (method !== 'Target.attachedToTarget') return
@@ -1105,6 +1225,7 @@ export async function applyFingerprintViaCdp(
               dbg,
               childSessionId,
               state.profile,
+              state.source,
               targetType,
               waitingForDebugger,
               state.timeoutMs
@@ -1151,6 +1272,7 @@ export function detachFingerprintDebugger(host: DebuggerHost): void {
       }
       autoAttachRegistry.delete(host.debugger)
     }
+    scriptIdentifierRegistry.delete(host.debugger)
     if (!host.isDestroyed?.() && host.debugger.isAttached()) {
       host.debugger.detach()
     }

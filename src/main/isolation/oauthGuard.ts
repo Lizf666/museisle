@@ -81,6 +81,7 @@ export interface PopupGuardWebContentsLike extends DebuggerHost {
   ): void
   on(event: string, listener: (...args: unknown[]) => void): void
   setUserAgent?(userAgent: string): void
+  setWebRTCIPHandlingPolicy?(policy: string): void
 }
 
 export interface OAuthPopupGuardOptions {
@@ -126,6 +127,7 @@ export function isLoopbackHostUrl(rawUrl: string): boolean {
   if (!host) return false
   if (host === 'localhost' || host.endsWith('.localhost')) return true
   if (host === '0.0.0.0' || host === '::' || host === '::1') return true
+  if (host === '::ffff:0:0' || host === '::ffff:0.0.0.0') return true
   if (
     /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(
       host
@@ -259,6 +261,7 @@ export function isConfinedAuthOrMuseUrl(rawUrl: string): boolean {
 }
 
 export function isSafeExternalHttpUrl(rawUrl: string): boolean {
+  if (isLoopbackHostUrl(rawUrl)) return false
   try {
     const parsed = new URL(rawUrl)
     return parsed.protocol === 'https:' || parsed.protocol === 'http:'
@@ -419,6 +422,7 @@ export function attachOAuthPopupGuard(
     if (!childContents) return
 
     childContents.setUserAgent?.(ua)
+    childContents.setWebRTCIPHandlingPolicy?.('disable_non_proxied_udp')
     attachOAuthPopupGuard(childContents, options)
     void applyFingerprintViaCdp(childContents, options.fingerprint)
   })

@@ -22,8 +22,11 @@ import {
   type CdpMessageListener
 } from '../../src/main/isolation/fingerprintProfile'
 import {
+  attachOAuthPopupGuard,
+  evaluatePopupOpenRequest,
   installSessionHeaderGuard,
   isLoopbackHostUrl,
+  isSafeExternalHttpUrl,
   shouldBlockLoopbackProbe,
   type BeforeRequestDetailsLike
 } from '../../src/main/isolation/oauthGuard'
@@ -841,12 +844,25 @@ describe('hardened CDP fingerprint init script execution', () => {
     )
 
     // 2. MediaDevices hides 5 host devices -> 3 clean baseline devices pre-permission;
-    //    post-permission hides OBS/BlackHole -> deterministic OS-coherent virtual devices.
+    //    post-permission hides OBS/BlackHole -> deterministic OS-coherent virtual devices,
+    //    with ZERO own properties (WeakMap-backed MediaDeviceInfo.prototype getters).
     const preDevices = await macRealmA.mediaDevices.enumerateDevices()
     expect(preDevices).toHaveLength(3)
     expect(preDevices.map((d) => d.kind)).toEqual(['audioinput', 'videoinput', 'audiooutput'])
     expect(preDevices.every((d) => d instanceof macRealmA.MockMediaDeviceInfo)).toBe(true)
     expect(preDevices.every((d) => d.deviceId === '' && d.label === '' && d.groupId === '')).toBe(true)
+    expect(preDevices.every((d) => Object.keys(d).length === 0)).toBe(true)
+    expect(preDevices.every((d) => Object.getOwnPropertyNames(d).length === 0)).toBe(true)
+    expect(
+      macRealmA.evalInRealm(`(() => {
+        try {
+          Object.getOwnPropertyDescriptor(MediaDeviceInfo.prototype, 'deviceId').get.call({});
+          return false;
+        } catch (e) {
+          return e instanceof TypeError;
+        }
+      })()`)
+    ).toBe(true)
 
     const macPostA = await macPermRealmA.mediaDevices.enumerateDevices()
     const macPostB = await macPermRealmB.mediaDevices.enumerateDevices()
@@ -909,24 +925,30 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(macRealmA.evalInRealm('AnalyserNode.prototype.getByteFrequencyData.length')).toBe(1)
     expect(macRealmA.evalInRealm('AnalyserNode.prototype.getFloatTimeDomainData.length')).toBe(1)
 
-    // 5. Safe blob: Worker prelude wraps tracked blob: Workers and leaves HTTP Workers untouched.
+    // 5. Safe blob: Worker prelude wraps tracked JS blob: Workers, skips media Blobs, and leaves HTTP Workers untouched.
     const workerChecks = winPermRealm.evalInRealm(`(() => {
       const b = new Blob(['globalThis.__userRan = true;'], { type: 'application/javascript' });
       const blobUrl = URL.createObjectURL(b);
+      const imgBlob = new Blob(['PNGDATA'], { type: 'image/png' });
+      const imgBlobUrl = URL.createObjectURL(imgBlob);
       const w1 = new Worker(blobUrl, { type: 'module' });
       const w2 = new Worker('https://muse.ai/worker.js');
+      const w3 = new Worker(imgBlobUrl);
       return {
-        isWorkerInstance: w1 instanceof Worker && w2 instanceof Worker,
+        isWorkerInstance: w1 instanceof Worker && w2 instanceof Worker && w3 instanceof Worker,
         workerLen: Worker.length,
-        workerStr: Worker.toString()
+        workerStr: Worker.toString(),
+        imgBlobUrl
       };
-    })()`) as { isWorkerInstance: boolean; workerLen: number; workerStr: string }
+    })()`) as { isWorkerInstance: boolean; workerLen: number; workerStr: string; imgBlobUrl: string }
     expect(workerChecks.isWorkerInstance).toBe(true)
     expect(workerChecks.workerLen).toBe(1)
     expect(workerChecks.workerStr).toBe('function Worker() { [native code] }')
-    expect(winPermRealm.spawnedWorkers).toHaveLength(2)
+    expect(winPermRealm.spawnedWorkers).toHaveLength(3)
     expect(winPermRealm.spawnedWorkers[0]!.options).toEqual({ type: 'module' })
     expect(winPermRealm.spawnedWorkers[1]!.url).toBe('https://muse.ai/worker.js')
+    // Non-JS image/png Blob must NOT be retained or wrapped by the worker blob registry!
+    expect(winPermRealm.spawnedWorkers[2]!.url).toBe(workerChecks.imgBlobUrl)
 
     // Execute the generated wrapped blob script inside a mock Worker realm to verify its overrides!
     const wrappedWorkerSource = winPermRealm.spawnedWorkers[0]!.blobText!
@@ -957,7 +979,7 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(workerGl.getParameter(37446)).toContain('Direct3D11')
   })
 
-  it('propagates CDP overrides to Workers via Target.setAutoAttach without Runtime.enable and always resumes paused targets', async () => {
+  it('propagates CDP overrides to Workers & OOPIFs via Target.setAutoAttach without Runtime.enable, cleans up prior scripts, and hardens OAuth popups', async () => {
     const macFp = createDeterministicFingerprint('cdp-worker-mac', { regionCode: 'JP' }, {
       deviceOs: 'macos'
     })
@@ -969,6 +991,7 @@ describe('hardened CDP fingerprint init script execution', () => {
     const listeners = new Set<CdpMessageListener>()
     let attached = false
     let failLocaleOnChild = false
+    let scriptCounter = 0
 
     const dbg: CdpDebuggerLike = {
       isAttached: () => attached,
@@ -989,12 +1012,17 @@ describe('hardened CDP fingerprint init script execution', () => {
         if (failLocaleOnChild && sessionId && method === 'Emulation.setLocaleOverride') {
           throw new Error('locale override unsupported on target')
         }
+        if (method === 'Page.addScriptToEvaluateOnNewDocument' && !sessionId) {
+          scriptCounter += 1
+          return { identifier: `script-${scriptCounter}` }
+        }
         return {}
       }
     }
 
     const res = await applyFingerprintViaCdp({ debugger: dbg }, macFp)
     expect(res.applied).toBe(true)
+    expect(res.scriptIdentifier).toBe('script-1')
     expect(listeners.size).toBe(1)
     expect(
       commands.some(
@@ -1027,21 +1055,32 @@ describe('hardened CDP fingerprint init script execution', () => {
     const workerCmds = commands.filter((c) => c.sessionId === 'worker-sess-1')
     expect(workerCmds.some((c) => c.method === 'Emulation.setTimezoneOverride')).toBe(true)
     expect(workerCmds.some((c) => c.method === 'Network.setUserAgentOverride')).toBe(true)
+    expect(workerCmds.some((c) => c.method === 'Emulation.setUserAgentOverride')).toBe(true)
     expect(workerCmds.some((c) => c.method === 'Runtime.runIfWaitingForDebugger')).toBe(true)
     expect(workerCmds.some((c) => c.method === 'Runtime.enable')).toBe(false)
 
-    // Re-applying with an updated geo profile reuses the single listener (no listener leak).
+    // Re-applying with an updated geo profile removes the prior init script and reuses the single listener.
     const updatedFp = { ...macFp, timezone: 'America/New_York', locale: 'en-US' }
-    await applyFingerprintViaCdp({ debugger: dbg }, updatedFp)
+    const res2 = await applyFingerprintViaCdp({ debugger: dbg }, updatedFp)
+    expect(res2.scriptIdentifier).toBe('script-2')
     expect(listeners.size).toBe(1)
+    expect(
+      commands.some(
+        (c) =>
+          c.method === 'Page.removeScriptToEvaluateOnNewDocument' &&
+          c.params?.identifier === 'script-1'
+      )
+    ).toBe(true)
 
+    // Simulate a cross-origin OOPIF iframe (e.g. Turnstile / Google Sign-In) attaching paused:
+    // must receive Page.addScriptToEvaluateOnNewDocument, recursive Target.setAutoAttach, and resume!
     for (const listener of listeners) {
       listener(
         {},
         'Target.attachedToTarget',
         {
-          sessionId: 'worker-sess-2',
-          targetInfo: { type: 'service_worker', url: 'https://muse.ai/sw.js' },
+          sessionId: 'oopif-sess-1',
+          targetInfo: { type: 'iframe', url: 'https://challenges.cloudflare.com/turnstile' },
           waitingForDebugger: true
         },
         ''
@@ -1049,15 +1088,56 @@ describe('hardened CDP fingerprint init script execution', () => {
     }
     await new Promise((r) => setTimeout(r, 20))
 
-    const swTzCmd = commands.find(
-      (c) => c.sessionId === 'worker-sess-2' && c.method === 'Emulation.setTimezoneOverride'
+    const oopifCmds = commands.filter((c) => c.sessionId === 'oopif-sess-1')
+    expect(oopifCmds.some((c) => c.method === 'Emulation.setTimezoneOverride' && c.params?.timezoneId === 'America/New_York')).toBe(true)
+    expect(oopifCmds.some((c) => c.method === 'Page.addScriptToEvaluateOnNewDocument')).toBe(true)
+    expect(oopifCmds.some((c) => c.method === 'Target.setAutoAttach')).toBe(true)
+    expect(oopifCmds.some((c) => c.method === 'Runtime.runIfWaitingForDebugger')).toBe(true)
+    expect(oopifCmds.some((c) => c.method === 'Runtime.enable')).toBe(false)
+
+    // Loopback URLs (including ::ffff:0.0.0.0) must NEVER be opened externally via shell.openExternal.
+    expect(isLoopbackHostUrl('http://[::ffff:0.0.0.0]:7890')).toBe(true)
+    expect(isSafeExternalHttpUrl('http://127.0.0.1:7890/')).toBe(false)
+    const openedExternals: string[] = []
+    const deniedLoopbackPopup = evaluatePopupOpenRequest('http://127.0.0.1:7890/api', {
+      partition: 'persist:test',
+      fingerprint: macFp,
+      openExternal: (u) => {
+        openedExternals.push(u)
+      }
+    })
+    expect(deniedLoopbackPopup.action).toBe('deny')
+    expect(openedExternals).toHaveLength(0)
+
+    // OAuth popups created via did-create-window must inherit disable_non_proxied_udp WebRTC policy.
+    const parentEvents = new Map<string, (...args: unknown[]) => void>()
+    const popupWebrtcPolicies: string[] = []
+    attachOAuthPopupGuard(
+      {
+        debugger: dbg,
+        setWindowOpenHandler: () => undefined,
+        on: (ev, cb) => {
+          parentEvents.set(ev, cb)
+        }
+      },
+      { partition: 'persist:test', fingerprint: macFp }
     )
-    expect(swTzCmd?.params?.timezoneId).toBe('America/New_York')
-    expect(
-      commands.some(
-        (c) => c.sessionId === 'worker-sess-2' && c.method === 'Runtime.runIfWaitingForDebugger'
-      )
-    ).toBe(true)
+    parentEvents.get('did-create-window')?.({
+      webContents: {
+        debugger: {
+          isAttached: () => true,
+          attach: () => undefined,
+          detach: () => undefined,
+          sendCommand: async () => ({})
+        },
+        setWindowOpenHandler: () => undefined,
+        on: () => undefined,
+        setWebRTCIPHandlingPolicy: (p: string) => {
+          popupWebrtcPolicies.push(p)
+        }
+      }
+    })
+    expect(popupWebrtcPolicies).toEqual(['disable_non_proxied_udp'])
 
     // Detach removes the message listener cleanly.
     detachFingerprintDebugger({ debugger: dbg })
