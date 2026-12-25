@@ -41,6 +41,7 @@ import type {
   DeviceOsFamily,
   DeviceOsPreference,
   FingerprintGeoMode,
+  MuseAccount,
   ProxySlot
 } from '@shared/types'
 import { cn } from '@/lib/cn'
@@ -115,6 +116,11 @@ function formatProxyOption(
   return `${protoTag}${region}${name}${latency}${failedTag}${cnTag}${capacityTag}`
 }
 
+function getAccountProxySelection(account: MuseAccount): string {
+  if (account.proxyPoolId) return `${POOL_OPTION_PREFIX}${account.proxyPoolId}`
+  return account.proxySlotId ?? 'none'
+}
+
 export function AccountModal() {
   const accountModal = useAppStore((s) => s.accountModal)
   const closeAccountModal = useAppStore((s) => s.closeAccountModal)
@@ -137,6 +143,7 @@ export function AccountModal() {
         : null,
     [accountModal, accounts]
   )
+  const editingAccountId = editingAccount?.id
 
   const ipUsageBySlotId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof getSlotIpUsage>>()
@@ -217,7 +224,8 @@ export function AccountModal() {
   const [name, setName] = useState('')
   const [roleNote, setRoleNote] = useState('')
   const [visibility, setVisibility] = useState<AccountVisibility>('team')
-  const [proxySelection, setProxySelection] = useState<string>('auto')
+  /** `null` until the user picks something, so the form keeps following the account's live binding. */
+  const [chosenProxySelection, setChosenProxySelection] = useState<string | null>(null)
   const [autoFailoverOverride, setAutoFailoverOverride] = useState<boolean | null>(null)
   const [strictProxyOnly, setStrictProxyOnly] = useState(true)
   const [pinned, setPinned] = useState(false)
@@ -235,16 +243,12 @@ export function AccountModal() {
     setSubmitting(false)
     setPendingRegenOs(null)
     setClearBrowserData(false)
+    setChosenProxySelection(null)
 
     if (editingAccount) {
       setName(editingAccount.name)
       setRoleNote(editingAccount.roleNote)
       setVisibility(editingAccount.visibility)
-      if (editingAccount.proxyPoolId) {
-        setProxySelection(`${POOL_OPTION_PREFIX}${editingAccount.proxyPoolId}`)
-      } else {
-        setProxySelection(editingAccount.proxySlotId ?? 'none')
-      }
       setAutoFailoverOverride(
         editingAccount.autoFailoverInPool !== undefined
           ? Boolean(editingAccount.autoFailoverInPool)
@@ -264,7 +268,6 @@ export function AccountModal() {
       setName('')
       setRoleNote('')
       setVisibility(accountModal.defaultVisibility ?? 'team')
-      setProxySelection(availableSlots.length > 0 ? 'auto' : 'none')
       setAutoFailoverOverride(null)
       setStrictProxyOnly(true)
       setPinned(false)
@@ -272,7 +275,9 @@ export function AccountModal() {
       setRegionCode(DEFAULT_GEO_COUNTRY)
       setDeviceOs('auto')
     }
-  }, [accountModal.open, accountModal.defaultVisibility, editingAccount, availableSlots.length])
+    // Fill the form once per opening. Depending on the account object would wipe what the user is typing
+    // whenever a background update (IP check, avatar sync, failover) replaces it.
+  }, [accountModal, editingAccountId])
 
   useEffect(() => {
     if (!accountModal.open) return
@@ -285,6 +290,13 @@ export function AccountModal() {
 
   if (!accountModal.open) return null
 
+  const proxySelection =
+    chosenProxySelection ??
+    (editingAccount
+      ? getAccountProxySelection(editingAccount)
+      : availableSlots.length > 0
+        ? 'auto'
+        : 'none')
   const isPoolBindingSelection = proxySelection.startsWith(POOL_OPTION_PREFIX)
   const selectedPoolIdForBinding = isPoolBindingSelection
     ? proxySelection.slice(POOL_OPTION_PREFIX.length)
@@ -367,7 +379,8 @@ export function AccountModal() {
               badge: '默认亚太 SG · 验真后自动对齐'
             }
 
-  const editingDeviceSummary = useMemo(() => {
+  // Not a hook: this runs after the early return above.
+  const editingDeviceSummary = (() => {
     if (!editingAccount) return null
     const fp = editingAccount.fingerprint
     const os = inferDeviceOsFromFingerprint(fp)
@@ -382,7 +395,7 @@ export function AccountModal() {
       hardwareText: `${fp.hardwareConcurrency}C / ${effectiveMem}GB`,
       isLegacyWindowsOnMac: hostDefaultOs === 'macos' && os === 'windows'
     }
-  }, [editingAccount, hostDefaultOs])
+  })()
 
   const willReloadGeo = Boolean(
     editingAccount &&
@@ -653,7 +666,7 @@ export function AccountModal() {
 
               <select
                 value={proxySelection}
-                onChange={(e) => setProxySelection(e.target.value)}
+                onChange={(e) => setChosenProxySelection(e.target.value)}
                 className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-[12.5px] text-ink"
               >
                 {!editingAccount && availableSlots.length > 0 && (

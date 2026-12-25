@@ -1,8 +1,9 @@
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { AlertCircle, CheckCircle2, Info, ShieldAlert, X } from 'lucide-react'
 import { AccountModal } from '@/components/accounts/AccountModal'
 import { VisibilityToggleModal } from '@/components/accounts/VisibilityToggleModal'
 import { CommandPalette } from '@/components/common/CommandPalette'
+import { CrashNotice, ErrorBoundary } from '@/components/common/ErrorBoundary'
 import { ApprovalToast } from '@/components/mcp/ApprovalToast'
 import { MemoryView } from '@/components/memory/MemoryView'
 import { MuseViewportHost } from '@/components/muse/MuseViewportHost'
@@ -77,6 +78,31 @@ function ToastStack() {
   )
 }
 
+/** A crashing dialog closes itself and says so, instead of taking the whole window down. */
+function DialogBoundary({
+  open,
+  onClose,
+  children
+}: {
+  open: boolean
+  onClose: () => void
+  children: ReactNode
+}) {
+  const pushToast = useAppStore((s) => s.pushToast)
+  return (
+    <ErrorBoundary
+      resetKey={open}
+      fallback={() => null}
+      onError={(error) => {
+        onClose()
+        pushToast({ tone: 'error', title: '窗口出错，已自动关闭', detail: error.message })
+      }}
+    >
+      {children}
+    </ErrorBoundary>
+  )
+}
+
 export function App() {
   const activeRoute = useAppStore((s) => s.activeRoute)
   const bootstrap = useAppStore((s) => s.bootstrap)
@@ -84,6 +110,10 @@ export function App() {
   const openCommandPalette = useAppStore((s) => s.openCommandPalette)
   const closeCommandPalette = useAppStore((s) => s.closeCommandPalette)
   const commandPaletteOpen = useAppStore((s) => s.commandPaletteOpen)
+  const accountModalOpen = useAppStore((s) => s.accountModal.open)
+  const closeAccountModal = useAppStore((s) => s.closeAccountModal)
+  const visibilityModalOpen = useAppStore((s) => s.visibilityModal.open)
+  const closeVisibilityModal = useAppStore((s) => s.closeVisibilityModal)
 
   useEffect(() => {
     void bootstrap()
@@ -121,16 +151,24 @@ export function App() {
           <MuseViewportHost />
         </div>
 
-        {activeRoute === 'orchestrator' && <OrchestratorView />}
-        {activeRoute === 'rooms' && <RoomsView />}
-        {activeRoute === 'memory' && <MemoryView />}
-        {activeRoute === 'settings' && <SettingsView />}
+        <ErrorBoundary resetKey={activeRoute} fallback={(error) => <CrashNotice error={error} />}>
+          {activeRoute === 'orchestrator' && <OrchestratorView />}
+          {activeRoute === 'rooms' && <RoomsView />}
+          {activeRoute === 'memory' && <MemoryView />}
+          {activeRoute === 'settings' && <SettingsView />}
+        </ErrorBoundary>
       </main>
 
       {/* Modals & Floating Overlays (all trigger native view hiding via MuseViewportHost) */}
-      <AccountModal />
-      <VisibilityToggleModal />
-      <CommandPalette />
+      <DialogBoundary open={accountModalOpen} onClose={closeAccountModal}>
+        <AccountModal />
+      </DialogBoundary>
+      <DialogBoundary open={visibilityModalOpen} onClose={closeVisibilityModal}>
+        <VisibilityToggleModal />
+      </DialogBoundary>
+      <DialogBoundary open={commandPaletteOpen} onClose={closeCommandPalette}>
+        <CommandPalette />
+      </DialogBoundary>
       <ApprovalToast />
       <ToastStack />
     </div>
