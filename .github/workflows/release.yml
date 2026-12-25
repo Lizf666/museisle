@@ -12,22 +12,23 @@ on:
         default: ''
         type: string
       platforms:
-        description: 'Target platforms to build (all, win-linux, mac-only)'
+        description: 'Target platforms to build (all, win-linux, mac-cross, mac-dmg)'
         required: false
         default: 'all'
         type: choice
         options:
           - all
           - win-linux
-          - mac-only
+          - mac-cross
+          - mac-dmg
       mac_runner:
-        description: 'macOS runner label (default macos-15-intel avoids arm64 queue outages)'
+        description: 'macOS runner label when building native DMG (mac-dmg)'
         required: false
-        default: 'macos-15-intel'
+        default: 'macos-15'
         type: choice
         options:
-          - macos-15-intel
           - macos-15
+          - macos-15-intel
           - macos-latest
 
 permissions:
@@ -63,7 +64,7 @@ jobs:
   build-win-linux:
     name: Package (${{ matrix.name }})
     needs: verify
-    if: ${{ (inputs.platforms || 'all') != 'mac-only' }}
+    if: ${{ (inputs.platforms || 'all') == 'all' || (inputs.platforms || 'all') == 'win-linux' }}
     strategy:
       fail-fast: false
       matrix:
@@ -165,11 +166,118 @@ jobs:
           cat SHA256SUMS.txt
           gh release upload "$TAG_NAME" "${files[@]}" SHA256SUMS.txt --clobber
 
-  build-mac:
-    name: Package (macOS arm64 & x64)
+  build-mac-cross:
+    name: Package (macOS arm64 & x64 ZIP via Linux)
     needs: verify
-    if: ${{ (inputs.platforms || 'all') != 'win-linux' }}
-    runs-on: ${{ inputs.mac_runner || 'macos-15-intel' }}
+    if: ${{ (inputs.platforms || 'all') == 'all' || (inputs.platforms || 'all') == 'mac-cross' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install rcodesign (pinned SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz"
+          EXPECTED_SHA="dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002"
+          curl -fsSL "$URL" -o /tmp/rcodesign.tar.gz
+          echo "${EXPECTED_SHA}  /tmp/rcodesign.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/rcodesign
+          tar -xzf /tmp/rcodesign.tar.gz -C /tmp/rcodesign --strip-components=1
+          chmod +x /tmp/rcodesign/rcodesign
+          /tmp/rcodesign/rcodesign --version
+
+      - name: Build, Ad-Hoc Sign & Package macOS arm64 & x64
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CSC_IDENTITY_AUTO_DISCOVERY=false
+          unset CSC_LINK CSC_KEY_PASSWORD
+          VERSION=$(node -p "require('./package.json').version")
+
+          npm run build
+          npx electron-builder --config electron-builder.yml --mac dir --arm64 --x64 --publish never
+
+          ARM64_DIR="release/mac-arm64"
+          X64_DIR=$([ -d "release/mac-x64/MuseIsle.app" ] && echo "release/mac-x64" || echo "release/mac")
+
+          test -d "${ARM64_DIR}/MuseIsle.app"
+          test -d "${X64_DIR}/MuseIsle.app"
+
+          /tmp/rcodesign/rcodesign sign "${ARM64_DIR}/MuseIsle.app"
+          /tmp/rcodesign/rcodesign sign "${X64_DIR}/MuseIsle.app"
+
+          (cd "${ARM64_DIR}" && zip -qry "../MuseIsle-${VERSION}-arm64-mac.zip" "MuseIsle.app")
+          (cd "${X64_DIR}" && zip -qry "../MuseIsle-${VERSION}-x64-mac.zip" "MuseIsle.app")
+          ls -lh release/*-mac.zip
+
+      - name: Upload macOS ZIP artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: museisle-mac-zip
+          path: release/*-mac.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-mac-cross:
+    name: Publish Release (macOS ZIP)
+    needs: [verify, build-mac-cross]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download macOS ZIP artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: museisle-mac-zip
+          path: dist-release
+
+      - name: Upload assets & merge SHA256SUMS.txt
+        working-directory: dist-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+        run: |
+          shopt -s nullglob
+          files=(*-mac.zip)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No macOS ZIP artifacts found" >&2
+            exit 1
+          fi
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" --title "MuseIsle $TAG_NAME" --generate-notes || true
+          fi
+          gh release download "$TAG_NAME" -p SHA256SUMS.txt -D . 2>/dev/null || true
+          sha256sum "${files[@]}" > SHA256SUMS.new
+          if [ -f SHA256SUMS.txt ]; then
+            awk 'NR==FNR{seen[$2]=1; print; next} !seen[$2]' SHA256SUMS.new SHA256SUMS.txt | sort -k2 > SHA256SUMS.merged
+            mv SHA256SUMS.merged SHA256SUMS.txt
+          else
+            sort -k2 SHA256SUMS.new > SHA256SUMS.txt
+          fi
+          rm -f SHA256SUMS.new
+          ls -lh "${files[@]}" SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release upload "$TAG_NAME" "${files[@]}" SHA256SUMS.txt --clobber
+
+  build-mac-dmg:
+    name: Package (macOS Native DMG)
+    needs: verify
+    if: ${{ (inputs.platforms || 'all') == 'mac-dmg' }}
+    runs-on: ${{ inputs.mac_runner || 'macos-15' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -203,24 +311,24 @@ jobs:
       - name: Upload platform artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: museisle-mac
+          name: museisle-mac-dmg
           path: release/*.dmg
           if-no-files-found: error
           retention-days: 14
 
-  publish-mac:
-    name: Publish Release (macOS)
-    needs: [verify, build-mac]
+  publish-mac-dmg:
+    name: Publish Release (macOS DMG)
+    needs: [verify, build-mac-dmg]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download macOS artifacts
+      - name: Download macOS DMG artifacts
         uses: actions/download-artifact@v4
         with:
-          name: museisle-mac
+          name: museisle-mac-dmg
           path: dist-release
 
       - name: Upload assets & merge SHA256SUMS.txt
@@ -233,7 +341,7 @@ jobs:
           shopt -s nullglob
           files=(*.dmg)
           if [ "${#files[@]}" -eq 0 ]; then
-            echo "No macOS artifacts found" >&2
+            echo "No macOS DMG artifacts found" >&2
             exit 1
           fi
           if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
