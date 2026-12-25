@@ -741,6 +741,11 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     } catch {
       // Ignore cache clear errors.
     }
+    try {
+      await ses.clearAuthCache?.()
+    } catch {
+      // Ignore auth cache clear errors.
+    }
 
     this.states.delete(accountId)
     this.emitRuntimeUpdated()
@@ -1953,12 +1958,16 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     )
 
     // Restore CDP fingerprint overrides if DevTools closes or Chromium detaches the debugger
-    // externally (e.g. renderer process swap), without fighting intentional view teardown.
+    // externally (e.g. renderer process swap), without fighting intentional teardown or crashed tabs.
+    let detachRetryWindowStart = 0
+    let detachRetryCount = 0
+
     webContents.on('devtools-closed', () => {
+      detachRetryCount = 0
       void this.reapplyFingerprintForView(accountId, webContents)
     })
 
-    webContents.debugger?.on?.('detach', () => {
+    webContents.debugger?.on?.('detach', (_event, reason) => {
       const managed = this.views.get(accountId)
       if (!managed || managed.view.webContents !== webContents || webContents.isDestroyed()) {
         return
@@ -1967,11 +1976,27 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       const state = this.getOrCreateState(accountId)
       state.cdpFingerprintApplied = false
       this.emitRuntimeUpdated()
-      if (!webContents.isDevToolsOpened?.()) {
-        setTimeout(() => {
-          void this.reapplyFingerprintForView(accountId, webContents)
-        }, 50)
+
+      const normalizedReason = typeof reason === 'string' ? reason.toLowerCase() : ''
+      if (normalizedReason === 'target closed' || normalizedReason === 'canceled_by_user') {
+        return
       }
+      if (webContents.isDevToolsOpened?.()) {
+        return
+      }
+
+      const now = Date.now()
+      if (now - detachRetryWindowStart > 5_000) {
+        detachRetryWindowStart = now
+        detachRetryCount = 0
+      }
+      if (detachRetryCount >= 2) {
+        return
+      }
+      detachRetryCount += 1
+      setTimeout(() => {
+        void this.reapplyFingerprintForView(accountId, webContents)
+      }, 100 * detachRetryCount)
     })
   }
 

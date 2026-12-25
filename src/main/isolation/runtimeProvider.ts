@@ -32,6 +32,7 @@ export interface SessionLike extends SessionHeaderGuardTarget {
   closeAllConnections(): Promise<void>
   clearStorageData?(options?: Record<string, unknown>): Promise<void>
   clearCache?(): Promise<void>
+  clearAuthCache?(): Promise<void>
   setPermissionRequestHandler?(
     handler: ((wc: unknown, permission: string, callback: (allow: boolean) => void) => void) | null
   ): void

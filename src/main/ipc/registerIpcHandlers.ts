@@ -388,7 +388,10 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
         memoryStore.purgeAccountMemory(accountId)
       }
 
-      if (
+      if (patch.clearBrowserData) {
+        await runtime.purgeAccountPartition(accountId)
+        runtime.clearBlockedState(accountId)
+      } else if (
         prev &&
         (prev.proxySlotId !== updated.proxySlotId ||
           prev.strictProxyOnly !== updated.strictProxyOnly ||

@@ -225,6 +225,7 @@ export function AccountModal() {
   const [regionCode, setRegionCode] = useState<string>(DEFAULT_GEO_COUNTRY)
   const [deviceOs, setDeviceOs] = useState<DeviceOsPreference>('auto')
   const [pendingRegenOs, setPendingRegenOs] = useState<DeviceOsFamily | null>(null)
+  const [clearBrowserData, setClearBrowserData] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -233,6 +234,7 @@ export function AccountModal() {
     setError(null)
     setSubmitting(false)
     setPendingRegenOs(null)
+    setClearBrowserData(false)
 
     if (editingAccount) {
       setName(editingAccount.name)
@@ -387,7 +389,19 @@ export function AccountModal() {
       (editingAccount.fingerprint.timezone !== previewGeo.timezone ||
         editingAccount.fingerprint.locale !== previewGeo.locale)
   )
-  const willReloadView = Boolean(willReloadGeo || (editingAccount && pendingRegenOs))
+  const willReloadView = Boolean(
+    willReloadGeo || (editingAccount && (pendingRegenOs || clearBrowserData))
+  )
+
+  const handleSelectRegenOs = (nextOs: DeviceOsFamily | null) => {
+    setPendingRegenOs(nextOs)
+    if (nextOs && editingDeviceSummary && nextOs !== editingDeviceSummary.os) {
+      // Cross-OS switch (e.g. Windows -> macOS): default ON to avoid stale OS-era cookie/UA clash.
+      setClearBrowserData(true)
+    } else {
+      setClearBrowserData(false)
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -439,13 +453,20 @@ export function AccountModal() {
           strictProxyOnly,
           pinned,
           fingerprint: fingerprintPatch,
-          ...(pendingRegenOs ? { regenerateDeviceFingerprint: pendingRegenOs } : {})
+          ...(pendingRegenOs ? { regenerateDeviceFingerprint: pendingRegenOs } : {}),
+          ...(clearBrowserData ? { clearBrowserData: true } : {})
         })
+        const osLabel = pendingRegenOs === 'macos' ? 'macOS' : 'Windows'
         pushToast({
           tone: 'success',
-          title: pendingRegenOs
-            ? `已更新「${trimmedName}」并重生成 ${pendingRegenOs === 'macos' ? 'macOS' : 'Windows'} 设备指纹`
-            : `已更新「${trimmedName}」`
+          title:
+            pendingRegenOs && clearBrowserData
+              ? `已更新「${trimmedName}」，切为 ${osLabel} 画像并清空本地 Cookie / 缓存`
+              : pendingRegenOs
+                ? `已更新「${trimmedName}」并重生成 ${osLabel} 设备指纹`
+                : clearBrowserData
+                  ? `已更新「${trimmedName}」并清空本地 Cookie / 缓存`
+                  : `已更新「${trimmedName}」`
         })
       } else {
         await createAccount({
@@ -949,7 +970,7 @@ export function AccountModal() {
                     <span className="text-[11px] font-medium text-ink-secondary">更换设备画像：</span>
                     <button
                       type="button"
-                      onClick={() => setPendingRegenOs(null)}
+                      onClick={() => handleSelectRegenOs(null)}
                       className={cn(
                         'press rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
                         pendingRegenOs === null
@@ -961,7 +982,7 @@ export function AccountModal() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPendingRegenOs('macos')}
+                      onClick={() => handleSelectRegenOs('macos')}
                       className={cn(
                         'press rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
                         pendingRegenOs === 'macos'
@@ -973,7 +994,7 @@ export function AccountModal() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPendingRegenOs('windows')}
+                      onClick={() => handleSelectRegenOs('windows')}
                       className={cn(
                         'press rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
                         pendingRegenOs === 'windows'
@@ -984,14 +1005,33 @@ export function AccountModal() {
                       {editingDeviceSummary.os === 'windows' ? '重抽 Windows 画像' : '切为 Windows 画像'}
                     </button>
                   </div>
+
+                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-line bg-surface/80 px-2.5 py-2 text-[11.5px] leading-4 text-ink-secondary">
+                    <input
+                      type="checkbox"
+                      checked={clearBrowserData}
+                      onChange={(e) => setClearBrowserData(e.target.checked)}
+                      className="mt-0.5 accent-accent-600"
+                    />
+                    <span>
+                      <span className="font-medium text-ink">同时清空该账号本地 Cookie / 缓存</span>
+                      <span className="block text-[10.5px] text-ink-muted">
+                        清除旧系统残留的 Cookie、localStorage 与「一键登录」记录，保留账号名称、备注与代理绑定；Windows ↔ macOS 跨系统切换时默认勾选。
+                      </span>
+                    </span>
+                  </label>
                 </div>
               )}
 
               {willReloadView && (
                 <div className="mt-2 text-[11px] text-accent-600">
-                  {pendingRegenOs
-                    ? `保存后将重新生成 ${pendingRegenOs === 'macos' ? 'macOS' : 'Windows'} 设备指纹并重载该账号的隔离视图（保留现有 Cookie 分区，部分平台可能会触发重新验证）。`
-                    : '保存后将自动重载该账号的隔离视图，使新的时区与语言立即生效。'}
+                  {pendingRegenOs && clearBrowserData
+                    ? `保存后将切换为新的 ${pendingRegenOs === 'macos' ? 'macOS' : 'Windows'} 设备指纹并清空该账号本地 Cookie / 缓存（下次打开为全新干净登录页，避免旧系统 Cookie 与新指纹冲突）。`
+                    : pendingRegenOs
+                      ? `保存后将重新生成 ${pendingRegenOs === 'macos' ? 'macOS' : 'Windows'} 设备指纹并重载该账号的隔离视图（保留现有 Cookie 分区；如跨系统切换，建议勾选上方清空 Cookie / 缓存）。`
+                      : clearBrowserData
+                        ? '保存后将清空该账号的本地 Cookie、localStorage 与缓存并关闭当前隔离视图（保留账号设置与代理绑定）。'
+                        : '保存后将自动重载该账号的隔离视图，使新的时区与语言立即生效。'}
                 </div>
               )}
             </div>

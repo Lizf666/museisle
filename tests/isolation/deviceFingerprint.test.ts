@@ -1594,5 +1594,59 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(macVoices).toContain('Tingting')
     expect(macVoices).toContain('Google US English')
     expect(macVoices).not.toContain('Microsoft Zira - English (United States)')
+
+    // 4. Subframe (same-origin iframe & cross-origin OOPIF) outerWidth/outerHeight must reflect the
+    //    top-level browser window rather than the tiny 300x65 iframe's innerWidth/innerHeight.
+    const sameOriginIframe: Record<string, unknown> = { Screen: class {} }
+    Object.defineProperties(sameOriginIframe, {
+      innerWidth: { get: () => 300, configurable: true, enumerable: true },
+      innerHeight: { get: () => 65, configurable: true, enumerable: true },
+      outerWidth: { get: () => 1800, set: () => undefined, configurable: true, enumerable: true },
+      outerHeight: { get: () => 1200, set: () => undefined, configurable: true, enumerable: true },
+      screenX: { get: () => 900, set: () => undefined, configurable: true, enumerable: true },
+      screenY: { get: () => 500, set: () => undefined, configurable: true, enumerable: true }
+    })
+    sameOriginIframe.window = sameOriginIframe
+    sameOriginIframe.self = sameOriginIframe
+    sameOriginIframe.top = macRealm.sandbox
+    sameOriginIframe.globalThis = sameOriginIframe
+    vm.runInContext(buildFingerprintInitScript(macFp), vm.createContext(sameOriginIframe))
+    expect(sameOriginIframe.outerWidth).toBe(macRealm.sandbox.outerWidth)
+    expect(sameOriginIframe.outerHeight).toBe(macRealm.sandbox.outerHeight)
+    expect(sameOriginIframe.screenX).toBe(macRealm.sandbox.screenX)
+    expect(sameOriginIframe.screenY).toBe(macRealm.sandbox.screenY)
+
+    const crossOriginTop = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('SecurityError: Blocked a frame with origin from accessing a cross-origin frame.')
+        }
+      }
+    )
+    const crossOriginIframe: Record<string, unknown> = { Screen: class {} }
+    Object.defineProperties(crossOriginIframe, {
+      innerWidth: { get: () => 300, configurable: true, enumerable: true },
+      innerHeight: { get: () => 65, configurable: true, enumerable: true },
+      outerWidth: {
+        get: () => effScreen.availWidth + 400,
+        set: () => undefined,
+        configurable: true,
+        enumerable: true
+      },
+      outerHeight: {
+        get: () => effScreen.availHeight + 400,
+        set: () => undefined,
+        configurable: true,
+        enumerable: true
+      }
+    })
+    crossOriginIframe.window = crossOriginIframe
+    crossOriginIframe.self = crossOriginIframe
+    crossOriginIframe.top = crossOriginTop
+    crossOriginIframe.globalThis = crossOriginIframe
+    vm.runInContext(buildFingerprintInitScript(macFp), vm.createContext(crossOriginIframe))
+    expect(crossOriginIframe.outerWidth).toBe(effScreen.availWidth)
+    expect(crossOriginIframe.outerHeight).toBe(effScreen.availHeight)
   })
 })

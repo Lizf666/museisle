@@ -219,9 +219,16 @@ export interface UpdateAccountInput {
   fingerprint?: FingerprintGeoPatch
   /**
    * Explicitly regenerate the account's hardware/OS device fingerprint (e.g. switch a legacy Windows
-   * profile to `'macos'` or roll a fresh preset) while preserving geo settings & partition cookies.
+   * profile to `'macos'` or roll a fresh preset) while preserving geo settings & proxy bindings.
    */
   regenerateDeviceFingerprint?: boolean | DeviceOsPreference
+  /**
+   * Wipe this account's isolated Electron partition storage & cache (Cookies, localStorage,
+   * IndexedDB, CacheStorage, HTTP cache) while preserving account settings & proxy bindings.
+   * Strongly recommended when switching OS family (e.g. Windows -> macOS) so stale OS-era
+   * cookies or one-click login tokens cannot clash with the new device fingerprint.
+   */
+  clearBrowserData?: boolean
   /** Update or clear (`null`) the locally cached Muse avatar metadata. */
   avatar?: AccountAvatar | null
   health?: AccountHealth

@@ -481,8 +481,34 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
 
     const chromeFrameW = cfg.os === 'macos' ? 0 : 16;
     const chromeFrameH = cfg.os === 'macos' ? 87 : 88;
+    const isTopFrame = (() => {
+      try {
+        return window.self === window.top;
+      } catch {
+        return false;
+      }
+    })();
+
+    const readSameOriginTopMetric = (prop) => {
+      if (isTopFrame) return null;
+      try {
+        if (window.top && window.top !== window) {
+          const val = window.top[prop];
+          if (typeof val === 'number' && Number.isFinite(val)) return val;
+        }
+      } catch {
+        // Cross-origin OOPIF cannot read window.top; fall back to clamping native outer dimensions.
+      }
+      return null;
+    };
 
     const computeOuterWidth = () => {
+      if (!isTopFrame) {
+        const topVal = readSameOriginTopMetric('outerWidth');
+        if (topVal !== null) return topVal;
+        const ow = readOrigOuterWidth ? Math.max(0, readOrigOuterWidth()) : cfg.screen.availWidth;
+        return Math.min(cfg.screen.availWidth, ow || cfg.screen.availWidth);
+      }
       const iw = readInnerWidth ? Math.max(0, readInnerWidth()) : 0;
       if (iw <= 0) {
         const ow = readOrigOuterWidth ? Math.max(0, readOrigOuterWidth()) : cfg.screen.availWidth;
@@ -499,6 +525,12 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
     };
 
     const computeOuterHeight = () => {
+      if (!isTopFrame) {
+        const topVal = readSameOriginTopMetric('outerHeight');
+        if (topVal !== null) return topVal;
+        const oh = readOrigOuterHeight ? Math.max(0, readOrigOuterHeight()) : cfg.screen.availHeight;
+        return Math.min(cfg.screen.availHeight, oh || cfg.screen.availHeight);
+      }
       const ih = readInnerHeight ? Math.max(0, readInnerHeight()) : 0;
       if (ih <= 0) {
         const oh = readOrigOuterHeight ? Math.max(0, readOrigOuterHeight()) : cfg.screen.availHeight;
@@ -515,6 +547,10 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
     };
 
     const computeScreenX = () => {
+      if (!isTopFrame) {
+        const topVal = readSameOriginTopMetric('screenX');
+        if (topVal !== null) return topVal;
+      }
       const minX = cfg.screen.availLeft;
       const maxX = Math.max(minX, cfg.screen.availLeft + cfg.screen.availWidth - computeOuterWidth());
       const raw = readOrigScreenX ? readOrigScreenX() : minX;
@@ -522,6 +558,10 @@ export function buildFingerprintInitScript(profile: FingerprintProfile): string 
     };
 
     const computeScreenY = () => {
+      if (!isTopFrame) {
+        const topVal = readSameOriginTopMetric('screenY');
+        if (topVal !== null) return topVal;
+      }
       const minY = cfg.screen.availTop;
       const maxY = Math.max(minY, cfg.screen.availTop + cfg.screen.availHeight - computeOuterHeight());
       const raw = readOrigScreenY ? readOrigScreenY() : minY;
