@@ -12,6 +12,7 @@ extraResources:
     to: resources
   - from: build/icon.ico
     to: resources/icon.ico
+afterPack: scripts/after-pack.cjs
 asar: true
 win:
   icon: build/icon.ico

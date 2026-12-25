@@ -15,4 +15,5 @@ release
 .tmp-screenshots/
 coverage/
 resources/bin/
+build-cache/
 
