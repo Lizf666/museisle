@@ -14,7 +14,12 @@ import { isIP } from 'node:net'
 import { performance } from 'node:perf_hooks'
 import { detectExitIpCollision, type ExitIpRecord } from '@shared/proxyPool'
 import { isLoopbackProxyUrl, resolveChainedRelayUrl } from '@shared/proxyUrl'
-import type { ExitIpCollisionCheck, MuseAccount, ProxyProbeResult } from '@shared/types'
+import type {
+  CnLeakCheckResult,
+  ExitIpCollisionCheck,
+  MuseAccount,
+  ProxyProbeResult
+} from '@shared/types'
 import { directFetch, proxyFetch } from './proxyTransport'
 
 const DEFAULT_PROBE_URLS = [
@@ -24,10 +29,15 @@ const DEFAULT_PROBE_URLS = [
   'https://www.gstatic.com/generate_204'
 ] as const
 
+export const INSTAGRAM_CN_LEAK_URL = 'https://www.instagram.com/accounts/signup/phone/'
+export const INSTAGRAM_CN_LEAK_UA = 'Mozilla/5.0 Mobile'
+
 const DEFAULT_TIMEOUT_MS = 8_000
+const DEFAULT_CN_LEAK_TIMEOUT_MS = 20_000
 const DEFAULT_DIRECT_IP_TIMEOUT_MS = 3_000
 const DEFAULT_BATCH_CONCURRENCY = 5
 const DEFAULT_DIRECT_IP_CACHE_TTL_MS = 60_000
+const IG_COUNTRY_CODE_RE = /"country_code"\s*:\s*"([A-Z]{2})"/
 
 export interface ProxyProbeOptions {
   /** Override probe target URLs (primarily for deterministic unit tests). */
@@ -38,11 +48,26 @@ export interface ProxyProbeOptions {
   relayProxyUrl?: string
   /** Bypass OS/Electron system proxy when `proxyUrl` is `undefined`. */
   bypassSystemProxy?: boolean
+  /** Run Instagram `country_code` CN geo-leak ("送中") check after connectivity succeeds. */
+  checkCnLeak?: boolean
+  /** Override Instagram CN-leak target URL (primarily for unit tests). */
+  cnLeakUrl?: string
+  /** Timeout in ms for Instagram CN-leak check (default 20000ms). */
+  cnLeakTimeoutMs?: number
   /** Optional custom fetch implementation for tests. */
   fetchImpl?: (proxyUrl: string | undefined, url: string, init?: RequestInit) => Promise<Response>
 }
 
 export { isLoopbackProxyUrl, suggestGeoProfileForCountry, type GeoProfileSuggestion }
+
+/**
+ * Extract ISO-3166-1 alpha-2 `country_code` from Instagram's `/accounts/signup/phone/` HTML.
+ * Matches the exact pattern: `"country_code"\s*:\s*"[A-Z]{2}"`.
+ */
+export function parseInstagramCountryCode(body: string): string | undefined {
+  const match = IG_COUNTRY_CODE_RE.exec(body)
+  return match?.[1]
+}
 
 export function parseCloudflareTrace(body: string): { exitIp?: string; country?: string } {
   let exitIp: string | undefined
@@ -235,11 +260,28 @@ export async function probeProxyUrl(
           await response.body?.cancel().catch(() => undefined)
         }
         const geo = trace.country ? suggestGeoProfileForCountry(trace.country) : undefined
+        let cnLeak: CnLeakCheckResult | undefined
+        if (opts?.checkCnLeak) {
+          cnLeak = await probeInstagramCnLeak(proxyUrl, {
+            relayProxyUrl: opts.relayProxyUrl,
+            bypassSystemProxy: opts.bypassSystemProxy,
+            cnLeakUrl: opts.cnLeakUrl,
+            timeoutMs: opts.cnLeakTimeoutMs,
+            fetchImpl: opts.fetchImpl
+          })
+        }
         return {
           ok: true,
           latencyMs,
           ...trace,
           ...(geo ? { suggestedTimezone: geo.timezone, suggestedLocale: geo.locale } : {}),
+          ...(cnLeak
+            ? {
+                cnLeakStatus: cnLeak.status,
+                igCountryCode: cnLeak.countryCode,
+                cnLeakError: cnLeak.error
+              }
+            : {}),
           checkedAt: Date.now()
         }
       }
@@ -261,6 +303,138 @@ export async function probeProxyUrl(
     ok: false,
     error: lastError,
     checkedAt: Date.now()
+  }
+}
+
+export interface InstagramCnLeakProbeOptions {
+  relayProxyUrl?: string
+  bypassSystemProxy?: boolean
+  cnLeakUrl?: string
+  timeoutMs?: number
+  fetchImpl?: (proxyUrl: string | undefined, url: string, init?: RequestInit) => Promise<Response>
+}
+
+async function readStreamForInstagramCountryCode(
+  response: Response,
+  maxBytes = 1_500_000
+): Promise<string | undefined> {
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    const text = await response.text().catch(() => '')
+    return parseInstagramCountryCode(text)
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder('utf-8', { fatal: false })
+  let tail = ''
+  let bytesRead = 0
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (!value || value.byteLength === 0) continue
+      bytesRead += value.byteLength
+      const chunkText = decoder.decode(value, { stream: true })
+      const windowText = tail + chunkText
+      const found = parseInstagramCountryCode(windowText)
+      if (found) {
+        await reader.cancel().catch(() => undefined)
+        return found
+      }
+      tail = windowText.length > 128 ? windowText.slice(-128) : windowText
+      if (bytesRead >= maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        break
+      }
+    }
+    const finalChunk = decoder.decode()
+    if (finalChunk) {
+      return parseInstagramCountryCode(tail + finalChunk)
+    }
+    return undefined
+  } finally {
+    try {
+      reader.releaseLock()
+    } catch {
+      // Ignore release errors after cancel.
+    }
+  }
+}
+
+/**
+ * Probe Instagram's mobile signup page to detect CN geo-leak ("送中").
+ *
+ * Equivalent to:
+ * `curl -s 'https://www.instagram.com/accounts/signup/phone/' -H 'User-Agent: Mozilla/5.0 Mobile' | grep -oE '"country_code"[[:space:]]*:[[:space:]]*"[A-Z]{2}"'`
+ *
+ * Streams the response and cancels as soon as `"country_code":"XX"` is seen to stay fast on slow/OpenVPN nodes.
+ */
+export async function probeInstagramCnLeak(
+  proxyUrl: string | undefined,
+  opts?: InstagramCnLeakProbeOptions
+): Promise<CnLeakCheckResult> {
+  const targetUrl = opts?.cnLeakUrl || INSTAGRAM_CN_LEAK_URL
+  const timeoutMs = Math.max(1_000, Math.min(30_000, opts?.timeoutMs ?? DEFAULT_CN_LEAK_TIMEOUT_MS))
+  const effectiveRelay = proxyUrl ? resolveChainedRelayUrl(proxyUrl, opts?.relayProxyUrl) : undefined
+  const relayActive = Boolean(effectiveRelay)
+  const fetcher =
+    opts?.fetchImpl ??
+    ((url: string | undefined, target: string, init?: RequestInit) => {
+      if (!url?.trim() && opts?.bypassSystemProxy) {
+        return directFetch(target, init)
+      }
+      return proxyFetch(url, target, init, {
+        relayProxyUrl: opts?.relayProxyUrl
+      })
+    })
+
+  try {
+    const response = await fetcher(proxyUrl, targetUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        'User-Agent': INSTAGRAM_CN_LEAK_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Cache-Control': 'no-cache'
+      },
+      signal: AbortSignal.timeout(timeoutMs)
+    })
+
+    if (response.status >= 400) {
+      await response.body?.cancel().catch(() => undefined)
+      return {
+        status: 'unknown',
+        isCnLeaked: false,
+        error: `Instagram 返回 HTTP ${response.status}`,
+        checkedAt: Date.now()
+      }
+    }
+
+    const code = await readStreamForInstagramCountryCode(response)
+    if (!code) {
+      return {
+        status: 'unknown',
+        isCnLeaked: false,
+        error: 'Instagram 页面未包含 country_code 字段',
+        checkedAt: Date.now()
+      }
+    }
+
+    const isCnLeaked = code === 'CN'
+    return {
+      status: isCnLeaked ? 'cn_leaked' : 'clean',
+      countryCode: code,
+      isCnLeaked,
+      checkedAt: Date.now()
+    }
+  } catch (err) {
+    return {
+      status: 'unknown',
+      isCnLeaked: false,
+      error: `送中检测失败：${formatProxyProbeError(err, timeoutMs, relayActive)}`,
+      checkedAt: Date.now()
+    }
   }
 }
 
@@ -288,6 +462,7 @@ export async function getDirectExitIp(
   const result = await probeProxyUrl(undefined, {
     ...opts,
     relayProxyUrl: undefined,
+    checkCnLeak: false,
     timeoutMs: opts?.timeoutMs ?? DEFAULT_DIRECT_IP_TIMEOUT_MS,
     bypassSystemProxy: true,
     probeUrls: opts?.probeUrls ?? [DEFAULT_PROBE_URLS[0]]
@@ -310,6 +485,12 @@ export interface VerifyAccountEgressParams {
   directExitIp?: string
   /** Whether to probe host direct IP when `directExitIp` is not supplied (default true). */
   checkDirectIp?: boolean
+  /** True when `proxyUrl` points to MuseIsle's own built-in core loopback listener (so direct-IP check still applies). */
+  isManagedCoreTunnel?: boolean
+  /** Run Instagram CN geo-leak ("送中") detection during pre-launch verification. */
+  checkCnLeak?: boolean
+  /** Block account launch when Instagram reports `country_code === 'CN'`. */
+  blockCnLeakedProxy?: boolean
   probeOptions?: ProxyProbeOptions
 }
 
@@ -317,6 +498,7 @@ export interface AccountEgressVerification {
   ok: boolean
   probe?: ProxyProbeResult
   collision: ExitIpCollisionCheck
+  cnLeakBlocked?: boolean
   directExitIp?: string
   suggestedTimezone?: string
   suggestedLocale?: string
@@ -326,10 +508,11 @@ export interface AccountEgressVerification {
 /**
  * Pre-launch anti-chain-ban egress verification gate:
  * 1. Probes real `exitIp` & `country` through the account's assigned proxy (and optional relay).
- * 2. When `strictProxyOnly` & `enforceExitIpCheck`, verifies `exitIp !== directExitIp`.
- * 3. Calls `detectExitIpCollision` against all other active/recent accounts; allows intentional
+ * 2. Optionally checks Instagram `country_code` ("送中") and blocks launch if `blockCnLeakedProxy` is enabled.
+ * 3. When `strictProxyOnly` & `enforceExitIpCheck`, verifies `exitIp !== directExitIp`.
+ * 4. Calls `detectExitIpCollision` against all other active/recent accounts; allows intentional
  *    same-slot sharing up to `maxAccountsPerProxy` (1..3) while blocking cross-slot collisions.
- * 4. Maps detected `country` to suggested `timezone` & `locale`.
+ * 5. Maps detected `country` to suggested `timezone` & `locale`.
  */
 export async function verifyAccountEgress(
   params: VerifyAccountEgressParams
@@ -345,9 +528,13 @@ export async function verifyAccountEgress(
     }
   }
 
+  const shouldCheckCnLeak = Boolean(
+    params.checkCnLeak || params.blockCnLeakedProxy || params.probeOptions?.checkCnLeak
+  )
   const mergedProbeOptions: ProxyProbeOptions = {
     ...params.probeOptions,
-    relayProxyUrl: params.relayProxyUrl ?? params.probeOptions?.relayProxyUrl
+    relayProxyUrl: params.relayProxyUrl ?? params.probeOptions?.relayProxyUrl,
+    checkCnLeak: shouldCheckCnLeak
   }
 
   const probe = await probeProxyUrl(proxyUrl, mergedProbeOptions)
@@ -361,11 +548,24 @@ export async function verifyAccountEgress(
     }
   }
 
-  const loopbackProxy = isLoopbackProxyUrl(proxyUrl)
+  if (params.blockCnLeakedProxy && probe.cnLeakStatus === 'cn_leaked') {
+    const message = `检测到代理节点已送中（Instagram country_code: ${probe.igCountryCode ?? 'CN'}），已触发防连坐拦截`
+    return {
+      ok: false,
+      probe,
+      cnLeakBlocked: true,
+      collision: { ok: false, exitIp: probe.exitIp, reason: 'probe_failed', message },
+      suggestedTimezone: probe.suggestedTimezone,
+      suggestedLocale: probe.suggestedLocale,
+      error: message
+    }
+  }
 
-  let directExitIp = loopbackProxy ? undefined : params.directExitIp
+  const skipDirectIpDueToLoopback = !params.isManagedCoreTunnel && isLoopbackProxyUrl(proxyUrl)
+
+  let directExitIp = skipDirectIpDueToLoopback ? undefined : params.directExitIp
   if (
-    !loopbackProxy &&
+    !skipDirectIpDueToLoopback &&
     enforceExitIpCheck &&
     account.strictProxyOnly &&
     !directExitIp &&
@@ -373,7 +573,8 @@ export async function verifyAccountEgress(
   ) {
     directExitIp = await getDirectExitIp({
       ...params.probeOptions,
-      relayProxyUrl: undefined
+      relayProxyUrl: undefined,
+      checkCnLeak: false
     }).catch(() => undefined)
   }
 
@@ -391,7 +592,7 @@ export async function verifyAccountEgress(
       accountId: account.id,
       proxySlotId: account.proxySlotId,
       exitIp: probe.exitIp,
-      directExitIp: account.strictProxyOnly && !loopbackProxy ? directExitIp : undefined,
+      directExitIp: account.strictProxyOnly && !skipDirectIpDueToLoopback ? directExitIp : undefined,
       otherAccounts: others,
       maxAccountsPerProxy: params.maxAccountsPerProxy
     })

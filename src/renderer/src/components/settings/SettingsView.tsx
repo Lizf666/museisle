@@ -34,6 +34,7 @@ import type {
 import { cn } from '@/lib/cn'
 import { getMuseIsleApi } from '@/lib/ipcClient'
 import { type SettingsTab, useAppStore } from '@/store/useAppStore'
+import { SubscriptionImportCard } from './SubscriptionImportCard'
 
 interface HeaderPair {
   key: string
@@ -115,6 +116,12 @@ export function SettingsView() {
   const [preLaunchProxyCheck, setPreLaunchProxyCheck] = useState(
     settings.isolation.preLaunchProxyCheck
   )
+  const [checkCnLeakOnProbe, setCheckCnLeakOnProbe] = useState(
+    settings.isolation.checkCnLeakOnProbe !== false
+  )
+  const [blockCnLeakedProxy, setBlockCnLeakedProxy] = useState(
+    Boolean(settings.isolation.blockCnLeakedProxy)
+  )
   const [maxAccountsPerProxy, setMaxAccountsPerProxy] = useState(
     clampMaxAccountsPerProxy(settings.isolation.maxAccountsPerProxy)
   )
@@ -122,6 +129,12 @@ export function SettingsView() {
     Boolean(settings.isolation.relayProxyEnabled)
   )
   const [relayProxyUrl, setRelayProxyUrl] = useState(settings.isolation.relayProxyUrl ?? '')
+  const [chainCoreThroughRelay, setChainCoreThroughRelay] = useState(
+    Boolean(settings.isolation.chainCoreThroughRelay)
+  )
+  const [proxyCoreBinaryPath, setProxyCoreBinaryPath] = useState(
+    settings.isolation.proxyCoreBinaryPath ?? ''
+  )
   const [detectingSystemProxy, setDetectingSystemProxy] = useState(false)
   const [systemProxyHint, setSystemProxyHint] = useState<string | null>(null)
   const [savingRelay, setSavingRelay] = useState(false)
@@ -157,9 +170,13 @@ export function SettingsView() {
     setStaggerMaxMs(settings.isolation.staggerMaxMs)
     setEnforceExitIpCheck(settings.isolation.enforceExitIpCheck)
     setPreLaunchProxyCheck(settings.isolation.preLaunchProxyCheck)
+    setCheckCnLeakOnProbe(settings.isolation.checkCnLeakOnProbe !== false)
+    setBlockCnLeakedProxy(Boolean(settings.isolation.blockCnLeakedProxy))
     setMaxAccountsPerProxy(clampMaxAccountsPerProxy(settings.isolation.maxAccountsPerProxy))
     setRelayProxyEnabled(Boolean(settings.isolation.relayProxyEnabled))
     setRelayProxyUrl(settings.isolation.relayProxyUrl ?? '')
+    setChainCoreThroughRelay(Boolean(settings.isolation.chainCoreThroughRelay))
+    setProxyCoreBinaryPath(settings.isolation.proxyCoreBinaryPath ?? '')
     setMcpPort(settings.mcp.port)
     setRoutingPolicy(settings.mcp.routingPolicy)
     setApprovalMode(settings.mcp.approvalMode)
@@ -279,9 +296,13 @@ export function SettingsView() {
       staggerMaxMs: safeMax,
       enforceExitIpCheck,
       preLaunchProxyCheck,
+      checkCnLeakOnProbe,
+      blockCnLeakedProxy,
       maxAccountsPerProxy: clampMaxAccountsPerProxy(maxAccountsPerProxy),
       relayProxyEnabled,
-      relayProxyUrl: relayProxyUrl.trim()
+      relayProxyUrl: relayProxyUrl.trim(),
+      chainCoreThroughRelay,
+      proxyCoreBinaryPath: proxyCoreBinaryPath.trim()
     }
   }
 
@@ -819,11 +840,14 @@ export function SettingsView() {
             return (
             <>
               <div>
-                <h2 className="text-[16px] font-semibold text-ink">静态代理池与防连坐隔离策略</h2>
+                <h2 className="text-[16px] font-semibold text-ink">代理池、内置核心与防连坐隔离策略</h2>
                 <p className="mt-1 text-[12.5px] text-ink-muted">
-                  支持单代理最多 1~3 个账号可控复用、大陆网络前置中转链路、启动前出口 IP 验真，以及异常代理连坐熔断隔离（Quarantine）。
+                  内置 Mihomo 核心原生支持 Clash 订阅（VLESS+REALITY / Hysteria2 / AnyTLS / OpenVPN 等）与静态代理，支持 Instagram 送中（CN）检测、单代理 1~3 号复用与熔断隔离。
                 </p>
               </div>
+
+              {/* Built-in Core, Clash/OVPN Subscription & CN-Leak Checker */}
+              <SubscriptionImportCard />
 
               {/* Mainland Relay Proxy & Per-Proxy Capacity */}
               <div className="space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
@@ -832,14 +856,14 @@ export function SettingsView() {
                     代理复用上限与大陆前置中转链路
                   </h3>
                   <p className="mt-0.5 text-[11.5px] text-ink-muted">
-                    所有账号始终保持独立的会话分区与浏览器指纹；如需在大陆网络环境下连接海外静态代理，可启用本地前置中转（如 Clash / v2rayN）。
+                    所有账号始终保持独立的会话分区与浏览器指纹；如需在大陆网络环境下连接海外静态代理或 OpenVPN，可启用本地前置中转（如 Clash / v2rayN）。
                   </p>
                 </div>
 
                 {/* Max Accounts Per Proxy (1-3) */}
                 <div>
                   <label className="mb-1.5 block text-[12.5px] font-medium text-ink">
-                    单个静态代理最大绑定账号数
+                    单个代理槽位最大绑定账号数
                   </label>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     {(
@@ -847,7 +871,7 @@ export function SettingsView() {
                         {
                           value: 1,
                           title: '1 个 · 严格 1:1 独占',
-                          desc: '最高隔离级别，每条静态代理仅绑定 1 个账号'
+                          desc: '最高隔离级别，每条代理仅绑定 1 个账号'
                         },
                         {
                           value: 2,
@@ -910,8 +934,19 @@ export function SettingsView() {
                     className="w-full rounded-xl border border-line-strong bg-surface px-3 py-2 font-mono text-[12px] text-ink placeholder:text-ink-faint focus:border-accent-500 disabled:opacity-55"
                   />
 
+                  <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-ink-secondary">
+                    <input
+                      type="checkbox"
+                      disabled={!relayProxyEnabled}
+                      checked={chainCoreThroughRelay}
+                      onChange={(e) => setChainCoreThroughRelay(e.target.checked)}
+                      className="accent-accent-600"
+                    />
+                    同时让内置核心节点（如 OpenVPN / VLESS）经此前置中转代理出站（Hysteria2/UDP 需 SOCKS5 中转）
+                  </label>
+
                   <p className="text-[11px] leading-4 text-ink-muted">
-                    流量路径：Muse 隔离容器 → 本机回环桥接 → 前置中转代理 → 账号专属海外静态代理 → muse.ai。
+                    流量路径：Muse 隔离容器 → 本机回环桥接 →（可选前置中转 / 内置 Mihomo 核心）→ 账号专属节点 → muse.ai。
                     启用后若地址不可用，将严格触发 Fail-Closed 断网保护，绝不静默直连。
                   </p>
 
@@ -938,7 +973,7 @@ export function SettingsView() {
               {/* Batch Import */}
               <div className="space-y-3 rounded-2xl border border-line bg-surface p-5 shadow-card">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-[13.5px] font-semibold text-ink">批量导入静态代理</h3>
+                  <h3 className="text-[13.5px] font-semibold text-ink">快速批量导入（静态代理 / 节点链接 / YAML）</h3>
                   <select
                     value={defaultScheme}
                     onChange={(e) => setDefaultScheme(e.target.value as ProxyScheme)}
@@ -955,7 +990,7 @@ export function SettingsView() {
                   rows={4}
                   value={proxyImportText}
                   onChange={(e) => setProxyImportText(e.target.value)}
-                  placeholder={`每行一条，支持：\nsocks5h://user:pass@1.2.3.4:1080\nhttp://user:pass@5.6.7.8:8080\n1.2.3.4:1080:user:pass`}
+                  placeholder={`支持直接粘贴标准代理或高级节点链接 / Clash YAML：\nsocks5h://user:pass@1.2.3.4:1080\nvless://uuid@host:443?security=reality&pbk=...&flow=xtls-rprx-vision#JP\nhysteria2://pass@host:443?sni=...#SG\nanytls://pass@host:443?sni=...#US`}
                   className="w-full resize-none rounded-xl border border-line-strong bg-main p-3 font-mono text-[12px] text-ink placeholder:text-ink-faint focus:border-accent-500"
                 />
 
@@ -975,7 +1010,7 @@ export function SettingsView() {
                       className="press inline-flex items-center gap-1.5 rounded-xl border border-line-strong bg-main px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-hover disabled:opacity-50"
                     >
                       <Activity className={cn('size-3.5', probingAll && 'animate-pulse')} />
-                      {probingAll ? '批量探活中…' : '批量探活测速'}
+                      {probingAll ? '批量探活与送中检测中…' : '批量探活 + 送中检测'}
                     </button>
 
                     <button
@@ -1017,7 +1052,7 @@ export function SettingsView() {
 
                 {proxies.length === 0 ? (
                   <div className="py-10 text-center text-[12.5px] text-ink-faint">
-                    代理池为空，请先在上方批量导入静态住宅或 ISP 代理
+                    代理池为空，请在上方导入 Clash 订阅、OpenVPN 配置或静态代理
                   </div>
                 ) : (
                   <div className="divide-y divide-line">
@@ -1028,6 +1063,7 @@ export function SettingsView() {
                       )
                       const isFull = assignedIds.length >= savedMaxPerProxy
                       const countryCode = slot.lastCountry?.trim().toUpperCase()
+                      const protocolLabel = (slot.protocol ?? slot.scheme).toUpperCase()
                       const statusBadge =
                         slot.status === 'quarantined'
                           ? { label: '已熔断隔离', cls: 'bg-status-error/14 text-status-error-ink' }
@@ -1051,7 +1087,7 @@ export function SettingsView() {
                           className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[12px]"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span
                                 className={cn(
                                   'shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium',
@@ -1060,10 +1096,34 @@ export function SettingsView() {
                               >
                                 {statusBadge.label}
                               </span>
-                              <span className="truncate font-mono text-ink">
-                                {slot.scheme}://{slot.host}:{slot.port}
+                              <span
+                                className={cn(
+                                  'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold',
+                                  slot.coreManaged
+                                    ? 'bg-accent-50 text-accent-700'
+                                    : 'bg-sunken text-ink-secondary'
+                                )}
+                              >
+                                {protocolLabel}
                               </span>
-                              {slot.hasPassword && (
+                              {slot.label ? (
+                                <>
+                                  <span className="truncate font-medium text-ink">{slot.label}</span>
+                                  <span className="truncate font-mono text-[11px] text-ink-muted">
+                                    {slot.host}:{slot.port}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="truncate font-mono text-ink">
+                                  {slot.scheme}://{slot.host}:{slot.port}
+                                </span>
+                              )}
+                              {slot.protocolDetail && (
+                                <span className="rounded bg-sunken px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                                  {slot.protocolDetail}
+                                </span>
+                              )}
+                              {!slot.coreManaged && slot.hasPassword && (
                                 <span className="rounded bg-sunken px-1 py-0.5 text-[10px] font-medium text-ink-muted">
                                   AUTH
                                 </span>
@@ -1091,6 +1151,26 @@ export function SettingsView() {
                               {typeof slot.lastLatencyMs === 'number' && (
                                 <span className="tabular-nums">{Math.round(slot.lastLatencyMs)}ms</span>
                               )}
+                              {slot.lastCnLeakStatus === 'cn_leaked' && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-status-error/14 px-2 py-0.2 text-[10.5px] font-semibold text-status-error-ink">
+                                  <ShieldAlert className="size-3" />
+                                  送中 (IG:{slot.lastIgCountryCode ?? 'CN'})
+                                </span>
+                              )}
+                              {slot.lastCnLeakStatus === 'clean' && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-status-online/14 px-2 py-0.2 text-[10.5px] font-semibold text-status-online-ink">
+                                  <ShieldCheck className="size-3" />
+                                  未送中 (IG:{slot.lastIgCountryCode ?? '--'})
+                                </span>
+                              )}
+                              {slot.lastCnLeakStatus === 'unknown' && (
+                                <span
+                                  title={slot.lastCnLeakError}
+                                  className="rounded-full bg-sunken px-1.5 py-0.2 text-[10.5px] text-ink-faint"
+                                >
+                                  IG 未知
+                                </span>
+                              )}
                               {assignedNames.length > 0 && (
                                 <span className="text-ink-secondary">
                                   绑定账号 ({assignedNames.length}/{savedMaxPerProxy}):{' '}
@@ -1115,7 +1195,7 @@ export function SettingsView() {
                                   setProbingSlotId(null)
                                 }
                               }}
-                              title="探测出口 IP 与延迟"
+                              title="探测出口 IP、延迟与 Instagram 送中状态"
                               className="press-icon rounded-lg p-1.5 text-ink-muted hover:bg-hover hover:text-ink"
                             >
                               <RefreshCw
@@ -1167,7 +1247,7 @@ export function SettingsView() {
               {/* Warm Pool & Anti-Correlation Stagger Settings */}
               <div className="space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
                 <h3 className="text-[13.5px] font-semibold text-ink">
-                  热保活池容量与跨号防关联错峰调度
+                  热保活池容量、送中拦截与跨号防关联错峰调度
                 </h3>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div>
@@ -1211,6 +1291,18 @@ export function SettingsView() {
                   </div>
                 </div>
 
+                <div>
+                  <label className="mb-1 block text-[12px] font-medium text-ink">
+                    自定义 Mihomo 核心路径（可选，留空自动使用内置/自动下载核心）
+                  </label>
+                  <input
+                    value={proxyCoreBinaryPath}
+                    onChange={(e) => setProxyCoreBinaryPath(e.target.value)}
+                    placeholder="例如：C:\tools\mihomo.exe 或 /usr/local/bin/mihomo（留空自动查找）"
+                    className="w-full rounded-xl border border-line-strong bg-main px-3 py-2 font-mono text-[12px] text-ink placeholder:text-ink-faint"
+                  />
+                </div>
+
                 <div className="space-y-2 pt-1 text-[12.5px]">
                   <label className="flex cursor-pointer items-center gap-2 text-ink-secondary">
                     <input
@@ -1229,6 +1321,24 @@ export function SettingsView() {
                       className="accent-accent-600"
                     />
                     首次激活账号视图前自动运行代理健康探测
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-ink-secondary">
+                    <input
+                      type="checkbox"
+                      checked={checkCnLeakOnProbe}
+                      onChange={(e) => setCheckCnLeakOnProbe(e.target.checked)}
+                      className="accent-accent-600"
+                    />
+                    探活时自动检测节点是否送中（通过 Instagram 移动端接口检查 country_code）
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-ink-secondary">
+                    <input
+                      type="checkbox"
+                      checked={blockCnLeakedProxy}
+                      onChange={(e) => setBlockCnLeakedProxy(e.target.checked)}
+                      className="accent-accent-600"
+                    />
+                    启动账号前拦截已送中节点（若 Instagram 返回 CN 则触发 Fail-Closed 断网保护）
                   </label>
                 </div>
 

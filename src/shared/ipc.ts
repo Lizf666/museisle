@@ -15,6 +15,7 @@ import type {
   OrchestratorConfigUpdateInput,
   OrchestratorMessage,
   OrchestratorTestResult,
+  ProxyCoreStatus,
   ProxyCredentials,
   ProxyProbeResult,
   ProxyScheme,
@@ -24,6 +25,12 @@ import type {
   RoomMode,
   RuntimeStatusSnapshot,
   SplitViewLayout,
+  SubscriptionCheckInput,
+  SubscriptionCheckResult,
+  SubscriptionImportInput,
+  SubscriptionImportResult,
+  SubscriptionPreviewInput,
+  SubscriptionPreviewResult,
   SystemProxyDetectionResult,
   TaskRecord,
   UpdateAccountInput,
@@ -55,7 +62,13 @@ export const IPC_CHANNELS = {
     autoAssign: 'museisle:proxies:auto-assign',
     probe: 'museisle:proxies:probe',
     probeAll: 'museisle:proxies:probe-all',
-    detectSystem: 'museisle:proxies:detect-system'
+    detectSystem: 'museisle:proxies:detect-system',
+    getCoreStatus: 'museisle:proxies:core-status',
+    ensureCore: 'museisle:proxies:core-ensure',
+    pickSubscriptionFile: 'museisle:proxies:subscription-pick-file',
+    previewSubscription: 'museisle:proxies:subscription-preview',
+    checkSubscription: 'museisle:proxies:subscription-check',
+    importSubscription: 'museisle:proxies:subscription-import'
   },
   views: {
     activate: 'museisle:views:activate',
@@ -149,6 +162,7 @@ export interface IsolationAlertEvent {
   code:
     | 'exit_ip_collision'
     | 'direct_ip_leak_blocked'
+    | 'cn_leak_blocked'
     | 'proxy_fail_closed'
     | 'account_quarantined'
     | 'shared_proxy_quarantined'
@@ -218,6 +232,12 @@ export interface MuseIsleApi {
     probe: (slotId: string) => Promise<ProxyProbeResult>
     probeAll: (slotIds?: string[]) => Promise<Record<string, ProxyProbeResult>>
     detectSystem: () => Promise<SystemProxyDetectionResult>
+    getCoreStatus: () => Promise<ProxyCoreStatus>
+    ensureCore: (opts?: { forceDownload?: boolean }) => Promise<ProxyCoreStatus>
+    pickSubscriptionFile: () => Promise<{ canceled: boolean; fileName?: string; content?: string }>
+    previewSubscription: (input: SubscriptionPreviewInput) => Promise<SubscriptionPreviewResult>
+    checkSubscription: (input: SubscriptionCheckInput) => Promise<SubscriptionCheckResult>
+    importSubscription: (input: SubscriptionImportInput) => Promise<SubscriptionImportResult>
   }
   views: {
     activate: (accountId: string, bounds: ViewBounds, slot?: 'primary' | 'secondary') => Promise<AccountRuntimeSnapshot>

@@ -1,0 +1,529 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { deflateRawSync } from 'node:zlib'
+import { afterEach, describe, expect, it } from 'vitest'
+import { load as yamlLoad } from 'js-yaml'
+import {
+  buildMihomoConfigYaml,
+  extractBinaryFromZip,
+  ProxyCoreManager,
+  resolveMihomoReleaseAsset
+} from '../../src/main/isolation/proxyCoreManager'
+import {
+  clearDirectExitIpCache,
+  INSTAGRAM_CN_LEAK_UA,
+  INSTAGRAM_CN_LEAK_URL,
+  parseInstagramCountryCode,
+  probeInstagramCnLeak,
+  probeProxyUrl,
+  verifyAccountEgress
+} from '../../src/main/isolation/proxyHealthCheck'
+import {
+  parseOvpnContent,
+  parseSubscriptionContent
+} from '../../src/main/isolation/subscriptionParser'
+import { SubscriptionService } from '../../src/main/isolation/subscriptionService'
+import { AppStore } from '../../src/main/store/appStore'
+import { SecretStore } from '../../src/main/store/secretStore'
+
+const tempDirs: string[] = []
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'museisle-sub-test-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+function makeMemorySecretStore(dir: string): SecretStore {
+  return new SecretStore({
+    dataDir: dir,
+    safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (plain) => Buffer.from(`enc:${plain}`, 'utf8'),
+      decryptString: (buf) => buf.toString('utf8').replace(/^enc:/, '')
+    }
+  })
+}
+
+function buildMinimalZip(fileName: string, payload: Buffer): Buffer {
+  const nameBuf = Buffer.from(fileName, 'utf8')
+  const compressed = deflateRawSync(payload)
+  const localHeader = Buffer.alloc(30 + nameBuf.length)
+  localHeader.writeUInt32LE(0x04034b50, 0)
+  localHeader.writeUInt16LE(20, 4)
+  localHeader.writeUInt16LE(0, 6)
+  localHeader.writeUInt16LE(8, 8) // deflate
+  localHeader.writeUInt32LE(compressed.length, 18)
+  localHeader.writeUInt32LE(payload.length, 22)
+  localHeader.writeUInt16LE(nameBuf.length, 26)
+  localHeader.writeUInt16LE(0, 28)
+  nameBuf.copy(localHeader, 30)
+
+  const cdOffset = localHeader.length + compressed.length
+  const cdHeader = Buffer.alloc(46 + nameBuf.length)
+  cdHeader.writeUInt32LE(0x02014b50, 0)
+  cdHeader.writeUInt16LE(20, 4)
+  cdHeader.writeUInt16LE(20, 6)
+  cdHeader.writeUInt16LE(0, 8)
+  cdHeader.writeUInt16LE(8, 10)
+  cdHeader.writeUInt32LE(compressed.length, 20)
+  cdHeader.writeUInt32LE(payload.length, 24)
+  cdHeader.writeUInt16LE(nameBuf.length, 28)
+  cdHeader.writeUInt16LE(0, 30)
+  cdHeader.writeUInt16LE(0, 32)
+  cdHeader.writeUInt32LE(0, 42)
+  nameBuf.copy(cdHeader, 46)
+
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(1, 8)
+  eocd.writeUInt16LE(1, 10)
+  eocd.writeUInt32LE(cdHeader.length, 12)
+  eocd.writeUInt32LE(cdOffset, 16)
+
+  return Buffer.concat([localHeader, compressed, cdHeader, eocd])
+}
+
+afterEach(() => {
+  clearDirectExitIpCache()
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+describe('subscriptionParser: Clash YAML, OpenVPN, VLESS+REALITY, Hysteria2, AnyTLS, Base64 URIs', () => {
+  it('parses Clash/Mihomo YAML with openvpn, vless+reality, hysteria2, anytls, and static socks5 preserving all fields', () => {
+    const sampleYaml = `
+mixed-port: 7890
+proxies:
+  - name: JP-OpenVPN-01
+    type: openvpn
+    server: 203.0.113.10
+    port: 1862
+    proto: tcp
+    udp: false
+    username: vpn
+    password: vpn
+    cipher: AES-128-CBC
+    data-ciphers:
+      - AES-128-CBC
+    data-ciphers-fallback: AES-128-CBC
+    auth: SHA1
+    comp-lzo: 'no'
+    ca: |
+      -----BEGIN CERTIFICATE-----
+      MIIBTESTCA
+      -----END CERTIFICATE-----
+    cert: |
+      -----BEGIN CERTIFICATE-----
+      MIIBTESTCERT
+      -----END CERTIFICATE-----
+    key: |
+      -----BEGIN RSA PRIVATE KEY-----
+      MIIBTESTKEY
+      -----END RSA PRIVATE KEY-----
+  - name: JP-VLESS-Reality
+    type: vless
+    server: 203.0.113.20
+    port: 443
+    uuid: 11111111-1111-1111-1111-111111111111
+    tls: true
+    flow: xtls-rprx-vision
+    servername: www.microsoft.com
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+      short-id: 01234567
+  - name: SG-Hysteria2
+    type: hysteria2
+    server: 203.0.113.30
+    port: 443
+    password: hy2-secret-password
+    obfs: salamander
+    obfs-password: obfs-secret
+    sni: sg.example.test
+  - name: US-AnyTLS
+    type: anytls
+    server: 203.0.113.40
+    port: 443
+    password: anytls-secret-password
+    sni: us.example.test
+    client-fingerprint: chrome
+    idle-session-check-interval: 30
+    idle-session-timeout: 30
+    min-idle-session: 0
+  - name: Static-SOCKS5
+    type: socks5
+    server: 198.51.100.5
+    port: 1080
+    username: alice
+    password: bob
+`
+    const res = parseSubscriptionContent(sampleYaml)
+    expect(res.sourceType).toBe('yaml')
+    expect(res.nodes).toHaveLength(5)
+
+    const ovpn = res.nodes[0]!
+    expect(ovpn.protocol).toBe('openvpn')
+    expect(ovpn.coreManaged).toBe(true)
+    expect(ovpn.supported).toBe(true)
+    expect(ovpn.protocolDetail).toBe('TCP · AES-128-CBC')
+    expect(ovpn.coreNode?.['data-ciphers-fallback']).toBe('AES-128-CBC')
+    expect(ovpn.coreNode?.ca).toContain('BEGIN CERTIFICATE')
+    expect(ovpn.coreNode?.key).toContain('BEGIN RSA PRIVATE KEY')
+
+    const vless = res.nodes[1]!
+    expect(vless.protocol).toBe('vless')
+    expect(vless.protocolDetail).toBe('REALITY · Vision')
+    expect(vless.coreManaged).toBe(true)
+
+    const hy2 = res.nodes[2]!
+    expect(hy2.protocol).toBe('hysteria2')
+    expect(hy2.protocolDetail).toBe('obfs:salamander')
+    expect(hy2.coreManaged).toBe(true)
+
+    const anytls = res.nodes[3]!
+    expect(anytls.protocol).toBe('anytls')
+    expect(anytls.protocolDetail).toBe('uTLS:chrome')
+    expect(anytls.coreManaged).toBe(true)
+
+    const staticSocks = res.nodes[4]!
+    expect(staticSocks.protocol).toBe('socks5h')
+    expect(staticSocks.coreManaged).toBe(false)
+    expect(staticSocks.standardCreds).toMatchObject({
+      scheme: 'socks5h',
+      host: '198.51.100.5',
+      port: 1080,
+      username: 'alice',
+      password: 'bob'
+    })
+  })
+
+  it('parses share URI links and Base64 subscriptions (VLESS+REALITY, Hysteria2, AnyTLS, Trojan, VMess, SS, TUIC)', () => {
+    const vmessJson = Buffer.from(
+      JSON.stringify({
+        v: '2',
+        ps: 'TW-VMess',
+        add: '203.0.113.50',
+        port: '443',
+        id: '22222222-2222-2222-2222-222222222222',
+        aid: '0',
+        net: 'ws',
+        host: 'vmess.example.test',
+        path: '/ws',
+        tls: 'tls'
+      }),
+      'utf8'
+    ).toString('base64')
+    const ssAuth = Buffer.from('aes-256-gcm:ss-pass', 'utf8').toString('base64')
+    const lines = [
+      'vless://11111111-1111-1111-1111-111111111111@203.0.113.1:443?security=reality&pbk=PUBKEY123&sid=abcd&sni=www.cloudflare.com&fp=chrome&flow=xtls-rprx-vision#JP-Reality',
+      'hy2://hy2pass@203.0.113.2:443?sni=hy2.test&obfs=salamander&obfs-password=opass&mport=20000-20100#SG-Hy2',
+      'anytls://anypass@203.0.113.3:443?sni=any.test&fp=chrome&alpn=h2,http/1.1&idle_session_check_interval=30#US-AnyTLS',
+      'trojan://tpass@203.0.113.4:443?sni=tr.test&type=grpc&serviceName=trsvc#HK-Trojan',
+      `vmess://${vmessJson}`,
+      `ss://${ssAuth}@203.0.113.5:8388#JP-SS`,
+      'tuic://33333333-3333-3333-3333-333333333333:tuicpass@203.0.113.6:443?congestion_control=bbr&alpn=h3&sni=tuic.test#KR-TUIC'
+    ].join('\n')
+
+    const b64 = Buffer.from(lines, 'utf8').toString('base64')
+    const res = parseSubscriptionContent(b64)
+    expect(res.nodes).toHaveLength(7)
+    expect(res.nodes.map((n) => n.protocol)).toEqual([
+      'vless',
+      'hysteria2',
+      'anytls',
+      'trojan',
+      'vmess',
+      'ss',
+      'tuic'
+    ])
+    expect(res.nodes[0]?.coreNode).toMatchObject({
+      type: 'vless',
+      flow: 'xtls-rprx-vision',
+      'reality-opts': { 'public-key': 'PUBKEY123', 'short-id': 'abcd' }
+    })
+    expect(res.nodes[1]?.coreNode).toMatchObject({
+      type: 'hysteria2',
+      obfs: 'salamander',
+      'obfs-password': 'opass',
+      ports: '20000-20100'
+    })
+    expect(res.nodes[2]?.coreNode).toMatchObject({
+      type: 'anytls',
+      sni: 'any.test',
+      'client-fingerprint': 'chrome',
+      'idle-session-check-interval': 30
+    })
+  })
+
+  it('parses raw .ovpn OpenVPN profile into native mihomo type: openvpn node', () => {
+    const ovpn = `
+client
+dev tun
+proto tcp
+remote 203.0.113.88 1194
+cipher AES-128-CBC
+data-ciphers AES-256-GCM:AES-128-CBC
+data-ciphers-fallback AES-128-CBC
+auth SHA1
+comp-lzo no
+<ca>
+-----BEGIN CERTIFICATE-----
+TESTCA
+-----END CERTIFICATE-----
+</ca>
+<cert>
+-----BEGIN CERTIFICATE-----
+TESTCERT
+-----END CERTIFICATE-----
+</cert>
+<key>
+-----BEGIN RSA PRIVATE KEY-----
+TESTKEY
+-----END RSA PRIVATE KEY-----
+</key>
+`
+    const parsed = parseOvpnContent(ovpn, 'tokyo-residential.ovpn')
+    expect(parsed).not.toBeNull()
+    expect(parsed?.name).toBe('tokyo-residential')
+    expect(parsed?.protocol).toBe('openvpn')
+    expect(parsed?.coreNode).toMatchObject({
+      type: 'openvpn',
+      server: '203.0.113.88',
+      port: 1194,
+      proto: 'tcp',
+      cipher: 'AES-128-CBC',
+      'data-ciphers': ['AES-256-GCM', 'AES-128-CBC'],
+      'data-ciphers-fallback': 'AES-128-CBC',
+      auth: 'SHA1',
+      'comp-lzo': 'no'
+    })
+  })
+})
+
+describe('proxyCoreManager helpers: Mihomo YAML generation & ZIP extraction', () => {
+  it('enforces remote-dns-resolve on OpenVPN/WireGuard and respects relay protocol compatibility', () => {
+    const rendered = buildMihomoConfigYaml(
+      [
+        {
+          key: 'k1',
+          port: 18101,
+          node: { name: 'ovpn-tcp', type: 'openvpn', server: '203.0.113.10', port: 443, proto: 'tcp' }
+        },
+        {
+          key: 'k2',
+          port: 18102,
+          node: { name: 'hy2', type: 'hysteria2', server: '203.0.113.11', port: 443, password: 'x' }
+        }
+      ],
+      {
+        chainThroughRelay: true,
+        relayProxyUrl: 'http://127.0.0.1:7890'
+      }
+    )
+
+    const doc = yamlLoad(rendered) as {
+      listeners: Array<{ port: number; proxy: string }>
+      proxies: Array<Record<string, unknown>>
+    }
+    expect(doc.listeners).toHaveLength(2)
+    const ovpn = doc.proxies.find((p) => p.type === 'openvpn')!
+    expect(ovpn['remote-dns-resolve']).toBe(true)
+    expect(ovpn.dns).toEqual(['1.1.1.1', '8.8.8.8'])
+    // TCP OpenVPN chains over HTTP relay, whereas UDP-only Hysteria2 skips HTTP relay safely.
+    expect(ovpn['dialer-proxy']).toBe('__museisle_relay__')
+    const hy2 = doc.proxies.find((p) => p.type === 'hysteria2')!
+    expect(hy2['dialer-proxy']).toBeUndefined()
+  })
+
+  it('extracts mihomo executable cleanly from a deflated ZIP archive and resolves platform assets', () => {
+    const fakeExe = Buffer.from('MZ-fake-mihomo-binary-content', 'utf8')
+    const zip = buildMinimalZip('mihomo-windows-amd64-compatible.exe', fakeExe)
+    expect(extractBinaryFromZip(zip).toString('utf8')).toBe(fakeExe.toString('utf8'))
+
+    expect(resolveMihomoReleaseAsset('win32', 'x64').archiveType).toBe('zip')
+    expect(resolveMihomoReleaseAsset('darwin', 'arm64').assetName).toContain('darwin-arm64')
+    expect(resolveMihomoReleaseAsset('linux', 'x64').assetName).toContain('linux-amd64-compatible')
+  })
+})
+
+describe('Instagram CN geo-leak ("送中") detection & pre-launch launch gate', () => {
+  it('parses country_code with optional spaces around colon and streams split chunks cleanly', async () => {
+    expect(parseInstagramCountryCode('{"foo":1,"country_code":"CN","bar":2}')).toBe('CN')
+    expect(parseInstagramCountryCode('{"country_code" : "JP"}')).toBe('JP')
+    expect(parseInstagramCountryCode('{"country_code":"invalid"}')).toBeUndefined()
+
+    // Chunk boundary split right in the middle of `"country_code":"CN"`!
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const enc = new TextEncoder()
+        controller.enqueue(enc.encode('<html><body>{"prefix":true,"country_'))
+        controller.enqueue(enc.encode('code" : "CN","suffix":false}</body></html>'))
+        controller.close()
+      }
+    })
+
+    let seenUrl = ''
+    let seenUa = ''
+    const res = await probeInstagramCnLeak('http://127.0.0.1:7890', {
+      fetchImpl: async (_proxy, url, init) => {
+        seenUrl = url
+        seenUa = (init?.headers as Record<string, string>)['User-Agent'] ?? ''
+        return new Response(stream, { status: 200 })
+      }
+    })
+
+    expect(seenUrl).toBe(INSTAGRAM_CN_LEAK_URL)
+    expect(seenUa).toBe(INSTAGRAM_CN_LEAK_UA)
+    expect(res).toMatchObject({
+      status: 'cn_leaked',
+      countryCode: 'CN',
+      isCnLeaked: true
+    })
+  })
+
+  it('attaches Instagram CN-leak status to probeProxyUrl and blocks launch when blockCnLeakedProxy is enabled', async () => {
+    const dir = makeTempDir()
+    const store = new AppStore(dir)
+    const acc = await store.createAccount({ name: 'Muse CN Check', strictProxyOnly: true })
+
+    const fetchMock = (igCode: string) => async (_proxy: string | undefined, url: string) => {
+      if (url.includes('instagram.com')) {
+        return new Response(`<html>"country_code":"${igCode}"</html>`, { status: 200 })
+      }
+      return new Response('ip=203.0.113.99\nloc=JP\n', { status: 200 })
+    }
+
+    const cleanProbe = await probeProxyUrl('http://203.0.113.1:8080', {
+      checkCnLeak: true,
+      fetchImpl: fetchMock('JP')
+    })
+    expect(cleanProbe.ok).toBe(true)
+    expect(cleanProbe.cnLeakStatus).toBe('clean')
+    expect(cleanProbe.igCountryCode).toBe('JP')
+
+    // Even when Cloudflare says JP, Instagram returning CN MUST block when blockCnLeakedProxy is true.
+    const blocked = await verifyAccountEgress({
+      account: acc,
+      proxyUrl: 'http://127.0.0.1:19999',
+      isManagedCoreTunnel: true,
+      blockCnLeakedProxy: true,
+      directExitIp: '198.51.100.1',
+      otherAccounts: [acc],
+      enforceExitIpCheck: true,
+      probeOptions: { fetchImpl: fetchMock('CN') }
+    })
+    expect(blocked.ok).toBe(false)
+    expect(blocked.cnLeakBlocked).toBe(true)
+    expect(blocked.probe?.cnLeakStatus).toBe('cn_leaked')
+
+    // Managed core tunnel on 127.0.0.1 MUST still catch direct-IP leaks!
+    const leakBlocked = await verifyAccountEgress({
+      account: acc,
+      proxyUrl: 'http://127.0.0.1:19999',
+      isManagedCoreTunnel: true,
+      blockCnLeakedProxy: true,
+      directExitIp: '203.0.113.99',
+      otherAccounts: [acc],
+      enforceExitIpCheck: true,
+      probeOptions: { fetchImpl: fetchMock('JP') }
+    })
+    expect(leakBlocked.ok).toBe(false)
+    expect(leakBlocked.collision.reason).toBe('matches_direct_ip')
+  })
+})
+
+describe('SubscriptionService: preview, batch check, CN-leak filtering, and encrypted SecretStore persistence', () => {
+  it('checks subscription nodes, skips CN-leaked nodes, and stores core configs encrypted without plaintext leakage', async () => {
+    const dir = makeTempDir()
+    const appStore = new AppStore(dir)
+    const secretStore = makeMemorySecretStore(dir)
+    const coreManager = new ProxyCoreManager({ userDataDir: dir })
+
+    // Mock withTempListeners to assign deterministic fake loopback URLs per node key.
+    coreManager.withTempListeners = async (items, fn) => {
+      const map = new Map<string, string>()
+      items.forEach((item, idx) => map.set(item.key, `http://127.0.0.1:${29100 + idx}`))
+      return await fn(map)
+    }
+
+    const subYaml = `
+proxies:
+  - name: JP-Clean-OpenVPN
+    type: openvpn
+    server: 203.0.113.101
+    port: 1194
+    proto: tcp
+    password: super-secret-ovpn-password
+    key: "-----BEGIN RSA PRIVATE KEY-----\\nSUPER_SECRET_PRIVATE_KEY\\n-----END RSA PRIVATE KEY-----"
+  - name: HK-Leaked-AnyTLS
+    type: anytls
+    server: 203.0.113.102
+    port: 443
+    password: super-secret-anytls-password
+    sni: hk.example.test
+`
+    const service = new SubscriptionService({
+      appStore,
+      secretStore,
+      coreManager,
+      fetchImpl: async (proxyUrl, url) => {
+        const isFirstNode = proxyUrl?.endsWith(':29100')
+        if (url.includes('instagram.com')) {
+          return new Response(
+            isFirstNode ? '{"country_code":"JP"}' : '{"country_code":"CN"}',
+            { status: 200 }
+          )
+        }
+        return new Response(
+          isFirstNode ? 'ip=203.0.113.101\nloc=JP\n' : 'ip=203.0.113.102\nloc=HK\n',
+          { status: 200 }
+        )
+      }
+    })
+
+    const preview = await service.preview({
+      rawContent: subYaml,
+      sourceLabel: 'private-test.yaml'
+    })
+    expect(preview.totalParsed).toBe(2)
+    expect(preview.supportedCount).toBe(2)
+
+    const checked = await service.check({ sessionId: preview.sessionId, checkCnLeak: true })
+    expect(checked.checkedCount).toBe(2)
+    expect(checked.reachableCount).toBe(2)
+    expect(checked.cleanCount).toBe(1)
+    expect(checked.cnLeakedCount).toBe(1)
+
+    const imported = await service.importSelected({
+      sessionId: preview.sessionId,
+      excludeCnLeaked: true
+    })
+    expect(imported.added).toBe(1)
+    expect(imported.skippedCnLeaked).toBe(1)
+    expect(imported.items[0]).toMatchObject({
+      label: 'JP-Clean-OpenVPN',
+      protocol: 'openvpn',
+      coreManaged: true,
+      lastExitIp: '203.0.113.101',
+      lastCountry: 'JP',
+      lastCnLeakStatus: 'clean',
+      lastIgCountryCode: 'JP'
+    })
+
+    // Hard security invariant: proxy-pool.json MUST NEVER contain plaintext keys or passwords.
+    const poolFile = readFileSync(join(dir, 'proxy-pool.json'), 'utf8')
+    expect(poolFile).not.toContain('SUPER_SECRET_PRIVATE_KEY')
+    expect(poolFile).not.toContain('super-secret-ovpn-password')
+    expect(poolFile).not.toContain('super-secret-anytls-password')
+
+    // Re-importing same clean node deduplicates cleanly.
+    const importedAgain = await service.importSelected({
+      sessionId: preview.sessionId,
+      excludeCnLeaked: true
+    })
+    expect(importedAgain.added).toBe(0)
+    expect(importedAgain.skippedDuplicates).toBe(1)
+  })
+})

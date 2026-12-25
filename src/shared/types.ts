@@ -20,9 +20,42 @@ export type AccountLiveState =
 
 export type ProxyScheme = 'http' | 'https' | 'socks5' | 'socks5h'
 
+export type CoreProxyProtocol =
+  | 'vless'
+  | 'hysteria2'
+  | 'hysteria'
+  | 'anytls'
+  | 'openvpn'
+  | 'ss'
+  | 'ssr'
+  | 'vmess'
+  | 'trojan'
+  | 'tuic'
+  | 'wireguard'
+  | 'snell'
+  | 'mieru'
+  | 'ssh'
+  | 'masque'
+  | 'sudoku'
+  | 'trusttunnel'
+
+export type ProxyProtocol = ProxyScheme | CoreProxyProtocol
+
 export type ProxyMode = 'direct' | ProxyScheme
 
 export type ProxySlotStatus = 'available' | 'assigned' | 'quarantined' | 'error'
+
+export type CnLeakStatus = 'clean' | 'cn_leaked' | 'unknown'
+
+export interface CnLeakCheckResult {
+  status: CnLeakStatus
+  /** ISO-3166-1 alpha-2 country code returned by Instagram signup endpoint (e.g. `JP`, `US`, `CN`). */
+  countryCode?: string
+  /** True when `countryCode === 'CN'` ("送中"). */
+  isCnLeaked: boolean
+  error?: string
+  checkedAt: number
+}
 
 export interface UserAgentBrand {
   brand: string
@@ -160,16 +193,26 @@ export interface UpdateAccountInput {
   eraseHistoryOnStandalone?: boolean
 }
 
-/** Public view of a proxy slot (never exposes plaintext password to renderer). */
+/** Public view of a proxy slot (never exposes plaintext password or private keys to renderer). */
 export interface ProxySlot {
   id: string
   label?: string
   scheme: ProxyScheme
+  /** Underlying protocol (e.g. `vless`, `hysteria2`, `anytls`, `openvpn`, `ss`, `vmess`, `trojan`, `tuic`, `wireguard`). */
+  protocol?: ProxyProtocol
+  /** True when traffic must be tunneled through the built-in proxy core (`mihomo`). */
+  coreManaged?: boolean
+  /** Compact transport/cipher summary for UI display (e.g. `REALITY · Vision`, `TCP · AES-128-CBC`). */
+  protocolDetail?: string
+  /** Optional import origin label (e.g. filename or subscription hostname; never stores raw secret URLs). */
+  sourceLabel?: string
+  /** Deterministic deduplication key for core-managed nodes. */
+  nodeFingerprint?: string
   host: string
   port: number
   username?: string
   hasPassword: boolean
-  /** Reference key inside `SecretStore` for encrypted credentials (main-process internal). */
+  /** Reference key inside `SecretStore` for encrypted credentials or encrypted core node config (main-process internal). */
   secretRef?: string
   status: ProxySlotStatus
   /** Primary bound account ID (kept synced with `assignedAccountIds[0]` for backward compatibility). */
@@ -181,6 +224,12 @@ export interface ProxySlot {
   lastLatencyMs?: number
   lastCheckedAt?: number
   lastError?: string
+  /** Last Instagram `country_code` CN geo-leak ("送中") check status. */
+  lastCnLeakStatus?: CnLeakStatus
+  /** ISO-3166-1 alpha-2 country code returned by Instagram (`CN` means "送中"). */
+  lastIgCountryCode?: string
+  lastCnLeakError?: string
+  lastCnLeakCheckedAt?: number
   quarantinedAt?: number
   quarantinedReason?: string
   createdAt: number
@@ -202,8 +251,98 @@ export interface ProxyProbeResult {
   latencyMs?: number
   suggestedTimezone?: string
   suggestedLocale?: string
+  /** Instagram CN geo-leak ("送中") detection status. */
+  cnLeakStatus?: CnLeakStatus
+  /** ISO-3166-1 alpha-2 country code reported by Instagram (`CN` = 送中). */
+  igCountryCode?: string
+  cnLeakError?: string
   error?: string
   checkedAt: number
+}
+
+export interface ProxyCoreStatus {
+  available: boolean
+  engine: 'mihomo'
+  binaryPath?: string
+  version?: string
+  source?: 'custom' | 'bundled' | 'userData' | 'path'
+  supportedProtocols: CoreProxyProtocol[]
+  error?: string
+}
+
+export interface ParsedSubscriptionNodeSummary {
+  tempId: string
+  name: string
+  protocol: ProxyProtocol
+  protocolDetail?: string
+  host: string
+  port: number
+  coreManaged: boolean
+  supported: boolean
+  unsupportedReason?: string
+  probe?: ProxyProbeResult
+}
+
+export interface SubscriptionPreviewInput {
+  /** Remote Clash/V2Ray subscription URL (`http://` or `https://`). */
+  url?: string
+  /** Raw Clash YAML, URI lines, Base64 URI list, or `.ovpn` content. */
+  rawContent?: string
+  /** Optional display label (e.g. uploaded filename). */
+  sourceLabel?: string
+  /** Optional custom proxy URL used only when fetching `url`. */
+  fetchProxyUrl?: string
+}
+
+export interface SubscriptionPreviewResult {
+  sessionId: string
+  sourceType: 'url' | 'yaml' | 'uri_list' | 'ovpn'
+  sourceLabel?: string
+  totalParsed: number
+  supportedCount: number
+  unsupportedCount: number
+  nodes: ParsedSubscriptionNodeSummary[]
+  warnings: string[]
+}
+
+export interface SubscriptionCheckInput {
+  sessionId: string
+  /** Optional subset of `tempId`s to check; checks all supported nodes when omitted. */
+  tempIds?: string[]
+  /** Run Instagram `country_code` ("送中") detection on every reachable node (default `true`). */
+  checkCnLeak?: boolean
+  /** Max concurrent probes (1..10, default 5). */
+  concurrency?: number
+  /** Per-node timeout in ms (default 12000). */
+  timeoutMs?: number
+}
+
+export interface SubscriptionCheckResult {
+  sessionId: string
+  checkedCount: number
+  reachableCount: number
+  cleanCount: number
+  cnLeakedCount: number
+  unknownCnCount: number
+  results: Record<string, ProxyProbeResult>
+}
+
+export interface SubscriptionImportInput {
+  sessionId: string
+  /** Specific `tempId`s to import; if omitted, imports all supported nodes respecting `excludeCnLeaked` / `onlyReachable`. */
+  tempIds?: string[]
+  /** Skip nodes detected as CN-leaked ("送中"). */
+  excludeCnLeaked?: boolean
+  /** Only import nodes whose probe succeeded. */
+  onlyReachable?: boolean
+}
+
+export interface SubscriptionImportResult {
+  added: number
+  skippedDuplicates: number
+  skippedCnLeaked: number
+  total: number
+  items: ProxySlot[]
 }
 
 export interface SystemProxyDetectionResult {
@@ -404,6 +543,14 @@ export interface IsolationSettings {
   relayProxyEnabled?: boolean
   /** Local upstream relay proxy URL (e.g. `http://127.0.0.1:7890` or `socks5://127.0.0.1:7891`). */
   relayProxyUrl?: string
+  /** Automatically run Instagram `country_code` ("送中") detection during proxy probes (default `true`). */
+  checkCnLeakOnProbe?: boolean
+  /** Block account launch when the bound proxy node is detected as CN-leaked ("送中", `IG: CN`). */
+  blockCnLeakedProxy?: boolean
+  /** Chain built-in proxy core nodes (e.g. OpenVPN) through the Mainland relay proxy when enabled. */
+  chainCoreThroughRelay?: boolean
+  /** Optional custom path to local `mihomo` binary (overrides bundled/userData core). */
+  proxyCoreBinaryPath?: string
 }
 
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -426,6 +573,8 @@ export interface NetworkAuditSnapshot {
   partition: string
   proxySlotId: string | null
   proxyStatus: 'standby' | 'connected' | 'blocked_fail_closed' | 'direct' | 'error'
+  proxyProtocol?: ProxyProtocol
+  coreTunnelActive?: boolean
   localBridgeUrl?: string
   /** True when this account's proxy traffic is chained through the configured Mainland relay proxy. */
   relayActive?: boolean
@@ -433,6 +582,8 @@ export interface NetworkAuditSnapshot {
   relayEndpoint?: string
   verifiedExitIp?: string
   verifiedCountry?: string
+  cnLeakStatus?: CnLeakStatus
+  igCountryCode?: string
   latencyMs?: number
   webrtcPolicy: 'disable_non_proxied_udp'
   quicDisabled: boolean

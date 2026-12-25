@@ -56,7 +56,14 @@ const api: MuseIsleApi = {
     autoAssign: () => ipcRenderer.invoke(IPC_CHANNELS.proxies.autoAssign),
     probe: (slotId) => ipcRenderer.invoke(IPC_CHANNELS.proxies.probe, slotId),
     probeAll: (slotIds) => ipcRenderer.invoke(IPC_CHANNELS.proxies.probeAll, slotIds),
-    detectSystem: () => ipcRenderer.invoke(IPC_CHANNELS.proxies.detectSystem)
+    detectSystem: () => ipcRenderer.invoke(IPC_CHANNELS.proxies.detectSystem),
+    getCoreStatus: () => ipcRenderer.invoke(IPC_CHANNELS.proxies.getCoreStatus),
+    ensureCore: (opts) => ipcRenderer.invoke(IPC_CHANNELS.proxies.ensureCore, opts),
+    pickSubscriptionFile: () => ipcRenderer.invoke(IPC_CHANNELS.proxies.pickSubscriptionFile),
+    previewSubscription: (input) =>
+      ipcRenderer.invoke(IPC_CHANNELS.proxies.previewSubscription, input),
+    checkSubscription: (input) => ipcRenderer.invoke(IPC_CHANNELS.proxies.checkSubscription, input),
+    importSubscription: (input) => ipcRenderer.invoke(IPC_CHANNELS.proxies.importSubscription, input)
   },
   views: {
     activate: (accountId, bounds, slot) =>

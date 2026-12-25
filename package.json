@@ -23,6 +23,7 @@
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "test": "vitest run",
     "test:watch": "vitest",
+    "prepare:core": "node scripts/download-core.mjs",
     "package:win": "npm run build && electron-builder --config electron-builder.yml --win",
     "package:mac": "npm run build && electron-builder --config electron-builder.yml --mac",
     "package:linux": "npm run build && electron-builder --config electron-builder.yml --linux"
@@ -30,6 +31,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.27.1",
     "https-proxy-agent": "^7.0.6",
+    "js-yaml": "^5.6.1",
     "socks-proxy-agent": "^8.0.5",
     "undici": "^7.10.0",
     "zod": "^3.25.0"
@@ -37,6 +39,7 @@
   "devDependencies": {
     "@fontsource-variable/inter": "^5.2.5",
     "@tailwindcss/vite": "^4.1.4",
+    "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",

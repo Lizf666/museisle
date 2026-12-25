@@ -70,7 +70,11 @@ export function createDefaultSettings(): AppSettings {
       enforceExitIpCheck: true,
       preLaunchProxyCheck: true,
       relayProxyEnabled: false,
-      relayProxyUrl: ''
+      relayProxyUrl: '',
+      checkCnLeakOnProbe: true,
+      blockCnLeakedProxy: false,
+      chainCoreThroughRelay: false,
+      proxyCoreBinaryPath: ''
     },
     memory: {
       manualObserverMode: 'off',
@@ -352,7 +356,23 @@ function mergeSettings(raw: unknown): AppSettings {
       relayProxyUrl:
         typeof isolation.relayProxyUrl === 'string'
           ? isolation.relayProxyUrl.trim()
-          : (defaults.isolation.relayProxyUrl ?? '')
+          : (defaults.isolation.relayProxyUrl ?? ''),
+      checkCnLeakOnProbe:
+        typeof isolation.checkCnLeakOnProbe === 'boolean'
+          ? isolation.checkCnLeakOnProbe
+          : Boolean(defaults.isolation.checkCnLeakOnProbe ?? true),
+      blockCnLeakedProxy:
+        typeof isolation.blockCnLeakedProxy === 'boolean'
+          ? isolation.blockCnLeakedProxy
+          : Boolean(defaults.isolation.blockCnLeakedProxy),
+      chainCoreThroughRelay:
+        typeof isolation.chainCoreThroughRelay === 'boolean'
+          ? isolation.chainCoreThroughRelay
+          : Boolean(defaults.isolation.chainCoreThroughRelay),
+      proxyCoreBinaryPath:
+        typeof isolation.proxyCoreBinaryPath === 'string'
+          ? isolation.proxyCoreBinaryPath.trim()
+          : (defaults.isolation.proxyCoreBinaryPath ?? '')
     },
     memory: {
       manualObserverMode:
@@ -799,29 +819,69 @@ export class AppStore {
   }
 
   async addProxySlots(
-    entries: Array<{ creds: ProxyCredentials; secretRef?: string; label?: string }>
+    entries: Array<
+      {
+        creds: ProxyCredentials
+        secretRef?: string
+        label?: string
+      } & Partial<
+        Pick<
+          ProxySlot,
+          | 'protocol'
+          | 'coreManaged'
+          | 'protocolDetail'
+          | 'sourceLabel'
+          | 'nodeFingerprint'
+          | 'lastExitIp'
+          | 'lastCountry'
+          | 'lastLatencyMs'
+          | 'lastCheckedAt'
+          | 'lastError'
+          | 'lastCnLeakStatus'
+          | 'lastIgCountryCode'
+          | 'lastCnLeakError'
+          | 'lastCnLeakCheckedAt'
+        >
+      >
+    >
   ): Promise<{ added: ProxySlot[]; items: ProxySlot[] }> {
     return this.withLock(() => {
       const existing = this.listProxySlots()
-      const seen = new Set(existing.map((slot) => proxyEndpointIdentity(slot)))
+      const seen = new Set(
+        existing.map((slot) => slot.nodeFingerprint || proxyEndpointIdentity(slot))
+      )
       const added: ProxySlot[] = []
       const now = Date.now()
 
       for (const entry of entries) {
-        const identity = proxyEndpointIdentity(entry.creds)
+        const identity = entry.nodeFingerprint || proxyEndpointIdentity(entry.creds)
         if (seen.has(identity)) continue
         seen.add(identity)
         const slot: ProxySlot = {
           id: `px_${randomUUID().slice(0, 12)}`,
           label: entry.label,
           scheme: entry.creds.scheme,
+          protocol: entry.protocol ?? entry.creds.scheme,
+          coreManaged: entry.coreManaged,
+          protocolDetail: entry.protocolDetail,
+          sourceLabel: entry.sourceLabel,
+          nodeFingerprint: entry.nodeFingerprint,
           host: entry.creds.host,
           port: entry.creds.port,
           username: entry.creds.username,
-          hasPassword: Boolean(entry.creds.password),
+          hasPassword: Boolean(entry.creds.password || entry.coreManaged),
           secretRef: entry.secretRef,
           status: 'available',
           assignedAccountIds: [],
+          lastExitIp: entry.lastExitIp,
+          lastCountry: entry.lastCountry,
+          lastLatencyMs: entry.lastLatencyMs,
+          lastCheckedAt: entry.lastCheckedAt,
+          lastError: entry.lastError,
+          lastCnLeakStatus: entry.lastCnLeakStatus,
+          lastIgCountryCode: entry.lastIgCountryCode,
+          lastCnLeakError: entry.lastCnLeakError,
+          lastCnLeakCheckedAt: entry.lastCnLeakCheckedAt,
           createdAt: now
         }
         existing.push(slot)
@@ -850,11 +910,18 @@ export class AppStore {
         | 'label'
         | 'status'
         | 'secretRef'
+        | 'protocol'
+        | 'protocolDetail'
+        | 'coreManaged'
         | 'lastExitIp'
         | 'lastCountry'
         | 'lastLatencyMs'
         | 'lastCheckedAt'
         | 'lastError'
+        | 'lastCnLeakStatus'
+        | 'lastIgCountryCode'
+        | 'lastCnLeakError'
+        | 'lastCnLeakCheckedAt'
         | 'quarantinedAt'
         | 'quarantinedReason'
       >

@@ -26,7 +26,10 @@ import {
   createAvatarProtocolHandler
 } from './isolation/accountAvatarService'
 import { LocalProxyBridgeManager } from './isolation/localProxyBridge'
+import { ProxyCoreManager } from './isolation/proxyCoreManager'
 import type { BrowserWindowLike } from './isolation/runtimeProvider'
+import { SubscriptionService } from './isolation/subscriptionService'
+import { resolveConfiguredRelayProxy } from './isolation/systemProxy'
 import { ElectronIsolatedRuntime } from './isolation/viewManager'
 import { MuseIsleMcpServer } from './mcp/mcpServer'
 import { DiarySummarizer } from './memory/diarySummarizer'
@@ -186,6 +189,27 @@ async function bootstrap(): Promise<void> {
   }
 
   const bridgeManager = new LocalProxyBridgeManager()
+  const coreManager = new ProxyCoreManager({
+    userDataDir,
+    resourceDirs: [
+      join(process.resourcesPath, 'resources'),
+      join(app.getAppPath(), 'resources'),
+      join(__dirname, '../../resources')
+    ],
+    getCustomBinaryPath: () => appStore.getSettings().isolation.proxyCoreBinaryPath,
+    getRelayProxyUrl: () => {
+      try {
+        return resolveConfiguredRelayProxy(appStore.getSettings().isolation)
+      } catch {
+        return undefined
+      }
+    }
+  })
+  const subscriptionService = new SubscriptionService({
+    appStore,
+    secretStore,
+    coreManager
+  })
 
   // Forward-declared references so early runtime callbacks can safely enrich snapshots.
   let museBridgeRef: MuseBridge | null = null
@@ -224,6 +248,7 @@ async function bootstrap(): Promise<void> {
   const runtime = new ElectronIsolatedRuntime({
     store: appStore,
     secretStore,
+    coreManager,
     teamPreloadPath: join(__dirname, '../preload/museTeamPreload.js'),
     bridgeManager,
     onRuntimeUpdated: () => {
@@ -329,6 +354,8 @@ async function bootstrap(): Promise<void> {
     appStore,
     secretStore,
     runtime,
+    coreManager,
+    subscriptionService,
     avatarService,
     museBridge,
     scheduler,
@@ -392,6 +419,7 @@ async function bootstrap(): Promise<void> {
     scheduler.dispose()
     museBridge.dispose()
     await runtime.dispose().catch(() => undefined)
+    await coreManager.closeAll().catch(() => undefined)
     await bridgeManager.closeAll().catch(() => undefined)
   }
 }

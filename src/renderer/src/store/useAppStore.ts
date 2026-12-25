@@ -60,7 +60,11 @@ const DEFAULT_SETTINGS: AppSettings = {
     preLaunchProxyCheck: true,
     maxAccountsPerProxy: 3,
     relayProxyEnabled: false,
-    relayProxyUrl: ''
+    relayProxyUrl: '',
+    checkCnLeakOnProbe: true,
+    blockCnLeakedProxy: false,
+    chainCoreThroughRelay: false,
+    proxyCoreBinaryPath: ''
   },
   memory: {
     manualObserverMode: 'off',
@@ -529,13 +533,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
               ? '检测到出口 IP 撞车，已拦截加载'
               : alert.code === 'direct_ip_leak_blocked'
                 ? '已阻止直连泄漏风险'
-                : alert.code === 'proxy_fail_closed'
-                  ? '代理故障，已触发 Fail-Closed 断网保护'
-                  : alert.code === 'account_quarantined'
-                    ? '账号及代理已熔断隔离'
-                    : alert.code === 'shared_proxy_quarantined'
-                      ? '共享代理已熔断，同槽账号已断网保护'
-                      : '站点适配层降级提示',
+                : alert.code === 'cn_leak_blocked'
+                  ? '检测到节点已送中（IG: CN），已拦截加载'
+                  : alert.code === 'proxy_fail_closed'
+                    ? '代理故障，已触发 Fail-Closed 断网保护'
+                    : alert.code === 'account_quarantined'
+                      ? '账号及代理已熔断隔离'
+                      : alert.code === 'shared_proxy_quarantined'
+                        ? '共享代理已熔断，同槽账号已断网保护'
+                        : '站点适配层降级提示',
           detail: alert.message
         })
       })

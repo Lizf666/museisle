@@ -118,11 +118,22 @@ export function MuseViewportHeader({
     setAuditing(true)
     try {
       const snapshot = await api.accounts.networkAudit(account.id)
+      const cnSummary =
+        snapshot.cnLeakStatus === 'cn_leaked'
+          ? ` · ⚠️已送中(IG:${snapshot.igCountryCode ?? 'CN'})`
+          : snapshot.cnLeakStatus === 'clean' && snapshot.igCountryCode
+            ? ` · 未送中(IG:${snapshot.igCountryCode})`
+            : ''
       pushToast({
-        tone: snapshot.proxyStatus === 'connected' ? 'success' : 'warning',
+        tone:
+          snapshot.cnLeakStatus === 'cn_leaked'
+            ? 'error'
+            : snapshot.proxyStatus === 'connected'
+              ? 'success'
+              : 'warning',
         title: `防泄漏体检 · ${account.name}`,
         detail: snapshot.verifiedExitIp
-          ? `出口 ${snapshot.verifiedExitIp} (${snapshot.verifiedCountry ?? '--'}) · 延迟 ${snapshot.latencyMs ?? '--'}ms${
+          ? `出口 ${snapshot.verifiedExitIp} (${snapshot.verifiedCountry ?? '--'})${cnSummary} · 延迟 ${snapshot.latencyMs ?? '--'}ms${
               snapshot.relayActive ? ` · 经中转 ${snapshot.relayEndpoint ?? '已启用'}` : ''
             } · WebRTC/QUIC/DNS/CDP 正常`
           : snapshot.lastError || `状态：${snapshot.proxyStatus}`
@@ -301,6 +312,31 @@ export function MuseViewportHeader({
 
                 {proxySlot && (
                   <>
+                    <span className="text-ink-muted">代理协议</span>
+                    <span className="truncate font-mono text-[11px] text-ink">
+                      {(proxySlot.protocol ?? proxySlot.scheme).toUpperCase()}
+                      {proxySlot.protocolDetail ? ` · ${proxySlot.protocolDetail}` : ''}
+                      {proxySlot.coreManaged ? ' (mihomo)' : ''}
+                    </span>
+
+                    <span className="text-ink-muted">送中检测</span>
+                    <span
+                      className={cn(
+                        'truncate text-[11px] font-medium',
+                        (runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus) === 'cn_leaked'
+                          ? 'text-status-error-ink'
+                          : (runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus) === 'clean'
+                            ? 'text-status-online-ink'
+                            : 'text-ink-muted'
+                      )}
+                    >
+                      {(runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus) === 'cn_leaked'
+                        ? `⚠️ 已送中 (IG: ${runtime?.network.igCountryCode ?? proxySlot.lastIgCountryCode ?? 'CN'})`
+                        : (runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus) === 'clean'
+                          ? `未送中 (IG: ${runtime?.network.igCountryCode ?? proxySlot.lastIgCountryCode ?? '--'})`
+                          : '未检测'}
+                    </span>
+
                     <span className="text-ink-muted">代理复用</span>
                     <span className="truncate text-ink-secondary tabular-nums">
                       {slotAssignedCount > 1

@@ -7,10 +7,12 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { readFileSync } from 'node:fs'
+import { basename } from 'node:path'
+import { dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS, type McpServerStatus } from '@shared/ipc'
 import { getSlotAssignedAccountIds } from '@shared/proxyPool'
-import { buildProxyUrl, normalizeProxyUrl, proxyEndpointIdentity } from '@shared/proxyUrl'
+import { proxyEndpointIdentity } from '@shared/proxyUrl'
 import type {
   AppSettings,
   CreateAccountInput,
@@ -28,14 +30,21 @@ import type {
   RoomMode,
   RuntimeStatusSnapshot,
   SplitViewLayout,
+  SubscriptionCheckInput,
+  SubscriptionImportInput,
+  SubscriptionPreviewInput,
   TaskRecord,
   ThemeMode,
   UpdateAccountInput,
   ViewBounds
 } from '@shared/types'
-import { probeProxyUrl, runWithConcurrency } from '../isolation/proxyHealthCheck'
-import { detectSystemProxy, resolveConfiguredRelayProxy } from '../isolation/systemProxy'
 import type { AccountAvatarService } from '../isolation/accountAvatarService'
+import type { ProxyCoreManager } from '../isolation/proxyCoreManager'
+import { probeProxyUrl, runWithConcurrency } from '../isolation/proxyHealthCheck'
+import { loadSlotCoreNode, resolveStandardSlotProxyUrl } from '../isolation/slotResolver'
+import { parseSubscriptionContent } from '../isolation/subscriptionParser'
+import type { SubscriptionService } from '../isolation/subscriptionService'
+import { detectSystemProxy, resolveConfiguredRelayProxy } from '../isolation/systemProxy'
 import type { ElectronIsolatedRuntime } from '../isolation/viewManager'
 import type { MuseIsleMcpServer } from '../mcp/mcpServer'
 import type { DiarySummarizer } from '../memory/diarySummarizer'
@@ -51,6 +60,8 @@ export interface IpcHandlerDependencies {
   appStore: AppStore
   secretStore: SecretStore
   runtime: ElectronIsolatedRuntime
+  coreManager?: ProxyCoreManager
+  subscriptionService?: SubscriptionService
   avatarService?: AccountAvatarService
   museBridge: MuseBridge
   scheduler: StaggeredTaskScheduler
@@ -66,56 +77,6 @@ export interface IpcHandlerDependencies {
   onThemeChanged?: (theme: ThemeMode) => void
 }
 
-async function resolveSlotProxyUrl(
-  slot: ProxySlot,
-  secretStore: SecretStore
-): Promise<string> {
-  let password: string | undefined
-  if (slot.hasPassword) {
-    if (!slot.secretRef) {
-      throw new Error(`Encrypted proxy password unavailable for slot ${slot.id}`)
-    }
-    const rawSecret = await secretStore.getSecret(slot.secretRef)
-    if (rawSecret === null) {
-      throw new Error(`Missing encrypted proxy credential for slot ${slot.id}`)
-    }
-    const trimmed = rawSecret.trim()
-    if (trimmed.startsWith('{')) {
-      try {
-        const parsed = JSON.parse(trimmed) as { password?: string; url?: string }
-        if (parsed.url) {
-          const normalized = normalizeProxyUrl(parsed.url)
-          if (!normalized) {
-            throw new Error(`Invalid stored proxy URL for slot ${slot.id}`)
-          }
-          return normalized
-        }
-        password = parsed.password
-      } catch (err) {
-        if (err instanceof Error && err.message.startsWith('Invalid stored proxy URL')) {
-          throw err
-        }
-        password = rawSecret
-      }
-    } else {
-      password = rawSecret
-    }
-  }
-
-  const built = buildProxyUrl({
-    scheme: slot.scheme,
-    host: slot.host,
-    port: slot.port,
-    username: slot.username,
-    password
-  })
-  const normalized = normalizeProxyUrl(built)
-  if (!normalized) {
-    throw new Error(`Proxy slot ${slot.id} produced an invalid proxy URL`)
-  }
-  return normalized
-}
-
 function didFingerprintGeoChange(
   prev: MuseAccount['fingerprint'],
   next: MuseAccount['fingerprint']
@@ -127,36 +88,28 @@ function didFingerprintGeoChange(
   )
 }
 
-async function probeAndPersistSlot(
+async function persistProbeResultForSlot(
   slot: ProxySlot,
+  result: ProxyProbeResult,
   appStore: AppStore,
-  secretStore: SecretStore,
   runtime: ElectronIsolatedRuntime,
   emitAccountUpdated: (account: MuseAccount) => void
 ): Promise<ProxyProbeResult> {
-  let proxyUrl: string
-  let relayProxyUrl: string | undefined
-  try {
-    proxyUrl = await resolveSlotProxyUrl(slot, secretStore)
-    relayProxyUrl = resolveConfiguredRelayProxy(appStore.getSettings().isolation)
-  } catch (err) {
-    const error = err instanceof Error ? err.message : String(err)
-    const checkedAt = Date.now()
-    await appStore.updateProxySlot(slot.id, {
-      lastCheckedAt: checkedAt,
-      lastError: error
-    })
-    return { ok: false, error, checkedAt }
-  }
-
-  const result = await probeProxyUrl(proxyUrl, { relayProxyUrl })
   const assignedIds = getSlotAssignedAccountIds(slot)
   const patch: Parameters<AppStore['updateProxySlot']>[1] = {
     lastCheckedAt: result.checkedAt,
     lastLatencyMs: result.latencyMs,
     lastExitIp: result.exitIp ?? slot.lastExitIp,
     lastCountry: result.country ?? slot.lastCountry,
-    lastError: result.ok ? undefined : result.error
+    lastError: result.ok ? undefined : result.error,
+    ...(result.cnLeakStatus
+      ? {
+          lastCnLeakStatus: result.cnLeakStatus,
+          lastIgCountryCode: result.igCountryCode,
+          lastCnLeakError: result.cnLeakError,
+          lastCnLeakCheckedAt: result.checkedAt
+        }
+      : {})
   }
 
   if (slot.status === 'error' && result.ok) {
@@ -189,6 +142,69 @@ async function probeAndPersistSlot(
   return result
 }
 
+async function probeAndPersistSlot(
+  slot: ProxySlot,
+  appStore: AppStore,
+  secretStore: SecretStore,
+  runtime: ElectronIsolatedRuntime,
+  emitAccountUpdated: (account: MuseAccount) => void,
+  coreManager?: ProxyCoreManager,
+  preboundLocalUrl?: string
+): Promise<ProxyProbeResult> {
+  const isolation = appStore.getSettings().isolation
+  const checkCnLeak = isolation.checkCnLeakOnProbe !== false
+
+  let result: ProxyProbeResult
+  try {
+    if (slot.coreManaged) {
+      if (preboundLocalUrl) {
+        result = await probeProxyUrl(preboundLocalUrl, { checkCnLeak })
+      } else {
+        const liveUrl = coreManager?.getSlotTunnelUrl(slot.id)
+        if (liveUrl) {
+          result = await probeProxyUrl(liveUrl, { checkCnLeak })
+        } else {
+          if (!coreManager) {
+            throw new Error(`Built-in proxy core unavailable for ${slot.protocol ?? 'core'} slot ${slot.id}`)
+          }
+          const coreNode = await loadSlotCoreNode(slot, secretStore)
+          const relayProxyUrl = isolation.chainCoreThroughRelay
+            ? resolveConfiguredRelayProxy(isolation)
+            : undefined
+          result = await coreManager.withTempListeners(
+            [{ key: slot.id, node: coreNode }],
+            async (urlMap) => {
+              const tempUrl = urlMap.get(slot.id)
+              if (!tempUrl) {
+                return { ok: false, error: '未能启动内置代理核心临时监听端口', checkedAt: Date.now() }
+              }
+              return await probeProxyUrl(tempUrl, { checkCnLeak })
+            },
+            {
+              relayProxyUrl,
+              chainThroughRelay: Boolean(isolation.chainCoreThroughRelay && relayProxyUrl)
+            }
+          )
+        }
+      }
+    } else {
+      const proxyUrl = await resolveStandardSlotProxyUrl(slot, secretStore)
+      const relayProxyUrl = resolveConfiguredRelayProxy(isolation)
+      result = await probeProxyUrl(proxyUrl, { relayProxyUrl, checkCnLeak })
+    }
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err)
+    const checkedAt = Date.now()
+    await appStore.updateProxySlot(slot.id, {
+      lastCheckedAt: checkedAt,
+      lastError: error
+    })
+    return { ok: false, error, checkedAt }
+  }
+
+  return await persistProbeResultForSlot(slot, result, appStore, runtime, emitAccountUpdated)
+}
+
 async function reconcileMcpServer(
   prev: McpSettings,
   next: McpSettings,
@@ -219,6 +235,8 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
     appStore,
     secretStore,
     runtime,
+    coreManager,
+    subscriptionService,
     avatarService,
     museBridge,
     scheduler,
@@ -384,24 +402,54 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
   handle(
     IPC_CHANNELS.proxies.import,
     async (_event, rawText: string, defaultScheme?: ProxyScheme) => {
-      const parsed = appStore.parseImportLines(rawText, defaultScheme)
-      const passwordByIdentity = new Map<string, string>()
-      for (const creds of parsed) {
-        if (creds.password) {
-          const identity = proxyEndpointIdentity(creds)
-          if (!passwordByIdentity.has(identity)) {
-            passwordByIdentity.set(identity, creds.password)
+      const parsedPayload = parseSubscriptionContent(rawText, { defaultScheme })
+      const supportedNodes = parsedPayload.nodes.filter((n) => n.supported)
+
+      const entries: Parameters<AppStore['addProxySlots']>[0] = []
+      const secretPayloadByIdentity = new Map<string, string>()
+
+      for (const node of supportedNodes) {
+        if (node.coreManaged && node.coreNode) {
+          entries.push({
+            creds: {
+              scheme: 'socks5h',
+              host: node.host,
+              port: node.port,
+              password: 'core'
+            },
+            label: node.name,
+            protocol: node.protocol,
+            coreManaged: true,
+            protocolDetail: node.protocolDetail,
+            nodeFingerprint: node.nodeFingerprint
+          })
+          secretPayloadByIdentity.set(
+            node.nodeFingerprint,
+            JSON.stringify({ coreNode: node.coreNode })
+          )
+        } else if (node.standardCreds) {
+          const identity = proxyEndpointIdentity(node.standardCreds)
+          entries.push({
+            creds: node.standardCreds,
+            label: node.name !== `${node.standardCreds.scheme.toUpperCase()}-${node.host}:${node.port}` ? node.name : undefined,
+            protocol: node.standardCreds.scheme,
+            coreManaged: false,
+            nodeFingerprint: identity
+          })
+          if (node.standardCreds.password && !secretPayloadByIdentity.has(identity)) {
+            secretPayloadByIdentity.set(identity, node.standardCreds.password)
           }
         }
       }
 
-      const res = await appStore.addProxySlots(parsed.map((creds) => ({ creds })))
+      const res = await appStore.addProxySlots(entries)
 
       for (const slot of res.added) {
-        const password = passwordByIdentity.get(proxyEndpointIdentity(slot))
-        if (password) {
+        const lookupKey = slot.nodeFingerprint || proxyEndpointIdentity(slot)
+        const payload = secretPayloadByIdentity.get(lookupKey)
+        if (payload) {
           const secretRef = `proxy.${slot.id}`
-          await secretStore.setSecret(secretRef, password)
+          await secretStore.setSecret(secretRef, payload)
           await appStore.updateProxySlot(slot.id, { secretRef })
         }
       }
@@ -442,6 +490,7 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
   handle(IPC_CHANNELS.proxies.remove, async (_event, slotId: string) => {
     const existing = appStore.getProxySlot(slotId)
     const boundAccountIds = existing ? getSlotAssignedAccountIds(existing) : []
+    await coreManager?.stopSlotTunnel(slotId).catch(() => undefined)
     const items = await appStore.removeProxySlot(slotId)
     if (existing?.secretRef) {
       await secretStore.deleteSecret(existing.secretRef).catch(() => undefined)
@@ -458,6 +507,7 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
   handle(IPC_CHANNELS.proxies.quarantine, async (_event, slotId: string, reason?: string) => {
     const existing = appStore.getProxySlot(slotId)
     const prevOwners = existing ? getSlotAssignedAccountIds(existing) : []
+    await coreManager?.stopSlotTunnel(slotId).catch(() => undefined)
     const slot = await appStore.quarantineProxySlot(slotId, reason)
     for (const ownerId of prevOwners) {
       await runtime.destroyAccountView(ownerId).catch(() => undefined)
@@ -515,7 +565,14 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
     if (!slot) {
       throw new Error(`Proxy slot not found: ${slotId}`)
     }
-    const result = await probeAndPersistSlot(slot, appStore, secretStore, runtime, emitAccountUpdated)
+    const result = await probeAndPersistSlot(
+      slot,
+      appStore,
+      secretStore,
+      runtime,
+      emitAccountUpdated,
+      coreManager
+    )
     emitRuntimeUpdated()
     return result
   })
@@ -527,22 +584,199 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
         ? allSlots.filter((slot) => slotIds.includes(slot.id))
         : allSlots
 
-    const entries = await runWithConcurrency(
-      targets,
-      async (slot) =>
-        [
-          slot.id,
-          await probeAndPersistSlot(slot, appStore, secretStore, runtime, emitAccountUpdated)
-        ] as const,
-      5
-    )
+    const results: Record<string, ProxyProbeResult> = {}
+    const directTargets: ProxySlot[] = []
+    const idleCoreSlots: ProxySlot[] = []
+
+    for (const slot of targets) {
+      if (slot.coreManaged && !coreManager?.getSlotTunnelUrl(slot.id)) {
+        idleCoreSlots.push(slot)
+      } else {
+        directTargets.push(slot)
+      }
+    }
+
+    if (directTargets.length > 0) {
+      const entries = await runWithConcurrency(
+        directTargets,
+        async (slot) =>
+          [
+            slot.id,
+            await probeAndPersistSlot(
+              slot,
+              appStore,
+              secretStore,
+              runtime,
+              emitAccountUpdated,
+              coreManager
+            )
+          ] as const,
+        5
+      )
+      for (const [id, res] of entries) {
+        results[id] = res
+      }
+    }
+
+    if (idleCoreSlots.length > 0) {
+      const batchNodes: Array<{ slot: ProxySlot; coreNode: Record<string, unknown> }> = []
+      for (const slot of idleCoreSlots) {
+        try {
+          const coreNode = await loadSlotCoreNode(slot, secretStore)
+          batchNodes.push({ slot, coreNode })
+        } catch (err) {
+          const error = err instanceof Error ? err.message : String(err)
+          const checkedAt = Date.now()
+          await appStore.updateProxySlot(slot.id, { lastCheckedAt: checkedAt, lastError: error })
+          results[slot.id] = { ok: false, error, checkedAt }
+        }
+      }
+
+      if (batchNodes.length > 0 && coreManager) {
+        const isolation = appStore.getSettings().isolation
+        let relayProxyUrl: string | undefined
+        try {
+          relayProxyUrl = isolation.chainCoreThroughRelay
+            ? resolveConfiguredRelayProxy(isolation)
+            : undefined
+        } catch {
+          relayProxyUrl = undefined
+        }
+        try {
+          await coreManager.withTempListeners(
+            batchNodes.map((b) => ({ key: b.slot.id, node: b.coreNode })),
+            async (urlMap) => {
+              const entries = await runWithConcurrency(
+                batchNodes,
+                async ({ slot }) =>
+                  [
+                    slot.id,
+                    await probeAndPersistSlot(
+                      slot,
+                      appStore,
+                      secretStore,
+                      runtime,
+                      emitAccountUpdated,
+                      coreManager,
+                      urlMap.get(slot.id)
+                    )
+                  ] as const,
+                5
+              )
+              for (const [id, res] of entries) {
+                results[id] = res
+              }
+            },
+            {
+              relayProxyUrl,
+              chainThroughRelay: Boolean(isolation.chainCoreThroughRelay && relayProxyUrl)
+            }
+          )
+        } catch (err) {
+          const error = err instanceof Error ? err.message : String(err)
+          const checkedAt = Date.now()
+          for (const { slot } of batchNodes) {
+            await appStore.updateProxySlot(slot.id, { lastCheckedAt: checkedAt, lastError: error })
+            results[slot.id] = { ok: false, error, checkedAt }
+          }
+        }
+      } else if (batchNodes.length > 0) {
+        const error = '内置代理核心服务不可用'
+        const checkedAt = Date.now()
+        for (const { slot } of batchNodes) {
+          await appStore.updateProxySlot(slot.id, { lastCheckedAt: checkedAt, lastError: error })
+          results[slot.id] = { ok: false, error, checkedAt }
+        }
+      }
+    }
+
     emitRuntimeUpdated()
-    return Object.fromEntries(entries)
+    return results
   })
 
   handle(IPC_CHANNELS.proxies.detectSystem, async () => {
     return await detectSystemProxy()
   })
+
+  handle(IPC_CHANNELS.proxies.getCoreStatus, async () => {
+    if (!coreManager) {
+      return {
+        available: false,
+        engine: 'mihomo' as const,
+        supportedProtocols: [],
+        error: '内置代理核心管理器未初始化'
+      }
+    }
+    return await coreManager.getStatus()
+  })
+
+  handle(
+    IPC_CHANNELS.proxies.ensureCore,
+    async (_event, opts?: { forceDownload?: boolean }) => {
+      if (!coreManager) {
+        return {
+          available: false,
+          engine: 'mihomo' as const,
+          supportedProtocols: [],
+          error: '内置代理核心管理器未初始化'
+        }
+      }
+      return await coreManager.ensureCoreBinary(opts)
+    }
+  )
+
+  handle(IPC_CHANNELS.proxies.pickSubscriptionFile, async () => {
+    const res = await dialog.showOpenDialog({
+      title: '选择 Clash / Mihomo YAML 或 OpenVPN (.ovpn) 配置文件',
+      properties: ['openFile'],
+      filters: [
+        { name: '代理订阅与配置文件', extensions: ['yaml', 'yml', 'ovpn', 'txt', 'conf'] },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    })
+    if (res.canceled || res.filePaths.length === 0) {
+      return { canceled: true }
+    }
+    const filePath = res.filePaths[0]!
+    const content = readFileSync(filePath, 'utf8')
+    return {
+      canceled: false,
+      fileName: basename(filePath),
+      content
+    }
+  })
+
+  handle(
+    IPC_CHANNELS.proxies.previewSubscription,
+    async (_event, input: SubscriptionPreviewInput) => {
+      if (!subscriptionService) {
+        throw new Error('订阅解析服务未初始化')
+      }
+      return await subscriptionService.preview(input)
+    }
+  )
+
+  handle(
+    IPC_CHANNELS.proxies.checkSubscription,
+    async (_event, input: SubscriptionCheckInput) => {
+      if (!subscriptionService) {
+        throw new Error('订阅检测服务未初始化')
+      }
+      return await subscriptionService.check(input)
+    }
+  )
+
+  handle(
+    IPC_CHANNELS.proxies.importSubscription,
+    async (_event, input: SubscriptionImportInput) => {
+      if (!subscriptionService) {
+        throw new Error('订阅导入服务未初始化')
+      }
+      const res = await subscriptionService.importSelected(input)
+      emitRuntimeUpdated()
+      return res
+    }
+  )
 
   // ---------------------------------------------------------------------------
   // Views / SplitView / Runtime
@@ -845,7 +1079,10 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
 
     if (
       Boolean(prev.isolation.relayProxyEnabled) !== Boolean(next.isolation.relayProxyEnabled) ||
-      (prev.isolation.relayProxyUrl ?? '') !== (next.isolation.relayProxyUrl ?? '')
+      (prev.isolation.relayProxyUrl ?? '') !== (next.isolation.relayProxyUrl ?? '') ||
+      Boolean(prev.isolation.chainCoreThroughRelay) !== Boolean(next.isolation.chainCoreThroughRelay) ||
+      (prev.isolation.proxyCoreBinaryPath ?? '') !== (next.isolation.proxyCoreBinaryPath ?? '') ||
+      Boolean(prev.isolation.blockCnLeakedProxy) !== Boolean(next.isolation.blockCnLeakedProxy)
     ) {
       await runtime.handleProxySettingsChanged()
     }

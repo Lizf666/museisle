@@ -45,6 +45,13 @@ function formatProxyOption(
   currentAccountId?: string
 ): string {
   const country = slot.lastCountry?.trim().toUpperCase()
+  const protoTag = slot.coreManaged && slot.protocol ? `[${slot.protocol.toUpperCase()}] ` : ''
+  const cnTag =
+    slot.lastCnLeakStatus === 'cn_leaked'
+      ? ' [⚠️送中]'
+      : slot.lastCnLeakStatus === 'clean' && slot.lastIgCountryCode
+        ? ` [IG:${slot.lastIgCountryCode}]`
+        : ''
   const region = country ? `[${country}] ` : ''
   const latency = slot.lastLatencyMs ? ` · ${Math.round(slot.lastLatencyMs)}ms` : ''
   const name = slot.label
@@ -64,7 +71,7 @@ function formatProxyOption(
   } else if (isCurrent) {
     capacityTag = ' [当前]'
   }
-  return `${region}${name}${latency}${capacityTag}`
+  return `${protoTag}${region}${name}${latency}${cnTag}${capacityTag}`
 }
 
 export function AccountModal() {
