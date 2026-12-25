@@ -359,6 +359,10 @@ export interface ExitIpCollisionCheck {
   directExitIp?: string
   collidingAccountId?: string
   collidingAccountName?: string
+  /** Total accounts (including current account) using this exact exit IP. */
+  sharedAccountCount?: number
+  /** Peer account names currently sharing this exact exit IP. */
+  sharedAccountNames?: string[]
   reason?: 'matches_direct_ip' | 'collides_with_account' | 'probe_failed'
   message?: string
 }
@@ -529,13 +533,13 @@ export interface McpApprovalRequest {
 export interface IsolationSettings {
   /** Number of active Muse views kept warm in memory (1..8, default 4). */
   warmPoolSize: number
-  /** Maximum accounts allowed to share a single proxy slot (1..3, default 3). */
+  /** Maximum accounts allowed to share a single proxy slot (`0` = unlimited, default; or `1..3`). */
   maxAccountsPerProxy: number
   /** Minimum anti-correlation stagger delay in ms (default 3000). */
   staggerMinMs: number
   /** Maximum anti-correlation stagger delay in ms (default 12000). */
   staggerMaxMs: number
-  /** Block account launch when exit IP collides with direct IP or another proxy slot. */
+  /** Block account launch when exit IP leaks host direct IP (and optionally enforces positive maxAccountsPerProxy cap). */
   enforceExitIpCheck: boolean
   /** Automatically verify proxy health before loading `https://muse.ai`. */
   preLaunchProxyCheck: boolean
@@ -561,6 +565,8 @@ export interface AppSettings {
   theme: ThemeMode
   /** Internal one-time migration marker for switching legacy default `'dark'` to `'light'`. */
   themeDefaultMigratedV2?: boolean
+  /** Internal one-time migration marker for switching legacy per-IP cap to unlimited (`0`). */
+  unlimitedIpSharingMigratedV1?: boolean
   locale: LocaleCode
   isolation: IsolationSettings
   memory: MemorySettings
@@ -582,6 +588,10 @@ export interface NetworkAuditSnapshot {
   relayEndpoint?: string
   verifiedExitIp?: string
   verifiedCountry?: string
+  /** Number of accounts currently using this exact exit IP (or proxy slot). */
+  ipSharedAccountCount?: number
+  /** Names of accounts currently using this exact exit IP (or proxy slot). */
+  ipSharedAccountNames?: string[]
   cnLeakStatus?: CnLeakStatus
   igCountryCode?: string
   latencyMs?: number

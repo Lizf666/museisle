@@ -699,10 +699,22 @@ export function SubscriptionImportCard() {
                               送中 (IG:{probe.igCountryCode ?? 'CN'})
                             </span>
                           ) : probe.cnLeakStatus === 'clean' ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-status-online/14 px-2 py-0.5 text-[10.5px] font-semibold text-status-online-ink">
-                              <ShieldCheck className="size-3" />
-                              未送中 (IG:{probe.igCountryCode})
-                            </span>
+                            probe.country &&
+                            probe.igCountryCode &&
+                            probe.country !== probe.igCountryCode ? (
+                              <span
+                                title={`未送中，但 Meta 识别地区 (${probe.igCountryCode}) 与出口国家 (${probe.country}) 不一致，可能影响部分地区功能`}
+                                className="inline-flex items-center gap-1 rounded-full bg-status-attention/15 px-2 py-0.5 text-[10.5px] font-semibold text-status-attention-ink"
+                              >
+                                <ShieldAlert className="size-3" />
+                                地区错配 (IG:{probe.igCountryCode}≠{probe.country})
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-status-online/14 px-2 py-0.5 text-[10.5px] font-semibold text-status-online-ink">
+                                <ShieldCheck className="size-3" />
+                                未送中 (IG:{probe.igCountryCode})
+                              </span>
+                            )
                           ) : (
                             <span
                               title={probe.cnLeakError}

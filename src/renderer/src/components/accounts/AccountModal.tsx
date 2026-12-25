@@ -17,7 +17,11 @@ import {
   inferRegionCodeFromTimezone,
   lookupGeoProfileForCountry
 } from '@shared/geoProfiles'
-import { clampMaxAccountsPerProxy, getSlotAssignedAccountIds } from '@shared/proxyPool'
+import {
+  clampMaxAccountsPerProxy,
+  getSlotAssignedAccountIds,
+  getSlotIpUsage
+} from '@shared/proxyPool'
 import type { AccountVisibility, FingerprintGeoMode, ProxySlot } from '@shared/types'
 import { cn } from '@/lib/cn'
 import { useAppStore } from '@/store/useAppStore'
@@ -42,6 +46,7 @@ const GLOBAL_PRESETS = GEO_REGION_PRESETS.filter((preset) => preset.group === 'g
 function formatProxyOption(
   slot: ProxySlot,
   maxPerProxy: number,
+  ipUsageCount: number,
   currentAccountId?: string
 ): string {
   const country = slot.lastCountry?.trim().toUpperCase()
@@ -50,7 +55,9 @@ function formatProxyOption(
     slot.lastCnLeakStatus === 'cn_leaked'
       ? ' [⚠️送中]'
       : slot.lastCnLeakStatus === 'clean' && slot.lastIgCountryCode
-        ? ` [IG:${slot.lastIgCountryCode}]`
+        ? country && slot.lastIgCountryCode !== country
+          ? ` [IG:${slot.lastIgCountryCode}≠${country}]`
+          : ` [IG:${slot.lastIgCountryCode}]`
         : ''
   const region = country ? `[${country}] ` : ''
   const latency = slot.lastLatencyMs ? ` · ${Math.round(slot.lastLatencyMs)}ms` : ''
@@ -59,14 +66,24 @@ function formatProxyOption(
     : `${slot.scheme}://${slot.host}:${slot.port}`
   const assignedIds = getSlotAssignedAccountIds(slot)
   const isCurrent = Boolean(currentAccountId && assignedIds.includes(currentAccountId))
+  const effectiveCount = Math.max(assignedIds.length, ipUsageCount)
   let capacityTag = ''
-  if (maxPerProxy > 1) {
+  if (maxPerProxy === 0) {
     if (isCurrent) {
-      capacityTag = ` [当前 · ${assignedIds.length}/${maxPerProxy}]`
+      capacityTag =
+        effectiveCount > 1 ? ` [当前 · 共 ${effectiveCount} 个号用此 IP]` : ' [当前 · 1 个号用此 IP]'
+    } else if (effectiveCount === 0) {
+      capacityTag = ' [空闲 · 0 个号用此 IP]'
+    } else {
+      capacityTag = ` [当前 ${effectiveCount} 个号用此 IP]`
+    }
+  } else if (maxPerProxy > 1) {
+    if (isCurrent) {
+      capacityTag = ` [当前 · ${assignedIds.length}/${maxPerProxy} 号]`
     } else if (assignedIds.length === 0) {
       capacityTag = ` [空闲 0/${maxPerProxy}]`
     } else {
-      capacityTag = ` [共享 ${assignedIds.length}/${maxPerProxy}]`
+      capacityTag = ` [共享 ${assignedIds.length}/${maxPerProxy} 号]`
     }
   } else if (isCurrent) {
     capacityTag = ' [当前]'
@@ -79,6 +96,7 @@ export function AccountModal() {
   const closeAccountModal = useAppStore((s) => s.closeAccountModal)
   const accounts = useAppStore((s) => s.accounts)
   const proxies = useAppStore((s) => s.proxies)
+  const runtimeStatus = useAppStore((s) => s.runtimeStatus)
   const settings = useAppStore((s) => s.settings)
   const createAccount = useAppStore((s) => s.createAccount)
   const updateAccount = useAppStore((s) => s.updateAccount)
@@ -95,11 +113,20 @@ export function AccountModal() {
     [accountModal, accounts]
   )
 
+  const ipUsageBySlotId = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof getSlotIpUsage>>()
+    for (const slot of proxies) {
+      map.set(slot.id, getSlotIpUsage(slot, accounts, proxies, runtimeStatus?.accounts))
+    }
+    return map
+  }, [proxies, accounts, runtimeStatus?.accounts])
+
   const availableSlots = useMemo(() => {
     const filtered = proxies.filter((slot) => {
       if (slot.status === 'quarantined') return false
       if (editingAccount && slot.id === editingAccount.proxySlotId) return true
       if (slot.status === 'error') return false
+      if (maxAccountsPerProxy === 0) return true
       const assignedIds = getSlotAssignedAccountIds(slot)
       return assignedIds.length < maxAccountsPerProxy
     })
@@ -112,12 +139,12 @@ export function AccountModal() {
       const aCn = cnRank(a.lastCnLeakStatus)
       const bCn = cnRank(b.lastCnLeakStatus)
       if (aCn !== bCn) return aCn - bCn
-      const aCount = getSlotAssignedAccountIds(a).length
-      const bCount = getSlotAssignedAccountIds(b).length
+      const aCount = ipUsageBySlotId.get(a.id)?.count ?? getSlotAssignedAccountIds(a).length
+      const bCount = ipUsageBySlotId.get(b.id)?.count ?? getSlotAssignedAccountIds(b).length
       if (aCount !== bCount) return aCount - bCount
       return a.createdAt - b.createdAt
     })
-  }, [proxies, editingAccount, maxAccountsPerProxy])
+  }, [proxies, editingAccount, maxAccountsPerProxy, ipUsageBySlotId])
 
   const [name, setName] = useState('')
   const [roleNote, setRoleNote] = useState('')
@@ -184,9 +211,13 @@ export function AccountModal() {
   const selectedSlot = effectiveSlotId
     ? proxies.find((slot) => slot.id === effectiveSlotId) ?? null
     : null
-  const selectedSlotOtherCount = selectedSlot
-    ? getSlotAssignedAccountIds(selectedSlot).filter((id) => id !== editingAccount?.id).length
-    : 0
+  const selectedSlotUsage = selectedSlot ? ipUsageBySlotId.get(selectedSlot.id) : undefined
+  const selectedSlotPeerNames = selectedSlotUsage
+    ? selectedSlotUsage.accountNames.filter(
+        (_, idx) => selectedSlotUsage.accountIds[idx] !== editingAccount?.id
+      )
+    : []
+  const selectedSlotOtherCount = selectedSlotPeerNames.length
   const detectedProxyCountry =
     selectedSlot?.lastCountry ??
     (editingAccount && effectiveSlotId === editingAccount.proxySlotId
@@ -311,9 +342,11 @@ export function AccountModal() {
             </h2>
             <p className="mt-0.5 text-[12px] text-ink-muted">
               独立会话分区 ·{' '}
-              {maxAccountsPerProxy === 1
-                ? '1:1 独占静态代理'
-                : `静态代理隔离（单代理最多 ${maxAccountsPerProxy} 账号）`}{' '}
+              {maxAccountsPerProxy === 0
+                ? '多号共用 IP 不限上限（实时显示同 IP 号数）'
+                : maxAccountsPerProxy === 1
+                  ? '1:1 独占静态代理'
+                  : `静态代理隔离（单代理最多 ${maxAccountsPerProxy} 账号）`}{' '}
               · 创建时冻结指纹画像
             </p>
           </div>
@@ -426,9 +459,11 @@ export function AccountModal() {
               <div className="mb-2 flex items-center justify-between">
                 <label className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink">
                   <ShieldCheck className="size-4 text-status-online-ink" />
-                  {maxAccountsPerProxy === 1
-                    ? '1:1 独占静态代理槽位'
-                    : `静态代理槽位（单代理最多 ${maxAccountsPerProxy} 号复用）`}
+                  {maxAccountsPerProxy === 0
+                    ? '代理节点选择（同 IP 不限号数）'
+                    : maxAccountsPerProxy === 1
+                      ? '1:1 独占静态代理槽位'
+                      : `静态代理槽位（单代理最多 ${maxAccountsPerProxy} 号复用）`}
                 </label>
                 <button
                   type="button"
@@ -450,21 +485,33 @@ export function AccountModal() {
                 {!editingAccount && availableSlots.length > 0 && (
                   <option value="auto">
                     自动分配最优代理槽位（推荐 · 首选{' '}
-                    {formatProxyOption(availableSlots[0]!, maxAccountsPerProxy)}）
+                    {formatProxyOption(
+                      availableSlots[0]!,
+                      maxAccountsPerProxy,
+                      ipUsageBySlotId.get(availableSlots[0]!.id)?.count ?? 0
+                    )}
+                    ）
                   </option>
                 )}
                 <option value="none">暂不绑定代理（仅限测试或稍后绑定）</option>
                 {availableSlots.map((slot) => (
                   <option key={slot.id} value={slot.id}>
-                    {formatProxyOption(slot, maxAccountsPerProxy, editingAccount?.id)}
+                    {formatProxyOption(
+                      slot,
+                      maxAccountsPerProxy,
+                      ipUsageBySlotId.get(slot.id)?.count ?? 0,
+                      editingAccount?.id
+                    )}
                   </option>
                 ))}
               </select>
 
               {selectedSlotOtherCount > 0 && (
                 <div className="mt-2 rounded-lg border border-line bg-sunken/70 px-2.5 py-1.5 text-[11px] leading-4 text-ink-secondary">
-                  该代理当前已有 {selectedSlotOtherCount} 个其他账号复用（上限 {maxAccountsPerProxy}{' '}
-                  个）。各账号 Cookie / 存储与浏览器指纹完全隔离；若该代理被熔断隔离，同代理账号将同步断网保护。
+                  当前已有 {selectedSlotOtherCount} 个其他账号使用该 IP（
+                  {selectedSlotPeerNames.join('、')}）
+                  {maxAccountsPerProxy > 0 ? `，上限 ${maxAccountsPerProxy} 个` : '，已不限号数'}
+                  。各账号 Cookie / 存储与浏览器指纹完全隔离；若该代理被熔断隔离，同代理账号将同步断网保护。
                 </div>
               )}
 

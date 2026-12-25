@@ -11,7 +11,11 @@ import {
   Users,
   X
 } from 'lucide-react'
-import { clampMaxAccountsPerProxy, getSlotAssignedAccountIds } from '@shared/proxyPool'
+import {
+  clampMaxAccountsPerProxy,
+  getAccountIpUsage,
+  getSlotAssignedAccountIds
+} from '@shared/proxyPool'
 import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/types'
 import { MuseAvatar } from '@/components/common/BrandIcons'
 import { cn } from '@/lib/cn'
@@ -34,6 +38,9 @@ export function MuseViewportHeader({
   slot,
   compact = false
 }: MuseViewportHeaderProps) {
+  const accounts = useAppStore((s) => s.accounts)
+  const proxies = useAppStore((s) => s.proxies)
+  const runtimeStatus = useAppStore((s) => s.runtimeStatus)
   const updateAccount = useAppStore((s) => s.updateAccount)
   const openVisibilityModal = useAppStore((s) => s.openVisibilityModal)
   const toggleSplitView = useAppStore((s) => s.toggleSplitView)
@@ -91,6 +98,16 @@ export function MuseViewportHeader({
   const isStandalone = account.visibility === 'standalone'
   const maxAccountsPerProxy = clampMaxAccountsPerProxy(settings.isolation.maxAccountsPerProxy)
   const slotAssignedCount = proxySlot ? getSlotAssignedAccountIds(proxySlot).length : 0
+  const ipUsage = getAccountIpUsage(account, accounts, proxies, runtimeStatus?.accounts)
+  const ipSharedCount = Math.max(
+    ipUsage.count,
+    runtime?.network.ipSharedAccountCount ?? 0,
+    slotAssignedCount
+  )
+  const ipPeerNames =
+    ipUsage.peerNames.length > 0
+      ? ipUsage.peerNames
+      : (runtime?.network.ipSharedAccountNames ?? []).filter((n) => n !== account.name)
   const relayActive =
     runtime?.network.relayActive ??
     Boolean(settings.isolation.relayProxyEnabled && settings.isolation.relayProxyUrl?.trim())
@@ -124,6 +141,8 @@ export function MuseViewportHeader({
           : snapshot.cnLeakStatus === 'clean' && snapshot.igCountryCode
             ? ` · 未送中(IG:${snapshot.igCountryCode})`
             : ''
+      const sharedCount = snapshot.ipSharedAccountCount ?? ipSharedCount
+      const sharedSummary = sharedCount > 0 ? ` · 当前 ${sharedCount} 个号用此 IP` : ''
       pushToast({
         tone:
           snapshot.cnLeakStatus === 'cn_leaked'
@@ -133,7 +152,7 @@ export function MuseViewportHeader({
               : 'warning',
         title: `防泄漏体检 · ${account.name}`,
         detail: snapshot.verifiedExitIp
-          ? `出口 ${snapshot.verifiedExitIp} (${snapshot.verifiedCountry ?? '--'})${cnSummary} · 延迟 ${snapshot.latencyMs ?? '--'}ms${
+          ? `出口 ${snapshot.verifiedExitIp} (${snapshot.verifiedCountry ?? '--'})${sharedSummary}${cnSummary} · 延迟 ${snapshot.latencyMs ?? '--'}ms${
               snapshot.relayActive ? ` · 经中转 ${snapshot.relayEndpoint ?? '已启用'}` : ''
             } · WebRTC/QUIC/DNS/CDP 正常`
           : snapshot.lastError || `状态：${snapshot.proxyStatus}`
@@ -233,7 +252,9 @@ export function MuseViewportHeader({
             onClick={() => setNetPopoverOpen((v) => !v)}
             title={
               proxyBadge.exitIp
-                ? `出口 IP: ${proxyBadge.exitIp}（点击查看防泄漏详情）`
+                ? `出口 IP: ${proxyBadge.exitIp}（当前 ${Math.max(1, ipSharedCount)} 个号用此 IP${
+                    ipPeerNames.length > 0 ? `，同用：${ipPeerNames.join('、')}` : ''
+                  }；点击查看详情）`
                 : '点击查看代理与防泄漏详情'
             }
             className={cn(
@@ -261,10 +282,15 @@ export function MuseViewportHeader({
             ) : (
               <span className="max-w-[96px] truncate">{proxyBadge.label}</span>
             )}
+            {ipSharedCount > 1 && (
+              <span className="rounded-full bg-status-attention/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-status-attention-ink">
+                {ipSharedCount}号同IP
+              </span>
+            )}
           </button>
 
           {netPopoverOpen && (
-            <div className="animate-pop-in absolute top-[calc(100%+8px)] right-0 z-50 w-[296px] rounded-xl border border-line-strong bg-surface/95 p-3 shadow-pop backdrop-blur-xl">
+            <div className="animate-pop-in absolute top-[calc(100%+8px)] right-0 z-50 w-[308px] rounded-xl border border-line-strong bg-surface/95 p-3 shadow-pop backdrop-blur-xl">
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <span className="text-[12px] font-semibold text-ink">代理与防泄漏隔离</span>
                 <span
@@ -289,6 +315,25 @@ export function MuseViewportHeader({
                 <span className="text-ink-muted">出口 IP</span>
                 <span className="truncate font-mono text-[11px] text-ink">
                   {proxyBadge.exitIp || (proxySlot ? `${proxySlot.host}:${proxySlot.port}` : '未绑定')}
+                </span>
+
+                <span className="text-ink-muted">同 IP 号数</span>
+                <span
+                  className={cn(
+                    'truncate text-[11px] font-medium tabular-nums',
+                    ipSharedCount > 1 ? 'text-status-attention-ink' : 'text-status-online-ink'
+                  )}
+                  title={
+                    ipPeerNames.length > 0
+                      ? `同用此 IP 的其他账号：${ipPeerNames.join('、')}`
+                      : undefined
+                  }
+                >
+                  {ipSharedCount > 1
+                    ? `当前 ${ipSharedCount} 个号共用（含 ${ipPeerNames.join('、')}）`
+                    : ipSharedCount === 1
+                      ? '当前 1 个号使用（独享）'
+                      : '未绑定'}
                 </span>
 
                 <span className="text-ink-muted">节点地区</span>
@@ -320,32 +365,55 @@ export function MuseViewportHeader({
                     </span>
 
                     <span className="text-ink-muted">送中检测</span>
-                    <span
-                      className={cn(
-                        'truncate text-[11px] font-medium',
-                        (runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus) === 'cn_leaked'
-                          ? 'text-status-error-ink'
-                          : (runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus) === 'clean'
-                            ? 'text-status-online-ink'
-                            : 'text-ink-muted'
-                      )}
-                    >
-                      {(runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus) === 'cn_leaked'
-                        ? `⚠️ 已送中 (IG: ${runtime?.network.igCountryCode ?? proxySlot.lastIgCountryCode ?? 'CN'})`
-                        : (runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus) === 'clean'
-                          ? `未送中 (IG: ${runtime?.network.igCountryCode ?? proxySlot.lastIgCountryCode ?? '--'})`
-                          : (runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus) === 'unknown'
-                            ? 'IG 未知'
-                            : '未检测'}
-                    </span>
+                    {(() => {
+                      const cnStatus = runtime?.network.cnLeakStatus ?? proxySlot.lastCnLeakStatus
+                      const igCode = runtime?.network.igCountryCode ?? proxySlot.lastIgCountryCode
+                      const exitCountry =
+                        runtime?.network.verifiedCountry ??
+                        account?.lastVerifiedCountry ??
+                        proxySlot.lastCountry
+                      const geoMismatch =
+                        cnStatus === 'clean' && Boolean(igCode && exitCountry && igCode !== exitCountry)
+                      return (
+                        <span
+                          title={
+                            geoMismatch
+                              ? `未送中，但 Meta 识别地区 (${igCode}) 与代理出口国家 (${exitCountry}) 不一致`
+                              : undefined
+                          }
+                          className={cn(
+                            'truncate text-[11px] font-medium',
+                            cnStatus === 'cn_leaked'
+                              ? 'text-status-error-ink'
+                              : geoMismatch
+                                ? 'text-status-attention-ink'
+                                : cnStatus === 'clean'
+                                  ? 'text-status-online-ink'
+                                  : 'text-ink-muted'
+                          )}
+                        >
+                          {cnStatus === 'cn_leaked'
+                            ? `⚠️ 已送中 (IG: ${igCode ?? 'CN'})`
+                            : geoMismatch
+                              ? `未送中 · 地区错配 (IG:${igCode} ≠ ${exitCountry})`
+                              : cnStatus === 'clean'
+                                ? `未送中 (IG: ${igCode ?? '--'})`
+                                : cnStatus === 'unknown'
+                                  ? 'IG 未知'
+                                  : '未检测'}
+                        </span>
+                      )
+                    })()}
 
                     <span className="text-ink-muted">代理复用</span>
                     <span className="truncate text-ink-secondary tabular-nums">
-                      {slotAssignedCount > 1
-                        ? `共享中 (${slotAssignedCount}/${maxAccountsPerProxy} 账号)`
-                        : maxAccountsPerProxy === 1
-                          ? '1:1 独占 (1/1)'
-                          : `当前独享 (${Math.max(1, slotAssignedCount)}/${maxAccountsPerProxy})`}
+                      {maxAccountsPerProxy === 0
+                        ? `不限上限（当前 ${Math.max(1, slotAssignedCount)} 个号绑定此槽位）`
+                        : slotAssignedCount > 1
+                          ? `共享中 (${slotAssignedCount}/${maxAccountsPerProxy} 账号)`
+                          : maxAccountsPerProxy === 1
+                            ? '1:1 独占 (1/1)'
+                            : `当前独享 (${Math.max(1, slotAssignedCount)}/${maxAccountsPerProxy})`}
                     </span>
                   </>
                 )}

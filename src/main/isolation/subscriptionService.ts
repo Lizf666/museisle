@@ -263,11 +263,12 @@ export class SubscriptionService {
     if (coreTargets.length > 0) {
       await this.coreManager.withTempListeners(
         coreTargets.map((n) => ({ key: n.tempId, node: n.coreNode! })),
-        async (localUrlByKey) => {
+        async (localUrlByKey, startupErrorByKey) => {
           await runWithConcurrency(
             coreTargets,
             async (node) => {
               const localUrl = localUrlByKey.get(node.tempId)
+              const startupErr = startupErrorByKey.get(node.tempId)
               const probe: ProxyProbeResult = localUrl
                 ? await probeProxyUrl(localUrl, {
                     checkCnLeak,
@@ -275,7 +276,11 @@ export class SubscriptionService {
                     cnLeakTimeoutMs,
                     fetchImpl: this.fetchImpl
                   })
-                : { ok: false, error: '未能分配本地核心监听端口', checkedAt: Date.now() }
+                : {
+                    ok: false,
+                    error: startupErr || '未能分配本地核心监听端口',
+                    checkedAt: Date.now()
+                  }
               results[node.tempId] = probe
               session.probes.set(node.tempId, probe)
             },

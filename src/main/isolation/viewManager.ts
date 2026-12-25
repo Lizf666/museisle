@@ -16,6 +16,7 @@
 import { join } from 'node:path'
 import { session as electronSession, WebContentsView } from 'electron'
 import type { IsolationAlertEvent } from '@shared/ipc'
+import { getAccountIpUsage } from '@shared/proxyPool'
 import {
   BLOCKING_PROXY_RULE,
   resolveChainedRelayUrl,
@@ -223,6 +224,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   private readonly views = new Map<string, ManagedAccountView>()
   private readonly states = new Map<string, AccountRuntimeState>()
   private readonly preparing = new Map<string, Promise<AccountRuntimeSnapshot>>()
+  private readonly activeSlotOps = new Map<string, number>()
 
   private splitLayout: SplitViewLayout = {
     enabled: false,
@@ -619,10 +621,17 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   }
 
   async getNetworkAudit(accountId: string): Promise<NetworkAuditSnapshot> {
-    const account = this.store.getAccount(accountId)
+    const accounts = this.store.listAccounts()
+    const account = accounts.find((a) => a.id === accountId)
     if (!account) throw new Error(`Account not found: ${accountId}`)
-    const slot = account.proxySlotId ? this.store.getProxySlot(account.proxySlotId) : undefined
+    const proxies = this.store.listProxySlots()
+    const slot = account.proxySlotId ? proxies.find((p) => p.id === account.proxySlotId) : undefined
     const state = this.getOrCreateState(accountId, account)
+    const runtimeMap: Record<string, { network: { verifiedExitIp?: string } }> = {}
+    for (const [id, st] of this.states.entries()) {
+      runtimeMap[id] = { network: { verifiedExitIp: st.verifiedExitIp } }
+    }
+    const ipUsage = getAccountIpUsage(account, accounts, proxies, runtimeMap)
     return {
       accountId,
       partition: getAccountPartition(accountId),
@@ -635,6 +644,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       relayEndpoint: state.relayEndpoint,
       verifiedExitIp: state.verifiedExitIp ?? account.lastVerifiedExitIp,
       verifiedCountry: state.verifiedCountry ?? account.lastVerifiedCountry,
+      ipSharedAccountCount: ipUsage.count,
+      ipSharedAccountNames: ipUsage.accountNames,
       cnLeakStatus: state.cnLeakStatus ?? slot?.lastCnLeakStatus,
       igCountryCode: state.igCountryCode ?? slot?.lastIgCountryCode,
       latencyMs: state.latencyMs ?? account.lastLatencyMs,
@@ -669,22 +680,25 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     const account = this.store.getAccount(accountId)
     if (!account) throw new Error(`Account not found: ${accountId}`)
     const settings = this.store.getSettings()
-    let resolved: {
-      proxyUrl?: string
-      relayProxyUrl?: string
-      isManagedCoreTunnel: boolean
-    }
+    const releaseSlotLease = this.acquireSlotLease(account.proxySlotId)
+    let resolved:
+      | {
+          proxyUrl?: string
+          relayProxyUrl?: string
+          isManagedCoreTunnel: boolean
+        }
+      | undefined
     try {
-      resolved = await this.resolveAccountProxyTarget(account, settings.isolation)
-    } catch (err) {
-      return {
-        ok: false,
-        reason: 'probe_failed',
-        message: err instanceof Error ? err.message : String(err)
+      try {
+        resolved = await this.resolveAccountProxyTarget(account, settings.isolation)
+      } catch (err) {
+        return {
+          ok: false,
+          reason: 'probe_failed',
+          message: err instanceof Error ? err.message : String(err)
+        }
       }
-    }
 
-    try {
       const verification = await this.verifyEgressFn({
         account,
         proxyUrl: resolved.proxyUrl,
@@ -774,17 +788,37 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       }
       return verification.collision
     } finally {
-      if (resolved.isManagedCoreTunnel && account.proxySlotId) {
+      releaseSlotLease()
+      if (resolved?.isManagedCoreTunnel && account.proxySlotId) {
         await this.stopSlotTunnelIfUnused(account.proxySlotId)
       }
     }
   }
 
-  getAccountRuntimeSnapshot(accountId: string): AccountRuntimeSnapshot {
-    const account = this.store.getAccount(accountId)
-    const slot = account?.proxySlotId ? this.store.getProxySlot(account.proxySlotId) : undefined
+  getAccountRuntimeSnapshot(
+    accountId: string,
+    preloaded?: {
+      accounts: readonly MuseAccount[]
+      proxies: readonly ProxySlot[]
+      runtimeMap: Record<string, { network: { verifiedExitIp?: string } }>
+    }
+  ): AccountRuntimeSnapshot {
+    const accounts = preloaded?.accounts ?? this.store.listAccounts()
+    const proxies = preloaded?.proxies ?? this.store.listProxySlots()
+    const account = accounts.find((a) => a.id === accountId)
+    const slot = account?.proxySlotId ? proxies.find((p) => p.id === account.proxySlotId) : undefined
     const state = this.getOrCreateState(accountId, account)
     const managed = this.views.get(accountId)
+    let runtimeMap = preloaded?.runtimeMap
+    if (!runtimeMap) {
+      runtimeMap = {}
+      for (const [id, st] of this.states.entries()) {
+        runtimeMap[id] = { network: { verifiedExitIp: st.verifiedExitIp } }
+      }
+    }
+    const ipUsage = account
+      ? getAccountIpUsage(account, accounts, proxies, runtimeMap)
+      : { count: 0, accountNames: [] as string[] }
     return {
       accountId,
       liveState: state.liveState,
@@ -808,6 +842,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         relayEndpoint: state.relayEndpoint,
         verifiedExitIp: state.verifiedExitIp ?? account?.lastVerifiedExitIp,
         verifiedCountry: state.verifiedCountry ?? account?.lastVerifiedCountry,
+        ipSharedAccountCount: ipUsage.count,
+        ipSharedAccountNames: ipUsage.accountNames,
         cnLeakStatus: state.cnLeakStatus ?? slot?.lastCnLeakStatus,
         igCountryCode: state.igCountryCode ?? slot?.lastIgCountryCode,
         latencyMs: state.latencyMs ?? account?.lastLatencyMs,
@@ -826,6 +862,10 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     const accounts = this.store.listAccounts()
     const proxies = this.store.listProxySlots()
     const settings = this.store.getSettings()
+    const runtimeMap: Record<string, { network: { verifiedExitIp?: string } }> = {}
+    for (const [id, st] of this.states.entries()) {
+      runtimeMap[id] = { network: { verifiedExitIp: st.verifiedExitIp } }
+    }
 
     const accountSnapshots: Record<string, AccountRuntimeSnapshot> = {}
     let teamAccounts = 0
@@ -833,7 +873,11 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     for (const account of accounts) {
       if (account.visibility === 'team') teamAccounts += 1
       else standaloneAccounts += 1
-      accountSnapshots[account.id] = this.getAccountRuntimeSnapshot(account.id)
+      accountSnapshots[account.id] = this.getAccountRuntimeSnapshot(account.id, {
+        accounts,
+        proxies,
+        runtimeMap
+      })
     }
 
     const proxiesQuarantined = proxies.filter((p) => p.status === 'quarantined').length
@@ -1016,201 +1060,21 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     }
 
     // Step 2: Resolve assigned proxy slot & credentials (starting built-in mihomo tunnel for core-managed protocols).
+    const releaseSlotLease = this.acquireSlotLease(account.proxySlotId)
     let proxyUrl: string | undefined
     let relayProxyUrl: string | undefined
     let isManagedCoreTunnel = false
     let proxyProtocol: ProxyProtocol | undefined = assignedSlot?.protocol ?? assignedSlot?.scheme
     try {
-      const resolved = await this.resolveAccountProxyTarget(account, settings.isolation)
-      proxyUrl = resolved.proxyUrl
-      relayProxyUrl = resolved.relayProxyUrl
-      isManagedCoreTunnel = resolved.isManagedCoreTunnel
-      proxyProtocol = resolved.protocol ?? proxyProtocol
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      await this.applyFailClosedProxy(ses, account.id, message)
-      this.emitIsolationAlert({
-        severity: 'critical',
-        accountId: account.id,
-        code: 'proxy_fail_closed',
-        message,
-        timestamp: Date.now()
-      })
-      return this.getAccountRuntimeSnapshot(account.id)
-    }
-
-    if (account.strictProxyOnly && !proxyUrl) {
-      const message = 'Strict proxy mode enabled: assign a healthy proxy slot before loading muse.ai'
-      await this.applyFailClosedProxy(ses, account.id, message)
-      this.emitIsolationAlert({
-        severity: 'critical',
-        accountId: account.id,
-        code: 'proxy_fail_closed',
-        message,
-        timestamp: Date.now()
-      })
-      return this.getAccountRuntimeSnapshot(account.id)
-    }
-
-    // Step 3: Pre-launch egress, CN-leak ("送中"), & exit-IP collision verification.
-    if (
-      proxyUrl &&
-      (settings.isolation.preLaunchProxyCheck ||
-        settings.isolation.enforceExitIpCheck ||
-        settings.isolation.blockCnLeakedProxy)
-    ) {
-      const verification = await this.verifyEgressFn({
-        account,
-        proxyUrl,
-        relayProxyUrl,
-        isManagedCoreTunnel,
-        checkCnLeak: Boolean(settings.isolation.blockCnLeakedProxy),
-        blockCnLeakedProxy: Boolean(settings.isolation.blockCnLeakedProxy),
-        otherAccounts: this.store.listAccounts(),
-        enforceExitIpCheck: settings.isolation.enforceExitIpCheck,
-        maxAccountsPerProxy: settings.isolation.maxAccountsPerProxy
-      })
-      if (verification.directExitIp) {
-        this.lastDirectExitIp = verification.directExitIp
-      }
-      if (!verification.ok) {
-        const reason = verification.error ?? 'Pre-launch proxy egress check failed'
-        if (account.proxySlotId && verification.probe?.cnLeakStatus) {
-          await this.store
-            .updateProxySlot(account.proxySlotId, {
-              lastExitIp: verification.probe.exitIp,
-              lastCountry: verification.probe.country,
-              lastLatencyMs: verification.probe.latencyMs,
-              lastCheckedAt: verification.probe.checkedAt,
-              lastCnLeakStatus: verification.probe.cnLeakStatus,
-              lastIgCountryCode: verification.probe.igCountryCode,
-              lastCnLeakError: verification.probe.cnLeakError,
-              lastCnLeakCheckedAt: verification.probe.checkedAt
-            })
-            .catch(() => undefined)
-        }
-        await this.applyFailClosedProxy(ses, account.id, reason)
-        if (managed) {
-          managed.proxyReady = false
-        }
-        if (isManagedCoreTunnel && account.proxySlotId) {
-          await this.stopSlotTunnelIfUnused(account.proxySlotId, account.id)
-        }
-        const alertCode: IsolationAlertEvent['code'] = verification.cnLeakBlocked
-          ? 'cn_leak_blocked'
-          : verification.collision.reason === 'matches_direct_ip'
-            ? 'direct_ip_leak_blocked'
-            : verification.collision.reason === 'collides_with_account'
-              ? 'exit_ip_collision'
-              : 'proxy_fail_closed'
-        this.emitIsolationAlert({
-          severity: 'critical',
-          accountId: account.id,
-          code: alertCode,
-          message: reason,
-          detail: {
-            exitIp: verification.collision.exitIp,
-            directExitIp: verification.collision.directExitIp,
-            collidingAccountId: verification.collision.collidingAccountId,
-            igCountryCode: verification.probe?.igCountryCode
-          },
-          timestamp: Date.now()
-        })
-        return this.getAccountRuntimeSnapshot(account.id)
-      }
-
-      if (verification.probe) {
-        state.verifiedExitIp = verification.probe.exitIp
-        state.verifiedCountry = verification.probe.country
-        if (verification.probe.cnLeakStatus) {
-          state.cnLeakStatus = verification.probe.cnLeakStatus
-          state.igCountryCode = verification.probe.igCountryCode
-        }
-        state.latencyMs = verification.probe.latencyMs
-        state.checkedAt = verification.probe.checkedAt
-        const prevFp = account.fingerprint
-        const updatedAccount = await this.store
-          .updateAccount(account.id, {
-            lastVerifiedExitIp: verification.probe.exitIp,
-            lastVerifiedCountry: verification.probe.country,
-            lastLatencyMs: verification.probe.latencyMs,
-            lastVerifiedAt: verification.probe.checkedAt
-          })
-          .catch(() => undefined)
-        if (account.proxySlotId) {
-          await this.store
-            .updateProxySlot(account.proxySlotId, {
-              lastExitIp: verification.probe.exitIp,
-              lastCountry: verification.probe.country,
-              lastLatencyMs: verification.probe.latencyMs,
-              lastCheckedAt: verification.probe.checkedAt,
-              ...(verification.probe.cnLeakStatus
-                ? {
-                    lastCnLeakStatus: verification.probe.cnLeakStatus,
-                    lastIgCountryCode: verification.probe.igCountryCode,
-                    lastCnLeakError: verification.probe.cnLeakError,
-                    lastCnLeakCheckedAt: verification.probe.checkedAt
-                  }
-                : {}),
-              lastError: undefined
-            })
-            .catch(() => undefined)
-        }
-        if (updatedAccount) {
-          account = updatedAccount
-          const geoChanged =
-            prevFp.timezone !== account.fingerprint.timezone ||
-            prevFp.locale !== account.fingerprint.locale ||
-            prevFp.acceptLanguage !== account.fingerprint.acceptLanguage
-          if (geoChanged) {
-            installSessionHeaderGuard(ses, account.fingerprint)
-            if (managed) {
-              await this.destroyAccountView(account.id, { preserveCoreTunnel: true }).catch(
-                () => undefined
-              )
-              managed = undefined
-            }
-          }
-          this.onAccountUpdated?.(updatedAccount)
-        }
-      }
-    }
-
-    // Step 4: Start per-account loopback proxy bridge (or set direct mode if explicitly allowed).
-    if (proxyUrl) {
       try {
-        const localBridgeUrl = await this.bridgeManager.start(account.id, proxyUrl, {
-          relayProxyUrl,
-          onBridgeError: (failedAccountId, err) => {
-            void this.handleBridgeCrash(failedAccountId, err)
-          }
-        })
-        await ses.setProxy({
-          mode: 'fixed_servers',
-          proxyRules: localBridgeUrl,
-          proxyBypassRules: ''
-        })
-        const effectiveRelay = isManagedCoreTunnel
-          ? settings.isolation.chainCoreThroughRelay && settings.isolation.relayProxyEnabled
-            ? settings.isolation.relayProxyUrl?.trim() || undefined
-            : undefined
-          : resolveChainedRelayUrl(proxyUrl, relayProxyUrl)
-        state.proxyStatus = 'connected'
-        state.proxyProtocol = proxyProtocol
-        state.coreTunnelActive = isManagedCoreTunnel
-        state.localBridgeUrl = localBridgeUrl
-        state.relayActive = Boolean(effectiveRelay)
-        state.relayEndpoint = effectiveRelay ? sanitizeProxyEndpoint(effectiveRelay) : undefined
-        state.lastError = undefined
+        const resolved = await this.resolveAccountProxyTarget(account, settings.isolation)
+        proxyUrl = resolved.proxyUrl
+        relayProxyUrl = resolved.relayProxyUrl
+        isManagedCoreTunnel = resolved.isManagedCoreTunnel
+        proxyProtocol = resolved.protocol ?? proxyProtocol
       } catch (err) {
-        const message = `Failed to start local proxy bridge: ${err instanceof Error ? err.message : String(err)}`
+        const message = err instanceof Error ? err.message : String(err)
         await this.applyFailClosedProxy(ses, account.id, message)
-        if (managed) {
-          managed.proxyReady = false
-        }
-        if (isManagedCoreTunnel && account.proxySlotId) {
-          await this.stopSlotTunnelIfUnused(account.proxySlotId, account.id)
-        }
         this.emitIsolationAlert({
           severity: 'critical',
           accountId: account.id,
@@ -1220,71 +1084,258 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         })
         return this.getAccountRuntimeSnapshot(account.id)
       }
-    } else {
-      // Only reachable when strictProxyOnly === false.
-      await this.bridgeManager.stop(account.id).catch(() => undefined)
-      await ses.setProxy({ mode: 'direct' })
-      state.proxyStatus = 'direct'
-      state.proxyProtocol = undefined
-      state.coreTunnelActive = false
-      state.localBridgeUrl = undefined
-      state.relayActive = false
-      state.relayEndpoint = undefined
-      state.lastError = undefined
-    }
 
-    // Step 5: Create WebContentsView with strict VisibilityGuard preload gating.
-    if (!managed) {
-      const preloadPath = wantBridge ? this.teamPreloadPath : undefined
-      const view = this.deps.createView({
-        account,
-        partition,
-        preloadPath
-      })
-
-      // Disable non-proxied WebRTC UDP to prevent local LAN/WAN IP leaks.
-      view.webContents.setWebRTCIPHandlingPolicy?.('disable_non_proxied_udp')
-
-      // Confine Muse & OAuth popups strictly to this account's partition & UA.
-      attachOAuthPopupGuard(view.webContents, {
-        partition,
-        fingerprint: account.fingerprint,
-        openExternal: this.deps.openExternal
-      })
-
-      // Electron 35 WebContentsView has no committed renderer frame until an initial document loads.
-      // Bootstrapping local `about:blank` (zero network traffic) before CDP attach prevents
-      // `debugger.sendCommand('Page.enable')` from hanging indefinitely.
-      if (!view.webContents.isDestroyed()) {
-        await view.webContents.loadURL('about:blank').catch(() => undefined)
+      if (account.strictProxyOnly && !proxyUrl) {
+        const message = 'Strict proxy mode enabled: assign a healthy proxy slot before loading muse.ai'
+        await this.applyFailClosedProxy(ses, account.id, message)
+        this.emitIsolationAlert({
+          severity: 'critical',
+          accountId: account.id,
+          code: 'proxy_fail_closed',
+          message,
+          timestamp: Date.now()
+        })
+        return this.getAccountRuntimeSnapshot(account.id)
       }
 
-      // Apply frozen CDP fingerprint (timezone, locale, UA + Client Hints, deterministic micro-noise).
-      const fpRes = await applyFingerprintViaCdp(view.webContents, account.fingerprint)
+      // Step 3: Pre-launch egress, CN-leak ("送中"), & exit-IP collision verification.
+      if (
+        proxyUrl &&
+        (settings.isolation.preLaunchProxyCheck ||
+          settings.isolation.enforceExitIpCheck ||
+          settings.isolation.blockCnLeakedProxy)
+      ) {
+        const verification = await this.verifyEgressFn({
+          account,
+          proxyUrl,
+          relayProxyUrl,
+          isManagedCoreTunnel,
+          checkCnLeak: Boolean(settings.isolation.blockCnLeakedProxy),
+          blockCnLeakedProxy: Boolean(settings.isolation.blockCnLeakedProxy),
+          otherAccounts: this.store.listAccounts(),
+          enforceExitIpCheck: settings.isolation.enforceExitIpCheck,
+          maxAccountsPerProxy: settings.isolation.maxAccountsPerProxy
+        })
+        if (verification.directExitIp) {
+          this.lastDirectExitIp = verification.directExitIp
+        }
+        if (!verification.ok) {
+          const reason = verification.error ?? 'Pre-launch proxy egress check failed'
+          if (account.proxySlotId && verification.probe?.cnLeakStatus) {
+            await this.store
+              .updateProxySlot(account.proxySlotId, {
+                lastExitIp: verification.probe.exitIp,
+                lastCountry: verification.probe.country,
+                lastLatencyMs: verification.probe.latencyMs,
+                lastCheckedAt: verification.probe.checkedAt,
+                lastCnLeakStatus: verification.probe.cnLeakStatus,
+                lastIgCountryCode: verification.probe.igCountryCode,
+                lastCnLeakError: verification.probe.cnLeakError,
+                lastCnLeakCheckedAt: verification.probe.checkedAt
+              })
+              .catch(() => undefined)
+          }
+          await this.applyFailClosedProxy(ses, account.id, reason)
+          if (managed) {
+            managed.proxyReady = false
+          }
+          releaseSlotLease()
+          if (isManagedCoreTunnel && account.proxySlotId) {
+            await this.stopSlotTunnelIfUnused(account.proxySlotId, account.id)
+          }
+          const alertCode: IsolationAlertEvent['code'] = verification.cnLeakBlocked
+            ? 'cn_leak_blocked'
+            : verification.collision.reason === 'matches_direct_ip'
+              ? 'direct_ip_leak_blocked'
+              : verification.collision.reason === 'collides_with_account'
+                ? 'exit_ip_collision'
+                : 'proxy_fail_closed'
+          this.emitIsolationAlert({
+            severity: 'critical',
+            accountId: account.id,
+            code: alertCode,
+            message: reason,
+            detail: {
+              exitIp: verification.collision.exitIp,
+              directExitIp: verification.collision.directExitIp,
+              collidingAccountId: verification.collision.collidingAccountId,
+              igCountryCode: verification.probe?.igCountryCode
+            },
+            timestamp: Date.now()
+          })
+          return this.getAccountRuntimeSnapshot(account.id)
+        }
 
-      managed = {
-        accountId: account.id,
-        partition,
-        view,
-        session: ses,
-        bridgeInjected: wantBridge,
-        cdpFingerprintApplied: fpRes.applied,
-        proxyReady: true,
-        proxyConfigKey,
-        proxySlotId: account.proxySlotId ?? undefined,
-        loadedEntryUrl: false,
-        lastActiveAt: Date.now()
+        if (verification.probe) {
+          state.verifiedExitIp = verification.probe.exitIp
+          state.verifiedCountry = verification.probe.country
+          if (verification.probe.cnLeakStatus) {
+            state.cnLeakStatus = verification.probe.cnLeakStatus
+            state.igCountryCode = verification.probe.igCountryCode
+          }
+          state.latencyMs = verification.probe.latencyMs
+          state.checkedAt = verification.probe.checkedAt
+          const prevFp = account.fingerprint
+          const updatedAccount = await this.store
+            .updateAccount(account.id, {
+              lastVerifiedExitIp: verification.probe.exitIp,
+              lastVerifiedCountry: verification.probe.country,
+              lastLatencyMs: verification.probe.latencyMs,
+              lastVerifiedAt: verification.probe.checkedAt
+            })
+            .catch(() => undefined)
+          if (account.proxySlotId) {
+            await this.store
+              .updateProxySlot(account.proxySlotId, {
+                lastExitIp: verification.probe.exitIp,
+                lastCountry: verification.probe.country,
+                lastLatencyMs: verification.probe.latencyMs,
+                lastCheckedAt: verification.probe.checkedAt,
+                ...(verification.probe.cnLeakStatus
+                  ? {
+                      lastCnLeakStatus: verification.probe.cnLeakStatus,
+                      lastIgCountryCode: verification.probe.igCountryCode,
+                      lastCnLeakError: verification.probe.cnLeakError,
+                      lastCnLeakCheckedAt: verification.probe.checkedAt
+                    }
+                  : {}),
+                lastError: undefined
+              })
+              .catch(() => undefined)
+          }
+          if (updatedAccount) {
+            account = updatedAccount
+            const geoChanged =
+              prevFp.timezone !== account.fingerprint.timezone ||
+              prevFp.locale !== account.fingerprint.locale ||
+              prevFp.acceptLanguage !== account.fingerprint.acceptLanguage
+            if (geoChanged) {
+              installSessionHeaderGuard(ses, account.fingerprint)
+              if (managed) {
+                await this.destroyAccountView(account.id, { preserveCoreTunnel: true }).catch(
+                  () => undefined
+                )
+                managed = undefined
+              }
+            }
+            this.onAccountUpdated?.(updatedAccount)
+          }
+        }
       }
-      this.views.set(account.id, managed)
-      state.bridgeInjected = wantBridge
-      state.cdpFingerprintApplied = fpRes.applied
 
-      this.wireWebContentsEvents(account.id, view.webContents, wantBridge)
-    } else {
-      managed.proxyReady = true
-      managed.proxyConfigKey = proxyConfigKey
-      managed.proxySlotId = account.proxySlotId ?? undefined
-      managed.lastActiveAt = Date.now()
+      // Step 4: Start per-account loopback proxy bridge (or set direct mode if explicitly allowed).
+      if (proxyUrl) {
+        try {
+          const localBridgeUrl = await this.bridgeManager.start(account.id, proxyUrl, {
+            relayProxyUrl,
+            onBridgeError: (failedAccountId, err) => {
+              void this.handleBridgeCrash(failedAccountId, err)
+            }
+          })
+          await ses.setProxy({
+            mode: 'fixed_servers',
+            proxyRules: localBridgeUrl,
+            proxyBypassRules: ''
+          })
+          const effectiveRelay = isManagedCoreTunnel
+            ? settings.isolation.chainCoreThroughRelay && settings.isolation.relayProxyEnabled
+              ? settings.isolation.relayProxyUrl?.trim() || undefined
+              : undefined
+            : resolveChainedRelayUrl(proxyUrl, relayProxyUrl)
+          state.proxyStatus = 'connected'
+          state.proxyProtocol = proxyProtocol
+          state.coreTunnelActive = isManagedCoreTunnel
+          state.localBridgeUrl = localBridgeUrl
+          state.relayActive = Boolean(effectiveRelay)
+          state.relayEndpoint = effectiveRelay ? sanitizeProxyEndpoint(effectiveRelay) : undefined
+          state.lastError = undefined
+        } catch (err) {
+          const message = `Failed to start local proxy bridge: ${err instanceof Error ? err.message : String(err)}`
+          await this.applyFailClosedProxy(ses, account.id, message)
+          if (managed) {
+            managed.proxyReady = false
+          }
+          releaseSlotLease()
+          if (isManagedCoreTunnel && account.proxySlotId) {
+            await this.stopSlotTunnelIfUnused(account.proxySlotId, account.id)
+          }
+          this.emitIsolationAlert({
+            severity: 'critical',
+            accountId: account.id,
+            code: 'proxy_fail_closed',
+            message,
+            timestamp: Date.now()
+          })
+          return this.getAccountRuntimeSnapshot(account.id)
+        }
+      } else {
+        // Only reachable when strictProxyOnly === false.
+        await this.bridgeManager.stop(account.id).catch(() => undefined)
+        await ses.setProxy({ mode: 'direct' })
+        state.proxyStatus = 'direct'
+        state.proxyProtocol = undefined
+        state.coreTunnelActive = false
+        state.localBridgeUrl = undefined
+        state.relayActive = false
+        state.relayEndpoint = undefined
+        state.lastError = undefined
+      }
+
+      // Step 5: Create WebContentsView with strict VisibilityGuard preload gating.
+      if (!managed) {
+        const preloadPath = wantBridge ? this.teamPreloadPath : undefined
+        const view = this.deps.createView({
+          account,
+          partition,
+          preloadPath
+        })
+
+        // Disable non-proxied WebRTC UDP to prevent local LAN/WAN IP leaks.
+        view.webContents.setWebRTCIPHandlingPolicy?.('disable_non_proxied_udp')
+
+        // Confine Muse & OAuth popups strictly to this account's partition & UA.
+        attachOAuthPopupGuard(view.webContents, {
+          partition,
+          fingerprint: account.fingerprint,
+          openExternal: this.deps.openExternal
+        })
+
+        // Electron 35 WebContentsView has no committed renderer frame until an initial document loads.
+        // Bootstrapping local `about:blank` (zero network traffic) before CDP attach prevents
+        // `debugger.sendCommand('Page.enable')` from hanging indefinitely.
+        if (!view.webContents.isDestroyed()) {
+          await view.webContents.loadURL('about:blank').catch(() => undefined)
+        }
+
+        // Apply frozen CDP fingerprint (timezone, locale, UA + Client Hints, deterministic micro-noise).
+        const fpRes = await applyFingerprintViaCdp(view.webContents, account.fingerprint)
+
+        managed = {
+          accountId: account.id,
+          partition,
+          view,
+          session: ses,
+          bridgeInjected: wantBridge,
+          cdpFingerprintApplied: fpRes.applied,
+          proxyReady: true,
+          proxyConfigKey,
+          proxySlotId: account.proxySlotId ?? undefined,
+          loadedEntryUrl: false,
+          lastActiveAt: Date.now()
+        }
+        this.views.set(account.id, managed)
+        state.bridgeInjected = wantBridge
+        state.cdpFingerprintApplied = fpRes.applied
+
+        this.wireWebContentsEvents(account.id, view.webContents, wantBridge)
+      } else {
+        managed.proxyReady = true
+        managed.proxyConfigKey = proxyConfigKey
+        managed.proxySlotId = account.proxySlotId ?? undefined
+        managed.lastActiveAt = Date.now()
+      }
+    } finally {
+      releaseSlotLease()
     }
 
     // Attach the view immediately before awaiting `loadURL(MUSE_ENTRY_URL)` so Chromium
@@ -1462,8 +1513,34 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     this.emitRuntimeUpdated()
   }
 
+  private acquireSlotLease(slotId?: string | null): () => void {
+    if (!slotId) return () => undefined
+    this.activeSlotOps.set(slotId, (this.activeSlotOps.get(slotId) ?? 0) + 1)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const next = (this.activeSlotOps.get(slotId) ?? 1) - 1
+      if (next <= 0) {
+        this.activeSlotOps.delete(slotId)
+      } else {
+        this.activeSlotOps.set(slotId, next)
+      }
+    }
+  }
+
   private async stopSlotTunnelIfUnused(slotId: string, excludeAccountId?: string): Promise<void> {
     if (!this.coreManager) return
+    if ((this.activeSlotOps.get(slotId) ?? 0) > 0) {
+      return
+    }
+    for (const accountId of this.preparing.keys()) {
+      if (accountId === excludeAccountId) continue
+      const peer = this.store.getAccount(accountId)
+      if (peer?.proxySlotId === slotId) {
+        return
+      }
+    }
     for (const [accountId, managed] of this.views.entries()) {
       if (accountId === excludeAccountId) continue
       if (!managed.proxyReady) continue

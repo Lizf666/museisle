@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
@@ -6,9 +7,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { load as yamlLoad } from 'js-yaml'
 import {
   buildMihomoConfigYaml,
+  DEFAULT_MIHOMO_VERSION,
   extractBinaryFromZip,
+  getMihomoExecutableName,
   ProxyCoreManager,
-  resolveMihomoReleaseAsset
+  resolveMihomoReleaseAsset,
+  verifyArchiveSha256
 } from '../../src/main/isolation/proxyCoreManager'
 import {
   clearDirectExitIpCache,
@@ -20,6 +24,8 @@ import {
   verifyAccountEgress
 } from '../../src/main/isolation/proxyHealthCheck'
 import {
+  computeCoreNodeFingerprint,
+  INTERNAL_DIALER_CHAIN_KEY,
   parseOvpnContent,
   parseSubscriptionContent
 } from '../../src/main/isolation/subscriptionParser'
@@ -445,7 +451,7 @@ describe('SubscriptionService: preview, batch check, CN-leak filtering, and encr
     coreManager.withTempListeners = async (items, fn) => {
       const map = new Map<string, string>()
       items.forEach((item, idx) => map.set(item.key, `http://127.0.0.1:${29100 + idx}`))
-      return await fn(map)
+      return await fn(map, new Map())
     }
 
     const subYaml = `
@@ -455,6 +461,8 @@ proxies:
     server: 203.0.113.101
     port: 1194
     proto: tcp
+    ca: "-----BEGIN CERTIFICATE-----\\nMOCK_CA_CERT\\n-----END CERTIFICATE-----"
+    cert: "-----BEGIN CERTIFICATE-----\\nMOCK_CLIENT_CERT\\n-----END CERTIFICATE-----"
     password: super-secret-ovpn-password
     key: "-----BEGIN RSA PRIVATE KEY-----\\nSUPER_SECRET_PRIVATE_KEY\\n-----END RSA PRIVATE KEY-----"
   - name: HK-Leaked-AnyTLS
@@ -527,7 +535,7 @@ proxies:
     expect(importedAgain.skippedDuplicates).toBe(1)
   })
 
-  it('preserves Trojan colon passwords, AnyTLS min-idle-session, Base64 OVPN, and redacts malformed-line secrets', () => {
+  it('preserves Trojan colon passwords, AnyTLS min-idle-session, Base64 OVPN, validates OVPN mandatory fields, and redacts malformed-line secrets', () => {
     const uriInput = [
       'anytls://anypass@203.0.113.10:443?sni=any.test&min-idle-session=3#AnyTLS-Hyphen',
       'trojan://user:secret_colon_pass@203.0.113.11:443?sni=tr.test#Trojan-Colon',
@@ -542,14 +550,41 @@ proxies:
     expect(parsed.warnings.join('\n')).not.toContain('TOP_SECRET_PASSWORD_999')
     expect(parsed.warnings.join('\n')).not.toContain('alice')
 
-    // Base64-encoded raw .ovpn should also decode and parse cleanly.
-    const rawOvpn = 'client\ndev tun\nproto tcp\nremote 203.0.113.88 1194\ncipher AES-256-GCM\n'
-    const b64Ovpn = Buffer.from(rawOvpn, 'utf8').toString('base64')
+    // Valid Base64-encoded raw .ovpn (with inline <ca> and <auth-user-pass>) parses as supported.
+    const rawValidOvpn = [
+      'client',
+      'dev tun',
+      'proto tcp',
+      'remote 203.0.113.88 1194',
+      'cipher AES-256-GCM',
+      '<ca>',
+      '-----BEGIN CERTIFICATE-----',
+      'MOCK_CA',
+      '-----END CERTIFICATE-----',
+      '</ca>',
+      '<auth-user-pass>',
+      'vpnuser',
+      'vpnpass',
+      '</auth-user-pass>'
+    ].join('\n')
+    const b64Ovpn = Buffer.from(rawValidOvpn, 'utf8').toString('base64')
     const parsedOvpn = parseSubscriptionContent(b64Ovpn, { sourceLabel: 'b64.ovpn' })
     expect(parsedOvpn.sourceType).toBe('ovpn')
     expect(parsedOvpn.nodes).toHaveLength(1)
     expect(parsedOvpn.nodes[0]?.protocol).toBe('openvpn')
+    expect(parsedOvpn.nodes[0]?.supported).toBe(true)
     expect(parsedOvpn.nodes[0]?.host).toBe('203.0.113.88')
+
+    // Incomplete .ovpn missing <ca> or auth MUST be flagged supported=false with clear reason.
+    const missingCa = parseOvpnContent('client\ndev tun\nproto tcp\nremote 203.0.113.88 1194\n')
+    expect(missingCa?.supported).toBe(false)
+    expect(missingCa?.unsupportedReason).toMatch(/CA/)
+
+    const missingAuth = parseOvpnContent(
+      'client\nproto tcp\nremote 203.0.113.88 1194\n<ca>\nCERT\n</ca>\n'
+    )
+    expect(missingAuth?.supported).toBe(false)
+    expect(missingAuth?.unsupportedReason).toMatch(/认证|cert\+key|username/)
   })
 
   it('rolls back added slots cleanly if SecretStore fails during subscription import', async () => {
@@ -658,6 +693,224 @@ proxies:
     expect(a1Slot && slotsById.get(a1Slot)?.label).toBe('Clean-Node')
     expect(a2Slot && slotsById.get(a2Slot)?.label).toBe('Unchecked-Node')
     expect(a3Slot).toBeNull()
+  })
+
+  it('resolves same-subscription dialer-proxy chains recursively, rejects dangling/cyclic chains, and emits deduplicated hops + DNS config in Mihomo YAML', () => {
+    const chainedYaml = `
+proxies:
+  - name: FRONT
+    type: anytls
+    server: front.example.test
+    port: 443
+    password: front-secret-password
+    sni: front.example.test
+  - name: JP-OVPN-01
+    type: openvpn
+    server: 203.0.113.11
+    port: 1194
+    proto: tcp
+    dialer-proxy: FRONT
+    ca: "-----BEGIN CERTIFICATE-----\\nCA1\\n-----END CERTIFICATE-----"
+    username: u1
+    password: p1
+  - name: JP-OVPN-02
+    type: openvpn
+    server: 203.0.113.12
+    port: 1194
+    proto: tcp
+    dialer-proxy: FRONT-GROUP
+    ca: "-----BEGIN CERTIFICATE-----\\nCA2\\n-----END CERTIFICATE-----"
+    username: u2
+    password: p2
+  - name: BROKEN-MISSING
+    type: vless
+    server: 203.0.113.13
+    port: 443
+    uuid: 11111111-1111-1111-1111-111111111111
+    dialer-proxy: DOES-NOT-EXIST
+  - name: CYCLE-A
+    type: anytls
+    server: 203.0.113.14
+    port: 443
+    password: a
+    dialer-proxy: CYCLE-B
+  - name: CYCLE-B
+    type: anytls
+    server: 203.0.113.15
+    port: 443
+    password: b
+    dialer-proxy: CYCLE-A
+proxy-groups:
+  - name: FRONT-GROUP
+    type: select
+    proxies:
+      - FRONT
+`
+    const parsed = parseSubscriptionContent(chainedYaml)
+    const jp1 = parsed.nodes.find((n) => n.name === 'JP-OVPN-01')!
+    const jp2 = parsed.nodes.find((n) => n.name === 'JP-OVPN-02')!
+    const broken = parsed.nodes.find((n) => n.name === 'BROKEN-MISSING')!
+    const cycleA = parsed.nodes.find((n) => n.name === 'CYCLE-A')!
+
+    expect(jp1.supported).toBe(true)
+    expect(jp1.protocolDetail).toContain('via FRONT')
+    expect(Array.isArray(jp1.coreNode?.[INTERNAL_DIALER_CHAIN_KEY])).toBe(true)
+    expect(jp2.supported).toBe(true)
+    expect(jp2.protocolDetail).toContain('via FRONT')
+
+    expect(broken.supported).toBe(false)
+    expect(broken.unsupportedReason).toMatch(/DOES-NOT-EXIST/)
+    expect(cycleA.supported).toBe(false)
+    expect(cycleA.unsupportedReason).toMatch(/循环引用/)
+
+    // Render YAML with both chained nodes + global relay enabled:
+    // - FRONT must be emitted ONCE (deduplicated as `chain_hop_0`) and chained through `__museisle_relay__`
+    // - Both JP-OVPN-01 and JP-OVPN-02 must point `dialer-proxy` to `chain_hop_0`
+    // - Internal `__museisle_dialer_chain` metadata must be stripped
+    // - Clean `dns` block must be present without binding any local `listen` port
+    const yamlOut = buildMihomoConfigYaml(
+      [
+        { key: 'jp1', port: 31001, node: jp1.coreNode! },
+        { key: 'jp2', port: 31002, node: jp2.coreNode! }
+      ],
+      { chainThroughRelay: true, relayProxyUrl: 'http://127.0.0.1:7890' }
+    )
+    const doc = yamlLoad(yamlOut) as {
+      dns?: Record<string, unknown>
+      proxies: Array<Record<string, unknown>>
+    }
+    expect(doc.dns?.enable).toBe(true)
+    expect(doc.dns?.listen).toBeUndefined()
+    expect(Array.isArray(doc.dns?.['proxy-server-nameserver'])).toBe(true)
+
+    const hops = doc.proxies.filter((p) => String(p.name).startsWith('chain_hop_'))
+    expect(hops).toHaveLength(1)
+    expect(hops[0]).toMatchObject({
+      name: 'chain_hop_0',
+      type: 'anytls',
+      server: 'front.example.test',
+      'dialer-proxy': '__museisle_relay__'
+    })
+
+    const node0 = doc.proxies.find((p) => p.name === 'node_0')!
+    const node1 = doc.proxies.find((p) => p.name === 'node_1')!
+    expect(node0['dialer-proxy']).toBe('chain_hop_0')
+    expect(node1['dialer-proxy']).toBe('chain_hop_0')
+    expect(node0[INTERNAL_DIALER_CHAIN_KEY]).toBeUndefined()
+    expect(node1[INTERNAL_DIALER_CHAIN_KEY]).toBeUndefined()
+  })
+
+  it('bisects bad nodes in withTempListeners so healthy nodes still get listeners', async () => {
+    const dir = makeTempDir()
+    const exeName = getMihomoExecutableName()
+    const fakeBin = join(dir, 'bin', exeName)
+    mkdirSync(join(dir, 'bin'), { recursive: true })
+    writeFileSync(fakeBin, '#!/bin/sh\nexit 0\n', 'utf8')
+
+    const coreManager = new ProxyCoreManager({ userDataDir: dir })
+
+    // Simulate Mihomo failing whenever the YAML contains the bad server `bad.invalid`
+    const fakeChild = {
+      exitCode: 0,
+      killed: true,
+      once: () => fakeChild,
+      off: () => fakeChild,
+      kill: () => true
+    } as unknown as import('node:child_process').ChildProcess
+
+    ;(coreManager as unknown as {
+      spawnMihomoAndWait: (
+        bin: string,
+        yaml: string,
+        ports: readonly number[],
+        label: string
+      ) => Promise<{ child: import('node:child_process').ChildProcess; configPath: string; stderrRef: { text: string } }>
+    }).spawnMihomoAndWait = async (_bin, yaml, _ports, label) => {
+      if (yaml.includes('bad.invalid')) {
+        throw new Error('mihomo 提前退出 (code=1): invalid openvpn field')
+      }
+      return { child: fakeChild, configPath: join(dir, `${label}.yaml`), stderrRef: { text: '' } }
+    }
+
+    const items = [
+      { key: 'good-1', node: { type: 'anytls', server: 'good1.example', port: 443, password: 'p' } },
+      { key: 'bad-1', node: { type: 'openvpn', server: 'bad.invalid', port: 1194 } },
+      { key: 'good-2', node: { type: 'anytls', server: 'good2.example', port: 443, password: 'p' } }
+    ]
+
+    let gotUrls!: Map<string, string>
+    let gotErrors!: Map<string, string>
+    await coreManager.withTempListeners(items, async (urls, errs) => {
+      gotUrls = urls
+      gotErrors = errs
+    })
+
+    expect(gotUrls.has('good-1')).toBe(true)
+    expect(gotUrls.has('good-2')).toBe(true)
+    expect(gotUrls.has('bad-1')).toBe(false)
+    expect(gotErrors.get('bad-1')).toMatch(/invalid openvpn field/)
+    expect(gotErrors.size).toBe(1)
+  })
+
+  it('prefers userData over bundled so forceDownload takes effect, while upgrading stale older userData to newer bundled', () => {
+    const dir = makeTempDir()
+    const resDir = join(dir, 'resources')
+    const exeName = getMihomoExecutableName()
+    const bundledPath = join(resDir, 'bin', `${process.platform}-${process.arch}`, exeName)
+    const userDataPath = join(dir, 'bin', exeName)
+    mkdirSync(join(resDir, 'bin', `${process.platform}-${process.arch}`), { recursive: true })
+    mkdirSync(join(dir, 'bin'), { recursive: true })
+    writeFileSync(bundledPath, 'bundled', 'utf8')
+
+    const coreManager = new ProxyCoreManager({ userDataDir: dir, resourceDirs: [resDir] })
+
+    // 1. Fresh packaged install without userData -> resolves bundled
+    expect(coreManager.resolveCoreBinary()).toEqual({ binaryPath: bundledPath, source: 'bundled' })
+
+    // 2. After forceDownload writes userData + current version -> resolves userData immediately
+    writeFileSync(userDataPath, 'downloaded', 'utf8')
+    writeFileSync(`${userDataPath}.version`, `${DEFAULT_MIHOMO_VERSION}\n`, 'utf8')
+    expect(coreManager.resolveCoreBinary()).toEqual({ binaryPath: userDataPath, source: 'userData' })
+
+    // 3. Stale older userData binary (< DEFAULT_MIHOMO_VERSION) yields to newer bundled binary
+    writeFileSync(`${userDataPath}.version`, 'v1.18.0\n', 'utf8')
+    expect(coreManager.resolveCoreBinary()).toEqual({ binaryPath: bundledPath, source: 'bundled' })
+  })
+
+  it('verifies pinned SHA-256 digests, enforces ZIP bounds, and differentiates expanded fingerprint fields', () => {
+    const payload = Buffer.from('test-archive-bytes')
+    const digest = createHash('sha256').update(payload).digest('hex')
+    expect(() => verifyArchiveSha256(payload, digest, 'test.gz')).not.toThrow()
+    expect(() => verifyArchiveSha256(payload, '0'.repeat(64), 'test.gz')).toThrow(/SHA-256/)
+
+    // Truncated / too-short ZIP buffers throw cleanly
+    expect(() => extractBinaryFromZip(Buffer.from('short'))).toThrow(/Invalid ZIP/)
+
+    // Expanded fingerprint distinguishes dialer-proxy, obfs, alpn, ports, ca
+    const fpBase = computeCoreNodeFingerprint('hysteria2', '1.2.3.4', 443, {
+      password: 'p',
+      obfs: 'salamander',
+      'obfs-password': 'o1',
+      alpn: ['h3'],
+      ports: '20000-30000'
+    })
+    const fpDiffObfs = computeCoreNodeFingerprint('hysteria2', '1.2.3.4', 443, {
+      password: 'p',
+      obfs: 'salamander',
+      'obfs-password': 'o2',
+      alpn: ['h3'],
+      ports: '20000-30000'
+    })
+    const fpDiffDialer = computeCoreNodeFingerprint('hysteria2', '1.2.3.4', 443, {
+      password: 'p',
+      obfs: 'salamander',
+      'obfs-password': 'o1',
+      alpn: ['h3'],
+      ports: '20000-30000',
+      'dialer-proxy': 'FRONT'
+    })
+    expect(fpBase).not.toBe(fpDiffObfs)
+    expect(fpBase).not.toBe(fpDiffDialer)
   })
 })
 

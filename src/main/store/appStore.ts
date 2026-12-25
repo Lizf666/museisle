@@ -61,6 +61,7 @@ export function createDefaultSettings(): AppSettings {
   return {
     theme: 'light',
     themeDefaultMigratedV2: true,
+    unlimitedIpSharingMigratedV1: true,
     locale: 'zh-CN',
     isolation: {
       warmPoolSize: 4,
@@ -311,6 +312,7 @@ function mergeSettings(raw: unknown): AppSettings {
   const orchestrator = isRecord(raw.orchestrator) ? raw.orchestrator : {}
 
   const alreadyMigrated = raw.themeDefaultMigratedV2 === true
+  const ipSharingMigrated = raw.unlimitedIpSharingMigratedV1 === true
   const rawTheme =
     raw.theme === 'light' || raw.theme === 'dark' || raw.theme === 'system'
       ? raw.theme
@@ -318,21 +320,26 @@ function mergeSettings(raw: unknown): AppSettings {
   // One-time migration from legacy v1 default ('dark') to Muse light theme ('light').
   const resolvedTheme = !alreadyMigrated && rawTheme === 'dark' ? 'light' : rawTheme
 
+  const resolvedMaxPerProxy = !ipSharingMigrated
+    ? defaults.isolation.maxAccountsPerProxy
+    : clampMaxAccountsPerProxy(
+        typeof isolation.maxAccountsPerProxy === 'number'
+          ? isolation.maxAccountsPerProxy
+          : undefined,
+        defaults.isolation.maxAccountsPerProxy
+      )
+
   return {
     theme: resolvedTheme,
     themeDefaultMigratedV2: true,
+    unlimitedIpSharingMigratedV1: true,
     locale: raw.locale === 'en-US' || raw.locale === 'zh-CN' ? raw.locale : defaults.locale,
     isolation: {
       warmPoolSize:
         typeof isolation.warmPoolSize === 'number'
           ? Math.max(1, Math.min(8, Math.round(isolation.warmPoolSize)))
           : defaults.isolation.warmPoolSize,
-      maxAccountsPerProxy: clampMaxAccountsPerProxy(
-        typeof isolation.maxAccountsPerProxy === 'number'
-          ? isolation.maxAccountsPerProxy
-          : undefined,
-        defaults.isolation.maxAccountsPerProxy
-      ),
+      maxAccountsPerProxy: resolvedMaxPerProxy,
       staggerMinMs:
         typeof isolation.staggerMinMs === 'number' && isolation.staggerMinMs >= 0
           ? Math.round(isolation.staggerMinMs)
@@ -511,7 +518,10 @@ export class AppStore {
   getSettings(): AppSettings {
     const raw = readJsonFile<unknown>(this.settingsPath, null, isRecord)
     const merged = mergeSettings(raw)
-    if (isRecord(raw) && raw.themeDefaultMigratedV2 !== true) {
+    if (
+      isRecord(raw) &&
+      (raw.themeDefaultMigratedV2 !== true || raw.unlimitedIpSharingMigratedV1 !== true)
+    ) {
       try {
         writeJsonAtomic(this.settingsPath, merged)
       } catch {

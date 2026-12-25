@@ -41,6 +41,8 @@ export const SUPPORTED_CORE_PROTOCOLS: readonly CoreProxyProtocol[] = [
   'trusttunnel'
 ] as const
 
+export const INTERNAL_DIALER_CHAIN_KEY = '__museisle_dialer_chain'
+
 const SUPPORTED_CORE_PROTOCOL_SET = new Set<string>(SUPPORTED_CORE_PROTOCOLS)
 
 const PROTOCOL_ALIASES: Record<string, ProxyProtocol> = {
@@ -147,6 +149,34 @@ export function isStandardScheme(protocol: string): protocol is ProxyScheme {
   return protocol === 'http' || protocol === 'https' || protocol === 'socks5' || protocol === 'socks5h'
 }
 
+function shortSha256(val: unknown): string {
+  if (typeof val === 'string' && val.length > 0) {
+    return createHash('sha256').update(val).digest('hex').slice(0, 12)
+  }
+  if (val && typeof val === 'object') {
+    return createHash('sha256').update(JSON.stringify(val)).digest('hex').slice(0, 12)
+  }
+  return ''
+}
+
+/**
+ * Validate Mihomo `type: openvpn` mandatory fields before allowing import or batch startup.
+ * Mihomo rejects any OpenVPN outbound missing `ca`, or missing both `cert+key` and `username`.
+ */
+export function validateOpenVpnNode(node: Record<string, unknown>): string | undefined {
+  const hasCa = typeof node.ca === 'string' && node.ca.trim().length > 0
+  if (!hasCa) {
+    return 'OpenVPN 节点缺少必填的 CA 证书（需内联 <ca> 或 ca 字段）'
+  }
+  const hasCert = typeof node.cert === 'string' && node.cert.trim().length > 0
+  const hasKey = typeof node.key === 'string' && node.key.trim().length > 0
+  const hasUsername = typeof node.username === 'string' && node.username.trim().length > 0
+  if (!(hasCert && hasKey) && !hasUsername) {
+    return 'OpenVPN 节点缺少认证信息（需同时提供内联 cert+key，或提供 username 账号密码）'
+  }
+  return undefined
+}
+
 export function computeCoreNodeFingerprint(
   protocol: string,
   host: string,
@@ -157,22 +187,23 @@ export function computeCoreNodeFingerprint(
   const reality = isRecord(node['reality-opts']) ? node['reality-opts'] : undefined
   const ws = isRecord(node['ws-opts']) ? node['ws-opts'] : undefined
   const grpc = isRecord(node['grpc-opts']) ? node['grpc-opts'] : undefined
+  const alpn = Array.isArray(node.alpn)
+    ? node.alpn.filter((x): x is string => typeof x === 'string').join(',')
+    : typeof node.alpn === 'string'
+      ? node.alpn
+      : ''
   const parts = {
     protocol: protocol.toLowerCase(),
     host: canonicalHost,
     port,
+    ports: typeof node.ports === 'string' || typeof node.ports === 'number' ? String(node.ports) : '',
     uuid: typeof node.uuid === 'string' ? node.uuid : '',
     username: typeof node.username === 'string' ? node.username : '',
-    passwordHash:
-      typeof node.password === 'string' && node.password
-        ? createHash('sha256').update(node.password).digest('hex').slice(0, 12)
-        : '',
-    privateKeyHash:
-      typeof node['private-key'] === 'string' && node['private-key']
-        ? createHash('sha256').update(node['private-key']).digest('hex').slice(0, 12)
-        : typeof node.key === 'string' && node.key
-          ? createHash('sha256').update(node.key).digest('hex').slice(0, 12)
-          : '',
+    passwordHash: shortSha256(node.password),
+    privateKeyHash: shortSha256(node['private-key'] ?? node.key),
+    publicKey: typeof node['public-key'] === 'string' ? node['public-key'] : '',
+    wgIp: typeof node.ip === 'string' ? node.ip : '',
+    alterId: typeof node.alterId === 'number' || typeof node.alterId === 'string' ? String(node.alterId) : '',
     network: typeof node.network === 'string' ? node.network : '',
     proto: typeof node.proto === 'string' ? node.proto : '',
     flow: typeof node.flow === 'string' ? node.flow : '',
@@ -183,6 +214,19 @@ export function computeCoreNodeFingerprint(
           ? node.sni
           : '',
     cipher: typeof node.cipher === 'string' ? node.cipher : '',
+    obfs: typeof node.obfs === 'string' ? node.obfs : '',
+    obfsPasswordHash: shortSha256(node['obfs-password']),
+    alpn,
+    clientFingerprint:
+      typeof node['client-fingerprint'] === 'string' ? node['client-fingerprint'] : '',
+    skipCertVerify: Boolean(node['skip-cert-verify']),
+    plugin: typeof node.plugin === 'string' ? node.plugin : '',
+    pluginOptsHash: shortSha256(node['plugin-opts']),
+    caHash: shortSha256(node.ca),
+    certHash: shortSha256(node.cert),
+    tlsCryptHash: shortSha256(node['tls-crypt'] ?? node['tls-crypt-v2'] ?? node['tls-auth']),
+    dialerProxy: typeof node['dialer-proxy'] === 'string' ? node['dialer-proxy'].trim() : '',
+    dialerChainHash: shortSha256(node[INTERNAL_DIALER_CHAIN_KEY]),
     pbk: typeof reality?.['public-key'] === 'string' ? reality['public-key'] : '',
     sid: typeof reality?.['short-id'] === 'string' ? reality['short-id'] : '',
     wsPath: typeof ws?.path === 'string' ? ws.path : '',
@@ -266,6 +310,126 @@ export function summarizeProtocolDetail(
   return tags.length > 0 ? tags.join(' · ') : undefined
 }
 
+const BUILTIN_CLASH_TARGETS = new Set(['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE'])
+const MAX_DIALER_CHAIN_DEPTH = 8
+
+function normalizeClashHopObject(
+  rawObj: Record<string, unknown>,
+  fallbackName: string
+): { hopNode?: Record<string, unknown>; nextDialerProxy?: string; error?: string } {
+  const rawType = typeof rawObj.type === 'string' ? rawObj.type.trim() : ''
+  if (!rawType) {
+    return { error: `前置节点 "${fallbackName}" 缺少 type 字段` }
+  }
+  const normalizedType = normalizeProtocolName(rawType)
+  if (!isCoreProtocol(normalizedType) && !isStandardScheme(normalizedType)) {
+    return { error: `前置节点 "${fallbackName}" 使用了暂不支持的协议: ${rawType}` }
+  }
+  const server = typeof rawObj.server === 'string' ? rawObj.server.trim() : ''
+  const port = toPortNumber(rawObj.port ?? rawObj.ports)
+  if (!server || !port) {
+    return { error: `前置节点 "${fallbackName}" 缺少有效的 server 或 port` }
+  }
+  const name =
+    typeof rawObj.name === 'string' && rawObj.name.trim()
+      ? rawObj.name.trim()
+      : fallbackName
+  const hopNode: Record<string, unknown> = {
+    ...rawObj,
+    name,
+    type:
+      normalizedType === 'socks5h'
+        ? 'socks5'
+        : normalizedType === 'https'
+          ? 'http'
+          : normalizedType,
+    server: unbracketProxyHost(server),
+    port
+  }
+  delete hopNode[INTERNAL_DIALER_CHAIN_KEY]
+  if (normalizedType === 'https') {
+    hopNode.tls = true
+  }
+  if (normalizedType === 'openvpn') {
+    const ovpnErr = validateOpenVpnNode(hopNode)
+    if (ovpnErr) {
+      return { error: `前置节点 "${name}" 无效：${ovpnErr}` }
+    }
+  }
+  const nextDialerProxy =
+    typeof rawObj['dialer-proxy'] === 'string' && rawObj['dialer-proxy'].trim()
+      ? rawObj['dialer-proxy'].trim()
+      : undefined
+  return { hopNode, nextDialerProxy }
+}
+
+function buildGroupFirstProxyMap(parsed: unknown): Map<string, string> {
+  const result = new Map<string, string>()
+  if (!isRecord(parsed) || !Array.isArray(parsed['proxy-groups'])) return result
+  for (const grp of parsed['proxy-groups']) {
+    if (!isRecord(grp) || typeof grp.name !== 'string' || !Array.isArray(grp.proxies)) continue
+    const groupName = grp.name.trim()
+    if (!groupName) continue
+    for (const member of grp.proxies) {
+      if (typeof member !== 'string') continue
+      const clean = member.trim()
+      if (!clean || BUILTIN_CLASH_TARGETS.has(clean.toUpperCase())) continue
+      result.set(groupName, clean)
+      break
+    }
+  }
+  return result
+}
+
+function resolveDialerProxyChain(
+  originName: string,
+  initialDialerProxy: string,
+  rawProxyByName: ReadonlyMap<string, Record<string, unknown>>,
+  groupFirstProxyByName: ReadonlyMap<string, string>
+): { chain?: Record<string, unknown>[]; error?: string } {
+  const visited = new Set<string>([originName])
+  const reversedHops: Record<string, unknown>[] = []
+  let currentTarget: string | undefined = initialDialerProxy.trim()
+
+  while (currentTarget) {
+    if (reversedHops.length >= MAX_DIALER_CHAIN_DEPTH) {
+      return { error: `dialer-proxy 链式层级过深（超过 ${MAX_DIALER_CHAIN_DEPTH} 层）` }
+    }
+    if (currentTarget.toUpperCase() === 'DIRECT') {
+      break
+    }
+    // Resolve proxy-group name indirection (e.g. `dialer-proxy: FRONT-GROUP` -> first concrete proxy).
+    let resolvedName = currentTarget
+    const groupVisited = new Set<string>()
+    while (!rawProxyByName.has(resolvedName) && groupFirstProxyByName.has(resolvedName)) {
+      if (groupVisited.has(resolvedName)) {
+        return { error: `dialer-proxy 策略组存在循环引用："${resolvedName}"` }
+      }
+      groupVisited.add(resolvedName)
+      resolvedName = groupFirstProxyByName.get(resolvedName)!
+    }
+
+    if (visited.has(resolvedName)) {
+      return { error: `dialer-proxy 存在循环引用："${resolvedName}"` }
+    }
+    const rawDep = rawProxyByName.get(resolvedName)
+    if (!rawDep) {
+      return { error: `找不到同订阅前置节点 "${currentTarget}"（dialer-proxy 缺失）` }
+    }
+    visited.add(resolvedName)
+
+    const normalized = normalizeClashHopObject(rawDep, resolvedName)
+    if (normalized.error || !normalized.hopNode) {
+      return { error: normalized.error ?? `前置节点 "${resolvedName}" 无效` }
+    }
+    reversedHops.push(normalized.hopNode)
+    currentTarget = normalized.nextDialerProxy
+  }
+
+  // Return root-first order: [rootHop, ..., immediateParentHop]
+  return { chain: reversedHops.reverse() }
+}
+
 function parseClashProxyObject(
   rawObj: Record<string, unknown>,
   index: number,
@@ -345,6 +509,23 @@ function parseClashProxyObject(
     }
 
     const protocol: ProxyProtocol = normalizedType
+    const ovpnError = protocol === 'openvpn' ? validateOpenVpnNode(coreNode) : undefined
+    if (ovpnError) {
+      warnings.push(`节点 "${name}"：${ovpnError}`)
+      return {
+        tempId: `sub_${randomUUID().slice(0, 12)}`,
+        name,
+        protocol,
+        protocolDetail: summarizeProtocolDetail(protocol, coreNode),
+        host: unbracketProxyHost(server),
+        port,
+        coreManaged: true,
+        supported: false,
+        unsupportedReason: ovpnError,
+        nodeFingerprint: computeCoreNodeFingerprint(protocol, server, port, coreNode)
+      }
+    }
+
     return {
       tempId: `sub_${randomUUID().slice(0, 12)}`,
       name,
@@ -1009,6 +1190,22 @@ export function parseOvpnContent(content: string, sourceLabel?: string): ParsedP
   if (username) coreNode.username = username
   if (password) coreNode.password = password
 
+  const ovpnError = validateOpenVpnNode(coreNode)
+  if (ovpnError) {
+    return {
+      tempId: `sub_${randomUUID().slice(0, 12)}`,
+      name,
+      protocol: 'openvpn',
+      protocolDetail: summarizeProtocolDetail('openvpn', coreNode),
+      host: server,
+      port,
+      coreManaged: true,
+      supported: false,
+      unsupportedReason: ovpnError,
+      nodeFingerprint: computeCoreNodeFingerprint('openvpn', server, port, coreNode)
+    }
+  }
+
   return {
     tempId: `sub_${randomUUID().slice(0, 12)}`,
     name,
@@ -1044,6 +1241,9 @@ export function parseSubscriptionContent(
   if (looksLikeOvpn(trimmed)) {
     const ovpnNode = parseOvpnContent(trimmed, opts?.sourceLabel)
     if (ovpnNode) {
+      if (!ovpnNode.supported && ovpnNode.unsupportedReason) {
+        warnings.push(`OpenVPN 配置 "${ovpnNode.name}"：${ovpnNode.unsupportedReason}`)
+      }
       return { sourceType: 'ovpn', nodes: [ovpnNode], warnings }
     }
   }
@@ -1069,6 +1269,16 @@ export function parseSubscriptionContent(
         proxyItems = parsed
       }
       if (proxyItems && proxyItems.length > 0) {
+        const rawProxyByName = new Map<string, Record<string, unknown>>()
+        for (const item of proxyItems) {
+          if (!isRecord(item) || typeof item.name !== 'string') continue
+          const rawName = item.name.trim()
+          if (rawName && !rawProxyByName.has(rawName)) {
+            rawProxyByName.set(rawName, item)
+          }
+        }
+        const groupFirstProxyByName = buildGroupFirstProxyMap(parsed)
+
         const nodes: ParsedProxyNode[] = []
         const seenNames = new Map<string, number>()
         for (let i = 0; i < proxyItems.length; i += 1) {
@@ -1076,12 +1286,55 @@ export function parseSubscriptionContent(
           if (!isRecord(item)) continue
           const node = parseClashProxyObject(item, i, warnings)
           if (!node) continue
+          const originalName = node.name
           const count = seenNames.get(node.name) ?? 0
           seenNames.set(node.name, count + 1)
           if (count > 0) {
             node.name = `${node.name} #${count + 1}`
             if (node.coreNode) node.coreNode.name = node.name
           }
+
+          // Resolve `dialer-proxy` chain dependencies within the same subscription so standalone
+          // slot tunnels and batch probes include all upstream hop definitions automatically.
+          if (
+            node.supported &&
+            node.coreNode &&
+            typeof node.coreNode['dialer-proxy'] === 'string' &&
+            node.coreNode['dialer-proxy'].trim()
+          ) {
+            const dialerTarget = node.coreNode['dialer-proxy'].trim()
+            if (dialerTarget.toUpperCase() === 'DIRECT') {
+              delete node.coreNode['dialer-proxy']
+            } else if (dialerTarget !== '__museisle_relay__') {
+              const resolvedChain = resolveDialerProxyChain(
+                originalName,
+                dialerTarget,
+                rawProxyByName,
+                groupFirstProxyByName
+              )
+              if (resolvedChain.error) {
+                node.supported = false
+                node.unsupportedReason = resolvedChain.error
+                delete node.coreNode
+                warnings.push(`节点 "${node.name}"：${resolvedChain.error}`)
+              } else if (resolvedChain.chain && resolvedChain.chain.length > 0) {
+                node.coreNode[INTERNAL_DIALER_CHAIN_KEY] = resolvedChain.chain
+                const immediateHopName = String(
+                  resolvedChain.chain[resolvedChain.chain.length - 1]?.name ?? dialerTarget
+                )
+                node.protocolDetail = node.protocolDetail
+                  ? `${node.protocolDetail} · via ${immediateHopName}`
+                  : `via ${immediateHopName}`
+                node.nodeFingerprint = computeCoreNodeFingerprint(
+                  node.protocol,
+                  node.host,
+                  node.port,
+                  node.coreNode
+                )
+              }
+            }
+          }
+
           nodes.push(node)
         }
         return { sourceType: 'yaml', nodes, warnings }

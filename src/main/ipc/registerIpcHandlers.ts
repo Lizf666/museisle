@@ -659,11 +659,20 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
         try {
           await coreManager.withTempListeners(
             batchNodes.map((b) => ({ key: b.slot.id, node: b.coreNode })),
-            async (urlMap) => {
+            async (urlMap, startupErrorMap) => {
               const entries = await runWithConcurrency(
                 batchNodes,
-                async ({ slot }) =>
-                  [
+                async ({ slot }) => {
+                  const startupErr = startupErrorMap.get(slot.id)
+                  if (startupErr) {
+                    const checkedAt = Date.now()
+                    await appStore.updateProxySlot(slot.id, {
+                      lastCheckedAt: checkedAt,
+                      lastError: startupErr
+                    })
+                    return [slot.id, { ok: false, error: startupErr, checkedAt }] as const
+                  }
+                  return [
                     slot.id,
                     await probeAndPersistSlot(
                       slot,
@@ -674,7 +683,8 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
                       coreManager,
                       urlMap.get(slot.id)
                     )
-                  ] as const,
+                  ] as const
+                },
                 5
               )
               for (const [id, res] of entries) {

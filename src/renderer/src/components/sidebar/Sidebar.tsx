@@ -24,6 +24,7 @@ import {
   Users,
   X
 } from 'lucide-react'
+import { getAccountIpUsage } from '@shared/proxyPool'
 import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/types'
 import { MuseAvatar, MuseIsleLogo } from '@/components/common/BrandIcons'
 import { cn } from '@/lib/cn'
@@ -52,6 +53,9 @@ function AccountCard({
   isSecondary,
   onSelect
 }: AccountCardProps) {
+  const accounts = useAppStore((s) => s.accounts)
+  const proxies = useAppStore((s) => s.proxies)
+  const runtimeStatus = useAppStore((s) => s.runtimeStatus)
   const updateAccount = useAppStore((s) => s.updateAccount)
   const deleteAccount = useAppStore((s) => s.deleteAccount)
   const quarantineAccount = useAppStore((s) => s.quarantineAccount)
@@ -110,6 +114,8 @@ function AccountCard({
   const liveMeta = getLiveStateMeta(runtime?.liveState, account.health)
   const proxyBadge = formatProxyBadge(account, proxySlot, runtime)
   const isStandalone = account.visibility === 'standalone'
+  const ipUsage = getAccountIpUsage(account, accounts, proxies, runtimeStatus?.accounts)
+  const ipSharedCount = Math.max(ipUsage.count, runtime?.network.ipSharedAccountCount ?? 0)
 
   const commitNote = async () => {
     const trimmed = draftNote.trim()
@@ -125,11 +131,13 @@ function AccountCard({
     if (!api) return
     try {
       const audit = await api.accounts.networkAudit(account.id)
+      const sharedCount = audit.ipSharedAccountCount ?? ipSharedCount
+      const sharedHint = sharedCount > 0 ? ` · 当前 ${sharedCount} 个号用此 IP` : ''
       pushToast({
         tone: audit.proxyStatus === 'connected' ? 'success' : 'warning',
         title: `网络体检 · ${account.name}`,
         detail: audit.verifiedExitIp
-          ? `出口 ${audit.verifiedExitIp} (${audit.verifiedCountry ?? '--'})${
+          ? `出口 ${audit.verifiedExitIp} (${audit.verifiedCountry ?? '--'})${sharedHint}${
               audit.relayActive ? ` · 经中转 ${audit.relayEndpoint ?? '已启用'}` : ''
             } · WebRTC/QUIC/DNS 防泄漏已就绪`
           : audit.lastError || `状态：${audit.proxyStatus}`
@@ -263,8 +271,20 @@ function AccountCard({
                   右屏
                 </span>
               )}
+              {ipSharedCount > 1 && (
+                <span
+                  title={`当前 ${ipSharedCount} 个号共用此 IP：${ipUsage.accountNames.join('、')}`}
+                  className="rounded bg-status-attention/15 px-1 py-0.5 text-[9.5px] font-semibold leading-none text-status-attention-ink"
+                >
+                  {ipSharedCount}号
+                </span>
+              )}
               <span
-                title={proxyBadge.exitIp ? `出口 IP: ${proxyBadge.exitIp}` : proxyBadge.label}
+                title={
+                  proxyBadge.exitIp
+                    ? `出口 IP: ${proxyBadge.exitIp}（当前 ${Math.max(1, ipSharedCount)} 个号用此 IP）`
+                    : proxyBadge.label
+                }
                 className={cn(
                   'inline-flex items-center gap-1',
                   proxyBadge.tone === 'error'

@@ -20,7 +20,11 @@ import {
   Zap
 } from 'lucide-react'
 import type { McpClientSnippets } from '@shared/ipc'
-import { clampMaxAccountsPerProxy, getSlotAssignedAccountIds } from '@shared/proxyPool'
+import {
+  clampMaxAccountsPerProxy,
+  getSlotAssignedAccountIds,
+  getSlotIpUsage
+} from '@shared/proxyPool'
 import type {
   ManualObserverMode,
   McpApprovalMode,
@@ -61,6 +65,7 @@ export function SettingsView() {
   const settings = useAppStore((s) => s.settings)
   const accounts = useAppStore((s) => s.accounts)
   const proxies = useAppStore((s) => s.proxies)
+  const runtimeStatus = useAppStore((s) => s.runtimeStatus)
   const mcpStatus = useAppStore((s) => s.mcpStatus)
   const updateOrchestratorConfig = useAppStore((s) => s.updateOrchestratorConfig)
   const updateAppSettings = useAppStore((s) => s.updateAppSettings)
@@ -379,12 +384,16 @@ export function SettingsView() {
       const draft = buildIsolationDraft()
       await updateAppSettings({ isolation: draft })
       setSystemProxyHint(null)
+      const capDesc =
+        draft.maxAccountsPerProxy === 0
+          ? '单 IP/代理不限号数'
+          : `单代理上限 ${draft.maxAccountsPerProxy} 账号`
       pushToast({
         tone: 'success',
         title: '前置中转与代理复用策略已保存',
         detail: draft.relayProxyEnabled
-          ? `中转已启用 (${draft.relayProxyUrl}) · 单代理上限 ${draft.maxAccountsPerProxy} 账号`
-          : `中转已关闭 · 单代理上限 ${draft.maxAccountsPerProxy} 账号`
+          ? `中转已启用 (${draft.relayProxyUrl}) · ${capDesc}`
+          : `中转已关闭 · ${capDesc}`
       })
     } catch (err) {
       pushToast({
@@ -824,17 +833,25 @@ export function SettingsView() {
           {/* TAB 2: PROXIES & ISOLATION */}
           {settingsTab === 'proxies' && (() => {
             const savedMaxPerProxy = clampMaxAccountsPerProxy(settings.isolation.maxAccountsPerProxy)
+            const isUnlimitedCap = savedMaxPerProxy === 0
             const freeSlotCount = proxies.filter(
               (p) => p.status !== 'quarantined' && p.status !== 'error' && getSlotAssignedAccountIds(p).length === 0
             ).length
             const sharedSlotCount = proxies.filter((p) => {
               const count = getSlotAssignedAccountIds(p).length
-              return p.status !== 'quarantined' && p.status !== 'error' && count > 0 && count < savedMaxPerProxy
+              return (
+                p.status !== 'quarantined' &&
+                p.status !== 'error' &&
+                count > 0 &&
+                (isUnlimitedCap || count < savedMaxPerProxy)
+              )
             }).length
-            const fullSlotCount = proxies.filter((p) => {
-              const count = getSlotAssignedAccountIds(p).length
-              return p.status !== 'quarantined' && p.status !== 'error' && count >= savedMaxPerProxy
-            }).length
+            const fullSlotCount = isUnlimitedCap
+              ? 0
+              : proxies.filter((p) => {
+                  const count = getSlotAssignedAccountIds(p).length
+                  return p.status !== 'quarantined' && p.status !== 'error' && count >= savedMaxPerProxy
+                }).length
             const quarantinedSlotCount = proxies.filter((p) => p.status === 'quarantined').length
 
             return (
@@ -842,7 +859,7 @@ export function SettingsView() {
               <div>
                 <h2 className="text-[16px] font-semibold text-ink">代理池、内置核心与防连坐隔离策略</h2>
                 <p className="mt-1 text-[12.5px] text-ink-muted">
-                  内置 Mihomo 核心原生支持 Clash 订阅（VLESS+REALITY / Hysteria2 / AnyTLS / OpenVPN 等）与静态代理，支持 Instagram 送中（CN）检测、单代理 1~3 号复用与熔断隔离。
+                  内置 Mihomo 核心原生支持 Clash 订阅（VLESS+REALITY / Hysteria2 / AnyTLS / OpenVPN 等）与静态代理，支持 Instagram 送中（CN）检测、实时显示每个 IP 当前使用号数与熔断隔离。
                 </p>
               </div>
 
@@ -853,35 +870,40 @@ export function SettingsView() {
               <div className="space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
                 <div>
                   <h3 className="text-[13.5px] font-semibold text-ink">
-                    代理复用上限与大陆前置中转链路
+                    单 IP/代理复用策略与大陆前置中转链路
                   </h3>
                   <p className="mt-0.5 text-[11.5px] text-ink-muted">
-                    所有账号始终保持独立的会话分区与浏览器指纹；如需在大陆网络环境下连接海外静态代理或 OpenVPN，可启用本地前置中转（如 Clash / v2rayN）。
+                    所有账号始终保持独立的会话分区与浏览器指纹；默认不限制单个 IP 的绑定号数并实时统计显示当前共用号数，也可按需开启上限。
                   </p>
                 </div>
 
-                {/* Max Accounts Per Proxy (1-3) */}
+                {/* Max Accounts Per Proxy (0 = unlimited, or 1-3) */}
                 <div>
                   <label className="mb-1.5 block text-[12.5px] font-medium text-ink">
-                    单个代理槽位最大绑定账号数
+                    单个 IP / 代理槽位账号复用上限
                   </label>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
                     {(
                       [
                         {
+                          value: 0,
+                          title: '不限（默认）',
+                          desc: '允许任意多号共用同一 IP，仅实时显示当前使用号数'
+                        },
+                        {
                           value: 1,
-                          title: '1 个 · 严格 1:1 独占',
-                          desc: '最高隔离级别，每条代理仅绑定 1 个账号'
+                          title: '1 个 · 严格 1:1',
+                          desc: '每条代理及每个出口 IP 仅绑定 1 个账号'
                         },
                         {
                           value: 2,
                           title: '2 个 · 轻度共享',
-                          desc: '每条代理最多 2 个账号，平衡成本与风险'
+                          desc: '每条代理最多 2 个账号，超限拦截'
                         },
                         {
                           value: 3,
-                          title: '3 个 · 最多 3 号共享（默认）',
-                          desc: '代理数量有限时推荐；自动分配优先分散到空闲代理'
+                          title: '3 个 · 限额共享',
+                          desc: '每条代理最多 3 个账号，超限拦截'
                         }
                       ] as const
                     ).map((opt) => (
@@ -947,7 +969,7 @@ export function SettingsView() {
 
                   <p className="text-[11px] leading-4 text-ink-muted">
                     流量路径：Muse 隔离容器 → 本机回环桥接 →（可选前置中转 / 内置 Mihomo 核心）→ 账号专属节点 → muse.ai。
-                    启用后若地址不可用，将严格触发 Fail-Closed 断网保护，绝不静默直连。
+                    内置核心已自动使用 DoH 解析节点域名以避开 DNS 污染与本机 Fake-IP；若电脑同时开启了 Clash Verge / TUN 模式，建议勾选上方「内置核心走前置中转」以避免双重代理劫持。启用后若地址不可用，将严格触发 Fail-Closed 断网保护，绝不静默直连。
                   </p>
 
                   {systemProxyHint && (
@@ -1017,11 +1039,17 @@ export function SettingsView() {
                       type="button"
                       disabled={proxies.length === 0}
                       onClick={() => void autoAssignProxies()}
-                      title={`按当前上限（每条代理最多 ${savedMaxPerProxy} 个账号）优先分散绑定未分配账号`}
+                      title={
+                        isUnlimitedCap
+                          ? '优先均衡分散到空闲/未送中代理，不限制每条代理上限'
+                          : `按当前上限（每条代理最多 ${savedMaxPerProxy} 个账号）优先分散绑定未分配账号`
+                      }
                       className="press inline-flex items-center gap-1.5 rounded-xl border border-line-strong bg-main px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-hover disabled:opacity-50"
                     >
                       <ShieldCheck className="size-3.5 text-status-online-ink" />
-                      自动分配未绑定账号（上限 {savedMaxPerProxy}/代理）
+                      {isUnlimitedCap
+                        ? '自动分配未绑定账号（不限/均衡）'
+                        : `自动分配未绑定账号（上限 ${savedMaxPerProxy}/代理）`}
                     </button>
                   </div>
 
@@ -1045,8 +1073,10 @@ export function SettingsView() {
                   </span>
                   <span className="text-[11.5px] text-ink-muted">
                     空闲 {freeSlotCount}
-                    {savedMaxPerProxy > 1 ? ` · 可复用 ${sharedSlotCount}` : ''} · 已满{' '}
-                    {fullSlotCount} · 已熔断隔离 {quarantinedSlotCount}
+                    {isUnlimitedCap
+                      ? ` · 使用中 ${sharedSlotCount}`
+                      : `${savedMaxPerProxy > 1 ? ` · 可复用 ${sharedSlotCount}` : ''} · 已满 ${fullSlotCount}`}{' '}
+                    · 已熔断隔离 {quarantinedSlotCount}
                   </span>
                 </div>
 
@@ -1061,7 +1091,8 @@ export function SettingsView() {
                       const assignedNames = assignedIds.map(
                         (id) => accountNameById.get(id) ?? id.slice(0, 8)
                       )
-                      const isFull = assignedIds.length >= savedMaxPerProxy
+                      const ipUsage = getSlotIpUsage(slot, accounts, proxies, runtimeStatus?.accounts)
+                      const isFull = !isUnlimitedCap && assignedIds.length >= savedMaxPerProxy
                       const countryCode = slot.lastCountry?.trim().toUpperCase()
                       const protocolLabel = (slot.protocol ?? slot.scheme).toUpperCase()
                       const statusBadge =
@@ -1071,15 +1102,23 @@ export function SettingsView() {
                             ? { label: '异常', cls: 'bg-status-attention/15 text-status-attention-ink' }
                             : assignedIds.length === 0
                               ? { label: '空闲', cls: 'bg-status-online/12 text-status-online-ink' }
-                              : isFull
+                              : isUnlimitedCap
                                 ? {
-                                    label: `已满 ${assignedIds.length}/${savedMaxPerProxy}`,
-                                    cls: 'bg-accent-50 text-accent-700'
+                                    label: `${assignedIds.length} 号在用`,
+                                    cls:
+                                      assignedIds.length > 1
+                                        ? 'bg-status-attention/15 text-status-attention-ink'
+                                        : 'bg-accent-50 text-accent-700'
                                   }
-                                : {
-                                    label: `共享 ${assignedIds.length}/${savedMaxPerProxy}`,
-                                    cls: 'bg-status-online/12 text-status-online-ink'
-                                  }
+                                : isFull
+                                  ? {
+                                      label: `已满 ${assignedIds.length}/${savedMaxPerProxy}`,
+                                      cls: 'bg-accent-50 text-accent-700'
+                                    }
+                                  : {
+                                      label: `共享 ${assignedIds.length}/${savedMaxPerProxy}`,
+                                      cls: 'bg-status-online/12 text-status-online-ink'
+                                    }
 
                       return (
                         <div
@@ -1148,6 +1187,25 @@ export function SettingsView() {
                                   <span>{slot.lastExitIp}</span>
                                 </span>
                               )}
+                              <span
+                                title={
+                                  ipUsage.accountNames.length > 0
+                                    ? `当前使用此 IP 的账号：${ipUsage.accountNames.join('、')}`
+                                    : '当前无账号使用此 IP'
+                                }
+                                className={cn(
+                                  'inline-flex items-center rounded-full px-2 py-0.2 text-[10.5px] font-medium tabular-nums',
+                                  ipUsage.count >= 2
+                                    ? 'bg-status-attention/15 font-semibold text-status-attention-ink'
+                                    : ipUsage.count === 1
+                                      ? 'bg-accent-50 text-accent-700'
+                                      : 'bg-sunken text-ink-faint'
+                                )}
+                              >
+                                {ipUsage.count >= 2
+                                  ? `${ipUsage.count} 个号共用此 IP${ipUsage.crossSlotCount > 0 ? '（含跨槽）' : ''}`
+                                  : `${ipUsage.count} 个号用此 IP`}
+                              </span>
                               {typeof slot.lastLatencyMs === 'number' && (
                                 <span className="tabular-nums">{Math.round(slot.lastLatencyMs)}ms</span>
                               )}
@@ -1157,12 +1215,23 @@ export function SettingsView() {
                                   送中 (IG:{slot.lastIgCountryCode ?? 'CN'})
                                 </span>
                               )}
-                              {slot.lastCnLeakStatus === 'clean' && (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-status-online/14 px-2 py-0.2 text-[10.5px] font-semibold text-status-online-ink">
-                                  <ShieldCheck className="size-3" />
-                                  未送中 (IG:{slot.lastIgCountryCode ?? '--'})
-                                </span>
-                              )}
+                              {slot.lastCnLeakStatus === 'clean' &&
+                                (slot.lastCountry &&
+                                slot.lastIgCountryCode &&
+                                slot.lastCountry !== slot.lastIgCountryCode ? (
+                                  <span
+                                    title={`未送中，但 Meta 识别地区 (${slot.lastIgCountryCode}) 与代理出口国家 (${slot.lastCountry}) 不一致`}
+                                    className="inline-flex items-center gap-1 rounded-full bg-status-attention/15 px-2 py-0.2 text-[10.5px] font-semibold text-status-attention-ink"
+                                  >
+                                    <ShieldAlert className="size-3" />
+                                    地区错配 (IG:{slot.lastIgCountryCode}≠{slot.lastCountry})
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-status-online/14 px-2 py-0.2 text-[10.5px] font-semibold text-status-online-ink">
+                                    <ShieldCheck className="size-3" />
+                                    未送中 (IG:{slot.lastIgCountryCode ?? '--'})
+                                  </span>
+                                ))}
                               {slot.lastCnLeakStatus === 'unknown' && (
                                 <span
                                   title={slot.lastCnLeakError}
@@ -1173,7 +1242,8 @@ export function SettingsView() {
                               )}
                               {assignedNames.length > 0 && (
                                 <span className="text-ink-secondary">
-                                  绑定账号 ({assignedNames.length}/{savedMaxPerProxy}):{' '}
+                                  绑定账号 ({assignedNames.length}
+                                  {isUnlimitedCap ? '' : `/${savedMaxPerProxy}`}):{' '}
                                   {assignedNames.join('、')}
                                 </span>
                               )}
@@ -1311,7 +1381,7 @@ export function SettingsView() {
                       onChange={(e) => setEnforceExitIpCheck(e.target.checked)}
                       className="accent-accent-600"
                     />
-                    启动前强制出口 IP 查重（拦截本机直连 IP、跨槽撞车或超出单代理复用上限）
+                    启动前校验出口 IP（始终拦截本机直连 IP 泄露；当设置了复用上限时同步拦截超限复用）
                   </label>
                   <label className="flex cursor-pointer items-center gap-2 text-ink-secondary">
                     <input

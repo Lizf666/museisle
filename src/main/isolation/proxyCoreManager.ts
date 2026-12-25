@@ -25,6 +25,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
@@ -38,7 +39,7 @@ import { dump as yamlDump } from 'js-yaml'
 import { normalizeProxyUrl, parseProxyLine, unbracketProxyHost } from '@shared/proxyUrl'
 import type { ProxyCoreStatus } from '@shared/types'
 import { evictProxyDispatcher, proxyFetch } from './proxyTransport'
-import { SUPPORTED_CORE_PROTOCOLS } from './subscriptionParser'
+import { INTERNAL_DIALER_CHAIN_KEY, SUPPORTED_CORE_PROTOCOLS } from './subscriptionParser'
 
 const execFileAsync = promisify(execFile)
 
@@ -54,6 +55,25 @@ export const DEFAULT_MIHOMO_VERSION = 'v1.19.36'
 const MAX_BATCH_LISTENERS_PER_PROCESS = 40
 const LISTENER_READY_TIMEOUT_MS = 6_000
 const LISTENER_POLL_INTERVAL_MS = 60
+
+/**
+ * Official SHA-256 digests published by MetaCubeX/mihomo for `v1.19.36` release archives.
+ * Enforced before extracting or executing any downloaded core binary.
+ */
+export const MIHOMO_ASSET_SHA256: Readonly<Record<string, string>> = {
+  'mihomo-windows-amd64-compatible-v1.19.36.zip':
+    'db4f54de11ebc2e8dcfeb1fe5bee722a4cdcafe66c5f79fc652a55ad98911609',
+  'mihomo-windows-arm64-v1.19.36.zip':
+    '814bfafc43d5d5ddc51b7cf9d8c97f8a083a84b8ba9aab1a002d6ca4a69a96ed',
+  'mihomo-darwin-amd64-compatible-v1.19.36.gz':
+    '36cd7990fe964a73fc17d0cfa7faf95e29e2d4cdfbd7c810bdb395f3e34c3f63',
+  'mihomo-darwin-arm64-v1.19.36.gz':
+    '49ef7ee8877093f645c1c3b233af7846411591fca2c02c95e9626ae558536acb',
+  'mihomo-linux-amd64-compatible-v1.19.36.gz':
+    'fd5dffb1d8b3a9428fc63b42dc31c7620165cb46a76e0fe313eb1d41ef4d0f69',
+  'mihomo-linux-arm64-v1.19.36.gz':
+    '8ded8c0519e8c10cecdc0e41f1317e798c47947f7337c91a562600ab3ce60925'
+}
 
 export interface ProxyCoreManagerOptions {
   /** Base userData directory (`bin/` and `core-runtime/` created underneath). */
@@ -94,7 +114,7 @@ interface ActiveSlotTunnel {
   configPath: string
   child: ChildProcess
   stopping: boolean
-  onTunnelError?: (slotId: string, error: Error) => void
+  onTunnelErrorListeners: Set<(slotId: string, error: Error) => void>
 }
 
 export function getMihomoExecutableName(platform: NodeJS.Platform = process.platform): string {
@@ -105,6 +125,7 @@ export interface MihomoAssetDescriptor {
   assetName: string
   archiveType: 'gz' | 'zip'
   downloadUrl: string
+  sha256?: string
 }
 
 /**
@@ -117,25 +138,43 @@ export function resolveMihomoReleaseAsset(
   version: string = DEFAULT_MIHOMO_VERSION
 ): MihomoAssetDescriptor {
   const base = `https://github.com/MetaCubeX/mihomo/releases/download/${version}`
+  let assetName: string
+  let archiveType: 'gz' | 'zip'
   if (platform === 'win32') {
-    const assetName =
+    assetName =
       arch === 'arm64'
         ? `mihomo-windows-arm64-${version}.zip`
         : `mihomo-windows-amd64-compatible-${version}.zip`
-    return { assetName, archiveType: 'zip', downloadUrl: `${base}/${assetName}` }
-  }
-  if (platform === 'darwin') {
-    const assetName =
+    archiveType = 'zip'
+  } else if (platform === 'darwin') {
+    assetName =
       arch === 'arm64'
         ? `mihomo-darwin-arm64-${version}.gz`
         : `mihomo-darwin-amd64-compatible-${version}.gz`
-    return { assetName, archiveType: 'gz', downloadUrl: `${base}/${assetName}` }
+    archiveType = 'gz'
+  } else {
+    assetName =
+      arch === 'arm64'
+        ? `mihomo-linux-arm64-${version}.gz`
+        : `mihomo-linux-amd64-compatible-${version}.gz`
+    archiveType = 'gz'
   }
-  const assetName =
-    arch === 'arm64'
-      ? `mihomo-linux-arm64-${version}.gz`
-      : `mihomo-linux-amd64-compatible-${version}.gz`
-  return { assetName, archiveType: 'gz', downloadUrl: `${base}/${assetName}` }
+  return {
+    assetName,
+    archiveType,
+    downloadUrl: `${base}/${assetName}`,
+    sha256: MIHOMO_ASSET_SHA256[assetName]
+  }
+}
+
+export function verifyArchiveSha256(buf: Buffer, expectedSha256: string | undefined, label: string): void {
+  if (!expectedSha256) return
+  const actual = createHash('sha256').update(buf).digest('hex')
+  if (actual !== expectedSha256.toLowerCase()) {
+    throw new Error(
+      `核心安装包 SHA-256 校验失败（${label}），疑似下载损坏或被中转篡改`
+    )
+  }
 }
 
 /**
@@ -143,6 +182,9 @@ export function resolveMihomoReleaseAsset(
  * so Windows `.zip` releases unpack reliably without spawning PowerShell or external unzip tools.
  */
 export function extractBinaryFromZip(zipBuffer: Buffer): Buffer {
+  if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length < 22) {
+    throw new Error('Invalid ZIP archive: buffer too short')
+  }
   // Locate End of Central Directory (EOCD) signature 0x06054b50 from the end.
   let eocdOffset = -1
   const minOffset = Math.max(0, zipBuffer.length - 65557)
@@ -152,7 +194,7 @@ export function extractBinaryFromZip(zipBuffer: Buffer): Buffer {
       break
     }
   }
-  if (eocdOffset < 0) {
+  if (eocdOffset < 0 || eocdOffset + 22 > zipBuffer.length) {
     throw new Error('Invalid ZIP archive: EOCD header not found')
   }
 
@@ -169,6 +211,9 @@ export function extractBinaryFromZip(zipBuffer: Buffer): Buffer {
     const extraLen = zipBuffer.readUInt16LE(cdPos + 30)
     const commentLen = zipBuffer.readUInt16LE(cdPos + 32)
     const localHeaderOffset = zipBuffer.readUInt32LE(cdPos + 42)
+    if (cdPos + 46 + fileNameLen + extraLen + commentLen > zipBuffer.length) {
+      throw new Error('Invalid ZIP central directory entry bounds')
+    }
     const fileName = zipBuffer.toString('utf8', cdPos + 46, cdPos + 46 + fileNameLen)
     cdPos += 46 + fileNameLen + extraLen + commentLen
 
@@ -184,6 +229,9 @@ export function extractBinaryFromZip(zipBuffer: Buffer): Buffer {
     const localNameLen = zipBuffer.readUInt16LE(localHeaderOffset + 26)
     const localExtraLen = zipBuffer.readUInt16LE(localHeaderOffset + 28)
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen
+    if (dataStart < localHeaderOffset + 30 || dataStart + compressedSize > zipBuffer.length) {
+      throw new Error('Invalid ZIP entry payload bounds')
+    }
     const compressed = zipBuffer.subarray(dataStart, dataStart + compressedSize)
 
     if (method === 0) {
@@ -225,8 +273,9 @@ const UDP_ONLY_PROTOCOLS = new Set(['hysteria2', 'hysteria', 'tuic', 'wireguard'
 /**
  * Sanitize and enrich a single Mihomo outbound node before rendering YAML:
  * - Assigns deterministic internal proxy name (so listeners match cleanly even if original names have special chars).
+ * - Strips internal MuseIsle metadata (`__museisle_dialer_chain`).
  * - Enforces `remote-dns-resolve: true` + tunnel DNS for `openvpn` and `wireguard` to block ISP DNS leaks/poisoning.
- * - Optionally chains compatible nodes through `__museisle_relay__`.
+ * - Optionally rewrites `dialer-proxy` (for explicit chain hops or Mainland `__museisle_relay__`).
  */
 const MIHOMO_STRING_FIELDS = [
   'password',
@@ -244,12 +293,14 @@ const MIHOMO_STRING_FIELDS = [
 export function prepareMihomoProxyEntry(
   rawNode: Record<string, unknown>,
   internalName: string,
-  relayInfo?: { supportsUdp: boolean }
+  relayInfo?: { supportsUdp: boolean },
+  overrideDialerProxy?: string | null
 ): Record<string, unknown> {
   const copy: Record<string, unknown> = {
     ...rawNode,
     name: internalName
   }
+  delete copy[INTERNAL_DIALER_CHAIN_KEY]
 
   for (const field of MIHOMO_STRING_FIELDS) {
     if (typeof copy[field] === 'number') {
@@ -283,6 +334,12 @@ export function prepareMihomoProxyEntry(
     }
   }
 
+  if (overrideDialerProxy === null) {
+    delete copy['dialer-proxy']
+  } else if (typeof overrideDialerProxy === 'string' && overrideDialerProxy) {
+    copy['dialer-proxy'] = overrideDialerProxy
+  }
+
   if (relayInfo && !copy['dialer-proxy']) {
     const isUdpOpenVpn =
       type === 'openvpn' &&
@@ -294,6 +351,15 @@ export function prepareMihomoProxyEntry(
   }
 
   return copy
+}
+
+function extractDialerChain(node: Record<string, unknown>): Record<string, unknown>[] {
+  const raw = node[INTERNAL_DIALER_CHAIN_KEY]
+  if (!Array.isArray(raw)) return []
+  return raw.filter(
+    (item): item is Record<string, unknown> =>
+      Boolean(item) && typeof item === 'object' && !Array.isArray(item)
+  )
 }
 
 export interface MihomoListenerEntry {
@@ -310,9 +376,12 @@ export function buildMihomoConfigYaml(
     opts?.chainThroughRelay && opts.relayProxyUrl?.trim()
       ? buildRelayClashProxy(opts.relayProxyUrl)
       : null
+  const relayInfo = relay ? { supportsUdp: relay.supportsUdp } : undefined
 
   const proxies: Record<string, unknown>[] = []
   const listeners: Record<string, unknown>[] = []
+  const emittedHopNames = new Map<string, string>()
+  let hopCounter = 0
 
   if (relay) {
     proxies.push(relay.proxyObj)
@@ -321,11 +390,43 @@ export function buildMihomoConfigYaml(
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!
     const internalName = `node_${i}`
+    const dialerChain = extractDialerChain(entry.node)
+
+    let leafDialerOverride: string | undefined
+    if (dialerChain.length > 0) {
+      let prevHopInternalName: string | null = null
+      for (let hopIdx = 0; hopIdx < dialerChain.length; hopIdx += 1) {
+        const hopRaw = dialerChain[hopIdx]!
+        // Root hop (`hopIdx === 0`) strips any original dialer-proxy and may attach `__museisle_relay__`;
+        // downstream hops chain explicitly to the previous internal hop name.
+        const hopNormalized = prepareMihomoProxyEntry(
+          hopRaw,
+          '__hop_hash__',
+          hopIdx === 0 ? relayInfo : undefined,
+          hopIdx === 0 ? null : prevHopInternalName
+        )
+        const hopKey = createHash('sha256').update(JSON.stringify(hopNormalized)).digest('hex')
+        let hopName = emittedHopNames.get(hopKey)
+        if (!hopName) {
+          hopName = `chain_hop_${hopCounter}`
+          hopCounter += 1
+          emittedHopNames.set(hopKey, hopName)
+          proxies.push({
+            ...hopNormalized,
+            name: hopName
+          })
+        }
+        prevHopInternalName = hopName
+      }
+      leafDialerOverride = prevHopInternalName ?? undefined
+    }
+
     proxies.push(
       prepareMihomoProxyEntry(
         entry.node,
         internalName,
-        relay ? { supportsUdp: relay.supportsUdp } : undefined
+        leafDialerOverride ? undefined : relayInfo,
+        leafDialerOverride
       )
     )
     listeners.push({
@@ -342,6 +443,25 @@ export function buildMihomoConfigYaml(
     'allow-lan': false,
     ipv6: false,
     mode: 'global',
+    // Resolve proxy server domains via clean DoH/public DNS (no `listen` port bound)
+    // to bypass Mainland ISP DNS poisoning and host Clash Verge Fake-IP (198.18.x.x) loops.
+    dns: {
+      enable: true,
+      ipv6: false,
+      'enhanced-mode': 'normal',
+      'default-nameserver': ['223.5.5.5', '119.29.29.29', '1.1.1.1'],
+      'proxy-server-nameserver': [
+        'https://doh.pub/dns-query',
+        'https://dns.alidns.com/dns-query',
+        'https://cloudflare-dns.com/dns-query',
+        '223.5.5.5'
+      ],
+      nameserver: [
+        'https://doh.pub/dns-query',
+        'https://dns.alidns.com/dns-query',
+        '1.1.1.1'
+      ]
+    },
     listeners,
     proxies
   }
@@ -491,6 +611,49 @@ export class ProxyCoreManager {
     }
   }
 
+  private findBundledBinary(exeName: string): string | undefined {
+    for (const resDir of this.resourceDirs) {
+      const candidates = [
+        join(resDir, 'bin', `${process.platform}-${process.arch}`, exeName),
+        join(resDir, 'bin', exeName),
+        join(resDir, exeName)
+      ]
+      for (const candidate of candidates) {
+        if (existsSync(candidate)) {
+          return candidate
+        }
+      }
+    }
+    return undefined
+  }
+
+  private readSidecarVersion(binaryPath: string): string | undefined {
+    try {
+      const text = readFileSync(`${binaryPath}.version`, 'utf8').trim()
+      return text || undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  private static compareSemverTag(a: string, b: string): number {
+    const parse = (raw: string): number[] =>
+      raw
+        .trim()
+        .replace(/^v/i, '')
+        .split(/[-+]/)[0]!
+        .split('.')
+        .map((n) => Number.parseInt(n, 10) || 0)
+    const pa = parse(a)
+    const pb = parse(b)
+    const len = Math.max(pa.length, pb.length)
+    for (let i = 0; i < len; i += 1) {
+      const diff = (pa[i] ?? 0) - (pb[i] ?? 0)
+      if (diff !== 0) return diff
+    }
+    return 0
+  }
+
   resolveCoreBinary(): {
     binaryPath: string
     source: NonNullable<ProxyCoreStatus['source']>
@@ -502,22 +665,23 @@ export class ProxyCoreManager {
       return { binaryPath: custom, source: 'custom' }
     }
 
-    for (const resDir of this.resourceDirs) {
-      const candidates = [
-        join(resDir, 'bin', `${process.platform}-${process.arch}`, exeName),
-        join(resDir, 'bin', exeName),
-        join(resDir, exeName)
-      ]
-      for (const candidate of candidates) {
-        if (existsSync(candidate)) {
-          return { binaryPath: candidate, source: 'bundled' }
-        }
+    const bundled = this.findBundledBinary(exeName)
+    const userDataBin = join(this.binDir, exeName)
+    if (existsSync(userDataBin)) {
+      const userDataVersion = this.readSidecarVersion(userDataBin)
+      // Prefer userData over bundled so "force re-download core" takes effect immediately,
+      // while allowing newer app releases to supersede stale older userData binaries.
+      const userDataStale =
+        Boolean(bundled) &&
+        Boolean(userDataVersion) &&
+        ProxyCoreManager.compareSemverTag(userDataVersion!, DEFAULT_MIHOMO_VERSION) < 0
+      if (!userDataStale) {
+        return { binaryPath: userDataBin, source: 'userData' }
       }
     }
 
-    const userDataBin = join(this.binDir, exeName)
-    if (existsSync(userDataBin)) {
-      return { binaryPath: userDataBin, source: 'userData' }
+    if (bundled) {
+      return { binaryPath: bundled, source: 'bundled' }
     }
 
     const onPath = searchExecutableOnPath(exeName)
@@ -630,6 +794,7 @@ export class ProxyCoreManager {
         throw new Error(`下载 mihomo 核心失败 (HTTP ${response.status})：${asset.downloadUrl}`)
       }
       const rawBuf = Buffer.from(await response.arrayBuffer())
+      verifyArchiveSha256(rawBuf, asset.sha256, asset.assetName)
       const binaryBuf =
         asset.archiveType === 'gz' ? gunzipSync(rawBuf) : extractBinaryFromZip(rawBuf)
 
@@ -642,6 +807,11 @@ export class ProxyCoreManager {
         await this.closeAll().catch(() => undefined)
       }
       renameSync(tempPath, targetPath)
+      try {
+        writeFileSync(`${targetPath}.version`, `${DEFAULT_MIHOMO_VERSION}\n`, { mode: 0o600 })
+      } catch {
+        // Non-fatal sidecar metadata write.
+      }
       this.cachedVersion = undefined
 
       const status = await this.getStatus()
@@ -714,13 +884,21 @@ export class ProxyCoreManager {
 
     try {
       const deadline = Date.now() + LISTENER_READY_TIMEOUT_MS
-      const checkPorts = ports.length <= 4 ? ports : [ports[0]!, ports[ports.length - 1]!]
+      const readyPorts = new Set<number>()
       while (Date.now() < deadline) {
         if (exitedEarly) {
           throw new Error(exitedEarly)
         }
-        const results = await Promise.all(checkPorts.map((p) => probeTcpPortOpen(p, 200)))
-        if (results.every(Boolean)) {
+        const pendingPorts = ports.filter((p) => !readyPorts.has(p))
+        if (pendingPorts.length > 0) {
+          const results = await Promise.all(
+            pendingPorts.map(async (p) => ({ port: p, open: await probeTcpPortOpen(p, 200) }))
+          )
+          for (const res of results) {
+            if (res.open) readyPorts.add(res.port)
+          }
+        }
+        if (readyPorts.size === ports.length) {
           child.off('exit', onEarlyExit)
           // mihomo reads and closes `-f configPath` completely before binding listeners;
           // unlink immediately so decrypted proxy secrets do not linger on disk.
@@ -770,7 +948,7 @@ export class ProxyCoreManager {
         existing.configHash === configHash
       ) {
         if (opts?.onTunnelError) {
-          existing.onTunnelError = opts.onTunnelError
+          existing.onTunnelErrorListeners.add(opts.onTunnelError)
         }
         return this.toHandle(existing)
       }
@@ -787,7 +965,7 @@ export class ProxyCoreManager {
             active.child.exitCode === null
           ) {
             if (opts?.onTunnelError) {
-              active.onTunnelError = opts.onTunnelError
+              active.onTunnelErrorListeners.add(opts.onTunnelError)
             }
             return handle
           }
@@ -854,6 +1032,10 @@ export class ProxyCoreManager {
       throw new Error(`Proxy core tunnel startup cancelled for slot ${slotId}`)
     }
 
+    const listeners = new Set<(slotId: string, error: Error) => void>()
+    if (opts?.onTunnelError) {
+      listeners.add(opts.onTunnelError)
+    }
     const record: ActiveSlotTunnel = {
       slotId,
       configHash,
@@ -862,7 +1044,7 @@ export class ProxyCoreManager {
       configPath,
       child,
       stopping: false,
-      onTunnelError: opts?.onTunnelError
+      onTunnelErrorListeners: listeners
     }
 
     child.once('exit', (code, signal) => {
@@ -873,14 +1055,18 @@ export class ProxyCoreManager {
       }
       if (!record.stopping) {
         const detail = stderrRef.text.trim().slice(-240)
-        record.onTunnelError?.(
-          slotId,
-          new Error(
-            `内置代理核心隧道异常退出 (code=${code ?? 'null'}, signal=${signal ?? 'null'})${
-              detail ? `: ${detail}` : ''
-            }`
-          )
+        const crashErr = new Error(
+          `内置代理核心隧道异常退出 (code=${code ?? 'null'}, signal=${signal ?? 'null'})${
+            detail ? `: ${detail}` : ''
+          }`
         )
+        for (const cb of record.onTunnelErrorListeners) {
+          try {
+            cb(slotId, crashErr)
+          } catch {
+            // Isolate individual crash callback failures.
+          }
+        }
       }
     })
 
@@ -920,36 +1106,44 @@ export class ProxyCoreManager {
 
   /**
    * Run a batch operation against multiple core-managed nodes using temporary shared `mihomo`
-   * process(es) (one process per 40 nodes), automatically tearing down listeners & temp configs afterward.
+   * process(es) (one process per 40 nodes), automatically bisecting any chunk containing an
+   * invalid node config so healthy nodes still start and probe cleanly.
    */
   async withTempListeners<R>(
     items: ReadonlyArray<{ key: string; node: Record<string, unknown> }>,
-    fn: (localUrlByKey: Map<string, string>) => Promise<R>,
+    fn: (
+      localUrlByKey: Map<string, string>,
+      startupErrorByKey: Map<string, string>
+    ) => Promise<R>,
     opts?: MihomoConfigBuildOptions
   ): Promise<R> {
     if (items.length === 0) {
-      return await fn(new Map())
+      return await fn(new Map(), new Map())
     }
 
     const binaryPath = await this.requireBinaryPath()
     const spawned: Array<{ child: ChildProcess; configPath: string }> = []
     const localUrlByKey = new Map<string, string>()
+    const startupErrorByKey = new Map<string, string>()
 
-    try {
-      for (let offset = 0; offset < items.length; offset += MAX_BATCH_LISTENERS_PER_PROCESS) {
-        const chunk = items.slice(offset, offset + MAX_BATCH_LISTENERS_PER_PROCESS)
-        const ports = await allocateFreeLoopbackPorts(chunk.length)
-        const entries: MihomoListenerEntry[] = chunk.map((item, idx) => ({
-          key: item.key,
-          port: ports[idx]!,
-          node: item.node
-        }))
-        const configYaml = buildMihomoConfigYaml(entries, opts)
+    const spawnChunkWithIsolation = async (
+      chunk: ReadonlyArray<{ key: string; node: Record<string, unknown> }>,
+      label: string
+    ): Promise<void> => {
+      if (chunk.length === 0) return
+      const ports = await allocateFreeLoopbackPorts(chunk.length)
+      const entries: MihomoListenerEntry[] = chunk.map((item, idx) => ({
+        key: item.key,
+        port: ports[idx]!,
+        node: item.node
+      }))
+      const configYaml = buildMihomoConfigYaml(entries, opts)
+      try {
         const { child, configPath } = await this.spawnMihomoAndWait(
           binaryPath,
           configYaml,
           ports,
-          `batch-${offset}`
+          label
         )
         spawned.push({ child, configPath })
         this.tempChildren.add(child)
@@ -957,9 +1151,29 @@ export class ProxyCoreManager {
         for (const entry of entries) {
           localUrlByKey.set(entry.key, `http://127.0.0.1:${entry.port}`)
         }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        // Binary itself could not be spawned (e.g. ENOENT / EACCES): do not waste time bisecting.
+        if (msg.startsWith('无法启动 mihomo 核心')) {
+          throw err
+        }
+        if (chunk.length === 1) {
+          startupErrorByKey.set(chunk[0]!.key, msg)
+          return
+        }
+        const mid = Math.ceil(chunk.length / 2)
+        await spawnChunkWithIsolation(chunk.slice(0, mid), `${label}a`)
+        await spawnChunkWithIsolation(chunk.slice(mid), `${label}b`)
+      }
+    }
+
+    try {
+      for (let offset = 0; offset < items.length; offset += MAX_BATCH_LISTENERS_PER_PROCESS) {
+        const chunk = items.slice(offset, offset + MAX_BATCH_LISTENERS_PER_PROCESS)
+        await spawnChunkWithIsolation(chunk, `batch-${offset}`)
       }
 
-      return await fn(localUrlByKey)
+      return await fn(localUrlByKey, startupErrorByKey)
     } finally {
       await Promise.allSettled([
         ...Array.from(localUrlByKey.values()).map((url) => evictProxyDispatcher(url)),

@@ -58,7 +58,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     staggerMaxMs: 12000,
     enforceExitIpCheck: true,
     preLaunchProxyCheck: true,
-    maxAccountsPerProxy: 3,
+    maxAccountsPerProxy: 0,
     relayProxyEnabled: false,
     relayProxyUrl: '',
     checkCnLeakOnProbe: true,
