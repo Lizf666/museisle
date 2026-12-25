@@ -23,17 +23,13 @@ export function isLinuxBasicTextBackend(ss?: SafeStorageLike | null): boolean {
 
 export function linuxBasicTextUnavailableMessage(): string {
   return (
-    'Linux system keyring (Secret Service, such as gnome-keyring or KWallet) is not running or unlocked; ' +
-    'safeStorage fell back to the fixed-key basic_text backend, so MuseIsle refused to save secrets in plaintext. ' +
-    'Install and unlock a system keyring, then retry.'
+    '系统密钥环（如 gnome-keyring 或 KWallet）未运行或未解锁，MuseIsle 不会以明文保存凭据。' +
+    '请安装并解锁系统密钥环后重试。'
   )
 }
 
 export function keychainUnavailableMessage(): string {
-  return (
-    'OS keychain encryption (safeStorage) is unavailable; unlock your keyring and retry. ' +
-    'MuseIsle refused to save secrets in plaintext.'
-  )
+  return '系统钥匙串不可用，请解锁后重试；MuseIsle 不会以明文保存凭据'
 }
 
 /** Underlying backend availability (allows decrypting previously stored ciphertexts). */

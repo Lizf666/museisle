@@ -737,7 +737,7 @@ export function SettingsView() {
                   内置协调者模型（仅 OpenAI `/chat/completions`）
                 </h2>
                 <p className="mt-1 text-[12.5px] text-ink-muted">
-                  兼容 OpenAI 官方、DeepSeek、OpenRouter 及各类 OneAPI / NewAPI 网关。API Key 通过系统钥匙串加密保存，不落明文。
+                  兼容 OpenAI 官方、DeepSeek、OpenRouter 及各类 OneAPI / NewAPI 网关。API Key 加密保存在本机，不落明文。
                 </p>
               </div>
 

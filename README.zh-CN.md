@@ -36,7 +36,7 @@
 每个 Muse 账号运行在彼此独立的隔离环境中，最大限度避免跨账号关联风险：
 
 1. **独立 Session 分区**：每个账号拥有专属的 `persist:muse-<id>` 会话目录，Cookie、localStorage、IndexedDB、缓存与 Service Worker 完全物理隔离。
-2. **1:1 独占静态代理池 + 本地回环认证桥**：静态代理与账号严格一对一绑定。支持 `http://`、`https://`、`socks5://`、`socks5h://` 代理，鉴权凭据经由 Electron `safeStorage` 系统级加密，并通过账号专属本地回环代理桥转发，避免上游代理账密暴露在 Chromium 参数或弹窗中。
+2. **1:1 独占静态代理池 + 本地回环认证桥**：静态代理与账号严格一对一绑定。支持 `http://`、`https://`、`socks5://`、`socks5h://` 代理，鉴权凭据加密保存在本机，并通过账号专属本地回环代理桥转发，避免上游代理账密暴露在 Chromium 参数或弹窗中。
 3. **Fail-Closed 黑洞兜底**：开启 `strictProxyOnly` 的账号在未绑定有效代理前默认指向黑洞规则 `http://127.0.0.1:9`；一旦代理失效、缺失或被隔离，直接阻断出网，绝不静默回退至本机直连 IP。
 4. **启动前出口 IP 校验、冲突拦截与隔离冻结**：加载 `https://muse.ai` 前自动探测代理真实出口 IP，若与其它账号出口 IP 冲突则拒绝启动；出现异常的代理可一键标记为 `quarantined`（隔离态），立即冻结对应视图并禁止再分配。
 5. **协议与弹窗防泄漏**：
@@ -97,7 +97,7 @@ MuseIsle 内置仅监听回环地址（`127.0.0.1:39391`）的 Streamable HTTP M
   - 常驻读取与控制工具：`list_muses`、`get_workspace_brief`、`get_task_result`、`cancel_task`
 - **纵深安全防护**：
   - 仅绑定本地回环 `127.0.0.1`，不对外网暴露
-  - 256-bit Bearer Token 经 `safeStorage` 加密存储，常量时间比对，支持一键轮换
+  - 256-bit Bearer Token 加密存储，常量时间比对，支持一键轮换
   - 桌面端实时审批闸门（默认 `prompt_every_write` 每次写操作弹窗确认，可选 `allow_authorized` 或 `read_only`）
   - 内置调用冷却与频率限制（默认 `15 秒` 冷却、每小时上限 `30` 次任务）
 
@@ -204,7 +204,7 @@ museisle/
 
 ## 安全与免责声明
 
-- **凭据本地加密**：代理账密、Orchestrator API Key 与 MCP Bearer Token 均通过操作系统级 Electron `safeStorage` 加密存储，绝不以明文落盘至普通配置 JSON。
+- **凭据本地加密**：代理账密、Orchestrator API Key 与 MCP Bearer Token 均加密存储，绝不以明文落盘至普通配置 JSON。Windows 与 Linux 使用操作系统级 Electron `safeStorage`；macOS 使用数据目录内的本机密钥文件 `secrets.key.json`（AES-256-GCM），不会弹出钥匙串授权。该密钥与账号 Cookie 位于同一目录，请勿把整个数据目录分享给他人。
 - **零云端遥测**：MuseIsle 完全在本地运行，网络请求仅发往 `https://muse.ai`（经由对应账号的独立代理）、你配置的代理出口探测地址以及你自行配置的 Orchestrator API 端点。
 - **合规声明**：MuseIsle 为独立开源桌面工作站工具，与 Meta 或 Muse 官方无任何隶属或背书关系。请使用者自行遵守 Meta Muse 的服务条款及所在地区法律法规。项目提供的隔离与防关联机制旨在增强账号边界保护与隐私隔离，不构成对平台风控策略的绝对免疫保证。
 

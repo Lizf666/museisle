@@ -40,6 +40,7 @@ import { MuseBridge } from './muse/museBridge'
 import { StaggeredTaskScheduler } from './muse/staggeredScheduler'
 import { OrchestratorEngine } from './orchestrator/orchestratorEngine'
 import { RoomEngine } from './rooms/roomEngine'
+import { LocalKeyCipher } from './security/localKeyCipher'
 import { AppStore } from './store/appStore'
 import { SecretStore } from './store/secretStore'
 
@@ -172,7 +173,8 @@ async function bootstrap(): Promise<void> {
 
   const secretStore = new SecretStore({
     dataDir: userDataDir,
-    safeStorage
+    safeStorage,
+    localKey: process.platform === 'darwin' ? new LocalKeyCipher(userDataDir) : undefined
   })
   const appStore = new AppStore(userDataDir)
   await appStore.migrateStaleChromeVersions().catch(() => 0)

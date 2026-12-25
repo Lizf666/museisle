@@ -36,7 +36,7 @@
 Every Muse account runs in an isolated sandbox designed to prevent cross-account correlation:
 
 1. **Dedicated Session Partitions**: Each account uses its own `persist:muse-<id>` Electron session (isolated cookies, localStorage, IndexedDB, cache, and service workers).
-2. **1:1 Exclusive Proxy Pool & Loopback Auth Bridge**: Static proxies are bound strictly 1-to-1 per account. Upstream `http://`, `https://`, `socks5://`, and `socks5h://` credentials are encrypted with Electron `safeStorage` and bridged through per-account loopback HTTP proxies so upstream credentials are never exposed in Chromium proxy strings or auth popups.
+2. **1:1 Exclusive Proxy Pool & Loopback Auth Bridge**: Static proxies are bound strictly 1-to-1 per account. Upstream `http://`, `https://`, `socks5://`, and `socks5h://` credentials are encrypted at rest and bridged through per-account loopback HTTP proxies so upstream credentials are never exposed in Chromium proxy strings or auth popups.
 3. **Fail-Closed Blackhole Guard**: Accounts with `strictProxyOnly` enabled default to the blackhole proxy rule `http://127.0.0.1:9` before a verified proxy is bound—if a proxy fails, is missing, or is quarantined, the account is hard-blocked instead of silently falling back to your local IP.
 4. **Pre-Launch Exit-IP & Collision Gate + Quarantine**: Before loading `https://muse.ai`, MuseIsle probes the proxy's real exit IP and blocks launch if two accounts share the same exit IP. Compromised or flagged proxies can be placed into `quarantined` status to immediately freeze the bound view and prevent reassignment.
 5. **Protocol & Popup Leak Prevention**:
@@ -97,7 +97,7 @@ MuseIsle embeds a loopback-only (`127.0.0.1:39391`) Streamable HTTP MCP server s
   - Always available (read/control): `list_muses`, `get_workspace_brief`, `get_task_result`, `cancel_task`
 - **Defense-in-Depth Security**:
   - Loopback-only binding (`127.0.0.1`)
-  - 256-bit Bearer Token encrypted via `safeStorage` with constant-time verification and one-click rotation
+  - 256-bit Bearer Token encrypted at rest with constant-time verification and one-click rotation
   - Desktop Approval Gate (`prompt_every_write` default | `allow_authorized` | `read_only`) with interactive toast notifications
   - Rate limiting & cooldowns (`15s` cooldown, `30 tasks/hour` default)
 
@@ -204,7 +204,7 @@ museisle/
 
 ## Security & Disclaimer
 
-- **Local-First Credentials**: Proxy credentials, Orchestrator API keys, and MCP Bearer tokens are encrypted at rest using OS-backed Electron `safeStorage` and never written in plaintext to config JSON files.
+- **Local-First Credentials**: Proxy credentials, Orchestrator API keys, and MCP Bearer tokens are encrypted at rest and never written in plaintext to config JSON files. Windows and Linux use OS-backed Electron `safeStorage`; macOS uses a local key file (`secrets.key.json`, AES-256-GCM) in the data folder, so there are no Keychain prompts. That key sits next to the account cookies, so never share the whole data folder.
 - **No Cloud Telemetry**: MuseIsle operates strictly locally on your machine; network traffic goes only to `https://muse.ai` (via each account's dedicated proxy), your configured proxy health-check endpoint, and your configured Orchestrator API endpoint.
 - **Compliance Notice**: MuseIsle is an independent desktop workspace utility and is not affiliated with or endorsed by Meta or Muse. Users are solely responsible for complying with Meta Muse's Terms of Service and applicable local laws. Anti-correlation and isolation features are designed to protect account separation and privacy, and cannot guarantee immunity against platform enforcement policies.
 
