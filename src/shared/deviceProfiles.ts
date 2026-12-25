@@ -694,6 +694,71 @@ export function resolveEffectiveWebglProfile(fp: FingerprintProfile): Fingerprin
   return fallbackPreset.webgl
 }
 
+export interface FingerprintWebgpuInfo {
+  vendor: string
+  architecture: string
+  device: string
+  description: string
+}
+
+/**
+ * Derive privacy-normalized Chrome 134 / Dawn `GPUAdapterInfo` fields matching the account's
+ * effective OS & WebGL GPU so a Windows profile on macOS never leaks `vendor: "apple"`.
+ */
+export function resolveEffectiveWebgpuInfo(fp: FingerprintProfile): FingerprintWebgpuInfo {
+  const os = inferDeviceOsFromFingerprint(fp)
+  const webgl = resolveEffectiveWebglProfile(fp)
+  const combined = `${webgl.vendor} ${webgl.renderer}`.toLowerCase()
+
+  if (os === 'macos' || combined.includes('apple')) {
+    return {
+      vendor: 'apple',
+      architecture: 'metal-3',
+      device: '',
+      description: ''
+    }
+  }
+
+  if (combined.includes('nvidia') || combined.includes('geforce')) {
+    let architecture = 'ampere'
+    if (/\brtx\s*40\d\d\b/i.test(combined)) {
+      architecture = 'ada'
+    } else if (/\bgtx\s*16\d\d\b|\brtx\s*20\d\d\b/i.test(combined)) {
+      architecture = 'turing'
+    }
+    return {
+      vendor: 'nvidia',
+      architecture,
+      device: '',
+      description: ''
+    }
+  }
+
+  if (combined.includes('amd') || combined.includes('radeon')) {
+    let architecture = 'gcn-5'
+    if (/\brx\s*7\d\d\d\b|\b780m\b|\b760m\b/i.test(combined)) {
+      architecture = 'rdna-3'
+    } else if (/\brx\s*6\d\d\d\b/i.test(combined)) {
+      architecture = 'rdna-2'
+    }
+    return {
+      vendor: 'amd',
+      architecture,
+      device: '',
+      description: ''
+    }
+  }
+
+  // Intel integrated GPU (Iris Xe / UHD 7xx -> gen-12lp, older UHD 6xx -> gen-9).
+  const isGen12 = /\biris\b|\buhd\s+graphics\s+7\d\d\b/i.test(combined)
+  return {
+    vendor: 'intel',
+    architecture: isGen12 ? 'gen-12lp' : 'gen-9',
+    device: '',
+    description: ''
+  }
+}
+
 export interface EffectiveScreenMetrics {
   width: number
   height: number

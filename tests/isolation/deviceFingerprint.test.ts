@@ -10,15 +10,23 @@ import {
   clampRealChromeDeviceMemory,
   inferDeviceOsFromFingerprint,
   resolveEffectiveScreenMetrics,
-  resolveEffectiveWebglProfile
+  resolveEffectiveWebglProfile,
+  resolveEffectiveWebgpuInfo
 } from '@shared/deviceProfiles'
 import type { FingerprintProfile, MuseAccount } from '@shared/types'
 import {
   applyFingerprintViaCdp,
   buildFingerprintInitScript,
-  type CdpDebuggerLike
+  detachFingerprintDebugger,
+  type CdpDebuggerLike,
+  type CdpMessageListener
 } from '../../src/main/isolation/fingerprintProfile'
-import { installSessionHeaderGuard } from '../../src/main/isolation/oauthGuard'
+import {
+  installSessionHeaderGuard,
+  isLoopbackHostUrl,
+  shouldBlockLoopbackProbe,
+  type BeforeRequestDetailsLike
+} from '../../src/main/isolation/oauthGuard'
 import { AppStore, createDeterministicFingerprint } from '../../src/main/store/appStore'
 
 const tempDirs: string[] = []
@@ -494,5 +502,565 @@ describe('hardened CDP fingerprint init script execution', () => {
       `"${macFp.userAgentMetadata.platformVersion}"`
     )
     expect(selectiveHeaders['Sec-CH-UA-Full-Version-List']).toBeUndefined()
+  })
+
+  it('blocks localhost/loopback port-scan probes and aligns Device-Memory / Sec-CH-Device-Memory headers', () => {
+    expect(isLoopbackHostUrl('http://127.0.0.1:7890')).toBe(true)
+    expect(isLoopbackHostUrl('ws://127.0.0.1:18792/rpc')).toBe(true)
+    expect(isLoopbackHostUrl('http://127.1.2.3:9222/json')).toBe(true)
+    expect(isLoopbackHostUrl('http://localhost:9222')).toBe(true)
+    expect(isLoopbackHostUrl('https://sub.localhost.:3000')).toBe(true)
+    expect(isLoopbackHostUrl('http://[::1]:7890')).toBe(true)
+    expect(isLoopbackHostUrl('http://[::ffff:127.0.0.1]:7890')).toBe(true)
+    expect(isLoopbackHostUrl('http://0.0.0.0:7890')).toBe(true)
+    expect(isLoopbackHostUrl('http://2130706433:7890')).toBe(true)
+    expect(isLoopbackHostUrl('https://muse.ai/app')).toBe(false)
+    expect(isLoopbackHostUrl('blob:https://muse.ai/123')).toBe(false)
+
+    // Remote pages can NEVER probe loopback ports.
+    expect(
+      shouldBlockLoopbackProbe({
+        url: 'http://127.0.0.1:7890/version',
+        resourceType: 'xhr',
+        frame: { url: 'https://muse.ai/chat' }
+      })
+    ).toBe(true)
+    expect(
+      shouldBlockLoopbackProbe({
+        url: 'ws://localhost:9222/devtools/browser',
+        resourceType: 'webSocket',
+        webContents: { getURL: () => 'https://muse.ai/chat' }
+      })
+    ).toBe(true)
+    expect(
+      shouldBlockLoopbackProbe({
+        url: 'http://127.0.0.1:7890/',
+        resourceType: 'mainFrame',
+        webContents: { getURL: () => 'https://muse.ai/chat' }
+      })
+    ).toBe(true)
+    // Cross-port loopback probes are blocked even from another local port.
+    expect(
+      shouldBlockLoopbackProbe({
+        url: 'http://127.0.0.1:7890/',
+        resourceType: 'xhr',
+        frame: { url: 'http://127.0.0.1:41234/probe' }
+      })
+    ).toBe(true)
+    // Explicit same-port loopback page & normal internet requests remain allowed.
+    expect(
+      shouldBlockLoopbackProbe({
+        url: 'http://127.0.0.1:41234/probe',
+        resourceType: 'mainFrame',
+        webContents: { getURL: () => 'about:blank' }
+      })
+    ).toBe(false)
+    expect(
+      shouldBlockLoopbackProbe({
+        url: 'http://127.0.0.1:41234/api',
+        resourceType: 'xhr',
+        frame: { url: 'http://127.0.0.1:41234/probe' }
+      })
+    ).toBe(false)
+    expect(
+      shouldBlockLoopbackProbe({
+        url: 'https://muse.ai/api/v1',
+        resourceType: 'xhr',
+        frame: { url: 'https://muse.ai/chat' }
+      })
+    ).toBe(false)
+
+    // Wire via installSessionHeaderGuard and verify onBeforeRequest + Device-Memory headers.
+    const win4GbFp = createDeterministicFingerprint('win-4gb-mem', { regionCode: 'US' }, {
+      deviceOs: 'windows'
+    })
+    win4GbFp.deviceMemory = 4
+
+    let beforeReqHandler:
+      | ((details: BeforeRequestDetailsLike, cb: (out: { cancel?: boolean }) => void) => void)
+      | null = null
+    let beforeSendHandler:
+      | ((
+          details: { url: string; requestHeaders: Record<string, string> },
+          cb: (out: { requestHeaders?: Record<string, string> }) => void
+        ) => void)
+      | null = null
+
+    installSessionHeaderGuard(
+      {
+        webRequest: {
+          onBeforeRequest(listener) {
+            beforeReqHandler = listener
+          },
+          onBeforeSendHeaders(listener) {
+            beforeSendHandler = listener
+          }
+        }
+      },
+      win4GbFp
+    )
+
+    let blockedResp: { cancel?: boolean } = {}
+    beforeReqHandler!(
+      {
+        url: 'http://127.0.0.1:18792/ping',
+        resourceType: 'xhr',
+        frame: { url: 'https://muse.ai/' }
+      },
+      (out) => {
+        blockedResp = out
+      }
+    )
+    expect(blockedResp.cancel).toBe(true)
+
+    let normalResp: { cancel?: boolean } = {}
+    beforeReqHandler!(
+      {
+        url: 'https://muse.ai/assets/app.js',
+        resourceType: 'script',
+        frame: { url: 'https://muse.ai/' }
+      },
+      (out) => {
+        normalResp = out
+      }
+    )
+    expect(normalResp.cancel).toBeUndefined()
+
+    let memHeaders: Record<string, string> = {}
+    beforeSendHandler!(
+      {
+        url: 'https://muse.ai/app',
+        requestHeaders: {
+          'Sec-CH-Device-Memory': '8',
+          'device-memory': '8'
+        }
+      },
+      (out) => {
+        memHeaders = out.requestHeaders ?? {}
+      }
+    )
+    expect(memHeaders['Sec-CH-Device-Memory']).toBe('4')
+    expect(memHeaders['Device-Memory']).toBe('4')
+
+    // Must NOT inject Device-Memory headers unsolicited when site did not request them.
+    let noMemHeaders: Record<string, string> = {}
+    beforeSendHandler!(
+      { url: 'https://muse.ai/app', requestHeaders: {} },
+      (out) => {
+        noMemHeaders = out.requestHeaders ?? {}
+      }
+    )
+    expect(noMemHeaders['Sec-CH-Device-Memory']).toBeUndefined()
+    expect(noMemHeaders['Device-Memory']).toBeUndefined()
+  })
+
+  it('derives coherent WebGPU profiles and hardens Battery, MediaDevices, WebGPU, AnalyserNode, and blob: Worker prelude', async () => {
+    const macFpA = createDeterministicFingerprint('hardening-mac-a', { regionCode: 'JP' }, {
+      deviceOs: 'macos'
+    })
+    const macFpB = createDeterministicFingerprint('hardening-mac-b', { regionCode: 'JP' }, {
+      deviceOs: 'macos'
+    })
+    const winFp = createDeterministicFingerprint('hardening-win-a', { regionCode: 'US' }, {
+      deviceOs: 'windows'
+    })
+
+    expect(resolveEffectiveWebgpuInfo(macFpA)).toEqual({
+      vendor: 'apple',
+      architecture: 'metal-3',
+      device: '',
+      description: ''
+    })
+    const winGpu = resolveEffectiveWebgpuInfo(winFp)
+    expect(['nvidia', 'intel', 'amd']).toContain(winGpu.vendor)
+    expect(winGpu.vendor).not.toBe('apple')
+
+    function runExtendedRealm(profile: FingerprintProfile, opts?: { grantMediaPerm?: boolean }) {
+      class MockNavigator {
+        getBattery() {
+          return Promise.resolve(new MockBatteryManager())
+        }
+      }
+      class MockBatteryManager {
+        get charging() {
+          return false
+        }
+        get chargingTime() {
+          return Infinity
+        }
+        get dischargingTime() {
+          return 7200
+        }
+        get level() {
+          return 0.43
+        }
+      }
+      class MockMediaDeviceInfo {}
+      class MockInputDeviceInfo extends MockMediaDeviceInfo {}
+      class MockMediaDevices {
+        enumerateDevices() {
+          if (opts?.grantMediaPerm) {
+            return Promise.resolve([
+              { deviceId: 'host-obs-1', kind: 'videoinput', label: 'OBS Virtual Camera', groupId: 'g1' },
+              { deviceId: 'host-bh-1', kind: 'audioinput', label: 'BlackHole 2ch', groupId: 'g2' }
+            ])
+          }
+          return Promise.resolve([
+            { deviceId: '', kind: 'audioinput', label: '', groupId: '' },
+            { deviceId: '', kind: 'audioinput', label: '', groupId: '' },
+            { deviceId: '', kind: 'videoinput', label: '', groupId: '' },
+            { deviceId: '', kind: 'videoinput', label: '', groupId: '' },
+            { deviceId: '', kind: 'audiooutput', label: '', groupId: '' }
+          ])
+        }
+      }
+      class MockGPUAdapterInfo {
+        get vendor() {
+          return 'apple'
+        }
+        get architecture() {
+          return 'metal-3'
+        }
+        get device() {
+          return 'real-host-device'
+        }
+        get description() {
+          return 'Real Host Apple GPU'
+        }
+      }
+      class MockGPUAdapter {
+        info = new MockGPUAdapterInfo()
+        requestAdapterInfo() {
+          return Promise.resolve(new MockGPUAdapterInfo())
+        }
+      }
+      class MockGPU {
+        requestAdapter(options?: { forceNull?: boolean }) {
+          if (options?.forceNull) return Promise.resolve(null)
+          return Promise.resolve(new MockGPUAdapter())
+        }
+      }
+      class MockAnalyserNode {
+        silent = false
+        getFloatFrequencyData(arr: Float32Array) {
+          arr.fill(this.silent ? -Infinity : -48.5)
+        }
+        getByteFrequencyData(arr: Uint8Array) {
+          arr.fill(this.silent ? 0 : 120)
+        }
+        getFloatTimeDomainData(arr: Float32Array) {
+          arr.fill(this.silent ? 0 : 0.25)
+        }
+      }
+      class MockBlob {
+        parts: unknown[]
+        type: string
+        constructor(parts: unknown[] = [], init?: { type?: string }) {
+          this.parts = parts
+          this.type = init?.type ?? ''
+        }
+        toText(): string {
+          return this.parts
+            .map((p) => (p instanceof MockBlob ? p.toText() : String(p)))
+            .join('')
+        }
+      }
+      let blobCounter = 0
+      const createdBlobs = new Map<string, MockBlob>()
+      class MockURL {
+        static createObjectURL(obj: MockBlob) {
+          blobCounter += 1
+          const url = `blob:https://muse.ai/mock-${blobCounter}`
+          createdBlobs.set(url, obj)
+          return url
+        }
+        static revokeObjectURL(url: string) {
+          createdBlobs.delete(url)
+        }
+      }
+      const spawnedWorkers: Array<{ url: unknown; options: unknown; blobText?: string }> = []
+      class MockWorker {
+        constructor(url: unknown, options?: unknown) {
+          const urlStr = String(url)
+          spawnedWorkers.push({
+            url,
+            options,
+            blobText: createdBlobs.get(urlStr)?.toText()
+          })
+        }
+      }
+
+      const sandbox: Record<string, unknown> = {
+        Navigator: MockNavigator,
+        BatteryManager: MockBatteryManager,
+        MediaDeviceInfo: MockMediaDeviceInfo,
+        InputDeviceInfo: MockInputDeviceInfo,
+        MediaDevices: MockMediaDevices,
+        GPUAdapterInfo: MockGPUAdapterInfo,
+        GPUAdapter: MockGPUAdapter,
+        GPU: MockGPU,
+        AnalyserNode: MockAnalyserNode,
+        Blob: MockBlob,
+        URL: MockURL,
+        Worker: MockWorker,
+        Float32Array,
+        Uint8Array,
+        setTimeout
+      }
+      sandbox.window = sandbox
+      sandbox.globalThis = sandbox
+      sandbox.navigator = new MockNavigator()
+      const context = vm.createContext(sandbox)
+      vm.runInContext(buildFingerprintInitScript(profile), context)
+
+      return {
+        nav: sandbox.navigator as MockNavigator,
+        mediaDevices: new MockMediaDevices(),
+        gpu: new MockGPU(),
+        analyser: new MockAnalyserNode(),
+        MockMediaDeviceInfo,
+        spawnedWorkers,
+        evalInRealm: (expr: string) => vm.runInContext(expr, context)
+      }
+    }
+
+    const macRealmA = runExtendedRealm(macFpA)
+    const macRealmB = runExtendedRealm(macFpB)
+    const macPermRealmA = runExtendedRealm(macFpA, { grantMediaPerm: true })
+    const macPermRealmB = runExtendedRealm(macFpB, { grantMediaPerm: true })
+    const winPermRealm = runExtendedRealm(winFp, { grantMediaPerm: true })
+
+    // 1. Battery API returns fixed desktop AC profile (100%, charging)
+    const bat = await macRealmA.nav.getBattery()
+    expect(bat.charging).toBe(true)
+    expect(bat.chargingTime).toBe(0)
+    expect(bat.dischargingTime).toBe(Infinity)
+    expect(bat.level).toBe(1)
+    expect(macRealmA.evalInRealm('Navigator.prototype.getBattery.toString()')).toBe(
+      'function getBattery() { [native code] }'
+    )
+
+    // 2. MediaDevices hides 5 host devices -> 3 clean baseline devices pre-permission;
+    //    post-permission hides OBS/BlackHole -> deterministic OS-coherent virtual devices.
+    const preDevices = await macRealmA.mediaDevices.enumerateDevices()
+    expect(preDevices).toHaveLength(3)
+    expect(preDevices.map((d) => d.kind)).toEqual(['audioinput', 'videoinput', 'audiooutput'])
+    expect(preDevices.every((d) => d instanceof macRealmA.MockMediaDeviceInfo)).toBe(true)
+    expect(preDevices.every((d) => d.deviceId === '' && d.label === '' && d.groupId === '')).toBe(true)
+
+    const macPostA = await macPermRealmA.mediaDevices.enumerateDevices()
+    const macPostB = await macPermRealmB.mediaDevices.enumerateDevices()
+    const winPost = await winPermRealm.mediaDevices.enumerateDevices()
+    expect(macPostA.map((d) => d.label)).toEqual([
+      'MacBook Microphone (Built-in)',
+      'FaceTime HD Camera',
+      'MacBook Speakers (Built-in)'
+    ])
+    expect(winPost.map((d) => d.label)).toEqual([
+      'Microphone Array (Realtek(R) Audio)',
+      'Integrated Webcam',
+      'Speakers (Realtek(R) Audio)'
+    ])
+    expect(macPostA[0]!.deviceId).toMatch(/^[0-9a-f]{64}$/)
+    expect(macPostA[0]!.deviceId).not.toBe(macPostB[0]!.deviceId)
+    expect(JSON.parse(JSON.stringify(macPostA))[1].label).toBe('FaceTime HD Camera')
+
+    // 3. WebGPU aligns Windows profile away from Apple Metal while preserving null adapters.
+    const winAdapter = await winPermRealm.gpu.requestAdapter()
+    expect(winAdapter).not.toBeNull()
+    expect(winAdapter!.info.vendor).toBe(winGpu.vendor)
+    expect(winAdapter!.info.architecture).toBe(winGpu.architecture)
+    expect(winAdapter!.info.device).toBe('')
+    expect(winAdapter!.info.description).toBe('')
+    const winAdapterInfo = await winAdapter!.requestAdapterInfo()
+    expect(winAdapterInfo.vendor).toBe(winGpu.vendor)
+    expect(await winPermRealm.gpu.requestAdapter({ forceNull: true })).toBeNull()
+
+    // 4. AnalyserNode preserves exact silence and perturbs non-silent signals differently per account.
+    macRealmA.analyser.silent = true
+    const silentFf = new Float32Array(32)
+    const silentBf = new Uint8Array(32)
+    const silentFt = new Float32Array(32)
+    macRealmA.analyser.getFloatFrequencyData(silentFf)
+    macRealmA.analyser.getByteFrequencyData(silentBf)
+    macRealmA.analyser.getFloatTimeDomainData(silentFt)
+    expect(Array.from(silentFf).every((v) => v === -Infinity)).toBe(true)
+    expect(Array.from(silentBf).every((v) => v === 0)).toBe(true)
+    expect(Array.from(silentFt).every((v) => v === 0)).toBe(true)
+
+    macRealmA.analyser.silent = false
+    macRealmB.analyser.silent = false
+    const activeFfA = new Float32Array(32)
+    const activeFfB = new Float32Array(32)
+    const activeBfA = new Uint8Array(32)
+    const activeBfB = new Uint8Array(32)
+    const activeFtA = new Float32Array(32)
+    const activeFtB = new Float32Array(32)
+    macRealmA.analyser.getFloatFrequencyData(activeFfA)
+    macRealmB.analyser.getFloatFrequencyData(activeFfB)
+    macRealmA.analyser.getByteFrequencyData(activeBfA)
+    macRealmB.analyser.getByteFrequencyData(activeBfB)
+    macRealmA.analyser.getFloatTimeDomainData(activeFtA)
+    macRealmB.analyser.getFloatTimeDomainData(activeFtB)
+    expect(Array.from(activeFfA)).not.toEqual(Array.from(activeFfB))
+    expect(Array.from(activeBfA)).not.toEqual(Array.from(activeBfB))
+    expect(Array.from(activeFtA)).not.toEqual(Array.from(activeFtB))
+    expect(macRealmA.evalInRealm('AnalyserNode.prototype.getFloatFrequencyData.length')).toBe(1)
+    expect(macRealmA.evalInRealm('AnalyserNode.prototype.getByteFrequencyData.length')).toBe(1)
+    expect(macRealmA.evalInRealm('AnalyserNode.prototype.getFloatTimeDomainData.length')).toBe(1)
+
+    // 5. Safe blob: Worker prelude wraps tracked blob: Workers and leaves HTTP Workers untouched.
+    const workerChecks = winPermRealm.evalInRealm(`(() => {
+      const b = new Blob(['globalThis.__userRan = true;'], { type: 'application/javascript' });
+      const blobUrl = URL.createObjectURL(b);
+      const w1 = new Worker(blobUrl, { type: 'module' });
+      const w2 = new Worker('https://muse.ai/worker.js');
+      return {
+        isWorkerInstance: w1 instanceof Worker && w2 instanceof Worker,
+        workerLen: Worker.length,
+        workerStr: Worker.toString()
+      };
+    })()`) as { isWorkerInstance: boolean; workerLen: number; workerStr: string }
+    expect(workerChecks.isWorkerInstance).toBe(true)
+    expect(workerChecks.workerLen).toBe(1)
+    expect(workerChecks.workerStr).toBe('function Worker() { [native code] }')
+    expect(winPermRealm.spawnedWorkers).toHaveLength(2)
+    expect(winPermRealm.spawnedWorkers[0]!.options).toEqual({ type: 'module' })
+    expect(winPermRealm.spawnedWorkers[1]!.url).toBe('https://muse.ai/worker.js')
+
+    // Execute the generated wrapped blob script inside a mock Worker realm to verify its overrides!
+    const wrappedWorkerSource = winPermRealm.spawnedWorkers[0]!.blobText!
+    expect(wrappedWorkerSource).toContain('globalThis.__userRan = true;')
+    class MockWorkerNavigator {}
+    class MockWorkerWebGL {
+      getParameter(pname: number) {
+        if (pname === 37445) return 'Apple'
+        if (pname === 37446) return 'Apple Metal'
+        return null
+      }
+    }
+    const workerSandbox: Record<string, unknown> = {
+      WorkerNavigator: MockWorkerNavigator,
+      WebGLRenderingContext: MockWorkerWebGL
+    }
+    workerSandbox.globalThis = workerSandbox
+    workerSandbox.navigator = new MockWorkerNavigator()
+    const workerCtx = vm.createContext(workerSandbox)
+    vm.runInContext(wrappedWorkerSource, workerCtx)
+    const workerNav = workerSandbox.navigator as Record<string, unknown>
+    expect(workerSandbox.__userRan).toBe(true)
+    expect(workerNav.platform).toBe('Win32')
+    expect(workerNav.hardwareConcurrency).toBe(winFp.hardwareConcurrency)
+    expect(workerNav.deviceMemory).toBe(clampRealChromeDeviceMemory(winFp.deviceMemory))
+    expect(workerNav.language).toBe(winFp.locale)
+    const workerGl = new MockWorkerWebGL()
+    expect(workerGl.getParameter(37446)).toContain('Direct3D11')
+  })
+
+  it('propagates CDP overrides to Workers via Target.setAutoAttach without Runtime.enable and always resumes paused targets', async () => {
+    const macFp = createDeterministicFingerprint('cdp-worker-mac', { regionCode: 'JP' }, {
+      deviceOs: 'macos'
+    })
+    const commands: Array<{
+      method: string
+      params?: Record<string, unknown>
+      sessionId?: string
+    }> = []
+    const listeners = new Set<CdpMessageListener>()
+    let attached = false
+    let failLocaleOnChild = false
+
+    const dbg: CdpDebuggerLike = {
+      isAttached: () => attached,
+      attach: () => {
+        attached = true
+      },
+      detach: () => {
+        attached = false
+      },
+      on(_event, listener) {
+        listeners.add(listener)
+      },
+      off(_event, listener) {
+        listeners.delete(listener)
+      },
+      async sendCommand(method, params, sessionId) {
+        commands.push({ method, params, sessionId })
+        if (failLocaleOnChild && sessionId && method === 'Emulation.setLocaleOverride') {
+          throw new Error('locale override unsupported on target')
+        }
+        return {}
+      }
+    }
+
+    const res = await applyFingerprintViaCdp({ debugger: dbg }, macFp)
+    expect(res.applied).toBe(true)
+    expect(listeners.size).toBe(1)
+    expect(
+      commands.some(
+        (c) =>
+          c.method === 'Target.setAutoAttach' &&
+          c.params?.autoAttach === true &&
+          c.params?.waitForDebuggerOnStart === true &&
+          c.params?.flatten === true
+      )
+    ).toBe(true)
+    expect(commands.some((c) => c.method === 'Runtime.enable')).toBe(false)
+
+    // Simulate a DedicatedWorker attaching paused while Emulation.setLocaleOverride fails:
+    // overrides must still run and Runtime.runIfWaitingForDebugger MUST still execute!
+    failLocaleOnChild = true
+    for (const listener of listeners) {
+      listener(
+        {},
+        'Target.attachedToTarget',
+        {
+          sessionId: 'worker-sess-1',
+          targetInfo: { type: 'worker', url: 'blob:https://muse.ai/abc' },
+          waitingForDebugger: true
+        },
+        ''
+      )
+    }
+    await new Promise((r) => setTimeout(r, 20))
+
+    const workerCmds = commands.filter((c) => c.sessionId === 'worker-sess-1')
+    expect(workerCmds.some((c) => c.method === 'Emulation.setTimezoneOverride')).toBe(true)
+    expect(workerCmds.some((c) => c.method === 'Network.setUserAgentOverride')).toBe(true)
+    expect(workerCmds.some((c) => c.method === 'Runtime.runIfWaitingForDebugger')).toBe(true)
+    expect(workerCmds.some((c) => c.method === 'Runtime.enable')).toBe(false)
+
+    // Re-applying with an updated geo profile reuses the single listener (no listener leak).
+    const updatedFp = { ...macFp, timezone: 'America/New_York', locale: 'en-US' }
+    await applyFingerprintViaCdp({ debugger: dbg }, updatedFp)
+    expect(listeners.size).toBe(1)
+
+    for (const listener of listeners) {
+      listener(
+        {},
+        'Target.attachedToTarget',
+        {
+          sessionId: 'worker-sess-2',
+          targetInfo: { type: 'service_worker', url: 'https://muse.ai/sw.js' },
+          waitingForDebugger: true
+        },
+        ''
+      )
+    }
+    await new Promise((r) => setTimeout(r, 20))
+
+    const swTzCmd = commands.find(
+      (c) => c.sessionId === 'worker-sess-2' && c.method === 'Emulation.setTimezoneOverride'
+    )
+    expect(swTzCmd?.params?.timezoneId).toBe('America/New_York')
+    expect(
+      commands.some(
+        (c) => c.sessionId === 'worker-sess-2' && c.method === 'Runtime.runIfWaitingForDebugger'
+      )
+    ).toBe(true)
+
+    // Detach removes the message listener cleanly.
+    detachFingerprintDebugger({ debugger: dbg })
+    expect(listeners.size).toBe(0)
   })
 })
