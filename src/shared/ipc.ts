@@ -176,6 +176,7 @@ export interface IsolationAlertEvent {
     | 'cn_leak_blocked'
     | 'proxy_fail_closed'
     | 'proxy_failover_switched'
+    | 'proxy_node_unreachable'
     | 'account_quarantined'
     | 'shared_proxy_quarantined'
     | 'adapter_degraded'

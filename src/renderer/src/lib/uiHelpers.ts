@@ -101,7 +101,22 @@ export function formatProxyBadge(
     }
   }
 
+  if (runtime?.network.nodeUnreachable) {
+    return {
+      flag: '⚠️',
+      label: '节点无响应',
+      tone: 'error'
+    }
+  }
+
   if (!account.proxySlotId) {
+    if (account.proxyPoolId) {
+      return {
+        flag: '⚠️',
+        label: '待分配节点',
+        tone: 'warning'
+      }
+    }
     if (account.strictProxyOnly) {
       return {
         flag: '⚠️',

@@ -308,13 +308,21 @@ export function MuseViewportHeader({
                         : 'bg-status-online/12 text-status-online-ink'
                   )}
                 >
-                  {proxyBadge.tone === 'error'
-                    ? '隔离拦截'
-                    : proxyBadge.tone === 'warning'
-                      ? '待检测'
-                      : '防泄漏正常'}
+                  {runtime?.network.nodeUnreachable
+                    ? '节点无响应'
+                    : proxyBadge.tone === 'error'
+                      ? '隔离拦截'
+                      : proxyBadge.tone === 'warning'
+                        ? '待检测'
+                        : '防泄漏正常'}
                 </span>
               </div>
+
+              {runtime?.network.nodeUnreachable && (
+                <p className="mb-2.5 rounded-lg border border-status-error/30 bg-status-error/8 px-2 py-1.5 text-[11px] leading-4 text-status-error-ink">
+                  {runtime.network.nodeUnreachable.message}。不会改走本机网络，节点恢复后自动继续。
+                </p>
+              )}
 
               <div className="grid grid-cols-[68px_1fr] gap-x-2 gap-y-1.5 text-[11.5px]">
                 {(() => {

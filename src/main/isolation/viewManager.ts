@@ -16,7 +16,7 @@
 import { join } from 'node:path'
 import { session as electronSession, WebContentsView } from 'electron'
 import type { IsolationAlertEvent } from '@shared/ipc'
-import { getAccountIpUsage, normalizeSlotPoolId } from '@shared/proxyPool'
+import { getAccountIpUsage, normalizeSlotPoolId, pickBestSlotInPool } from '@shared/proxyPool'
 import {
   BLOCKING_PROXY_RULE,
   resolveChainedRelayUrl,
@@ -47,6 +47,7 @@ import { detectHostTunInterface, listPhysicalNetworkInterfaces } from './network
 import { attachOAuthPopupGuard, installSessionHeaderGuard } from './oauthGuard'
 import type { ProxyCoreManager } from './proxyCoreManager'
 import {
+  checkProxyReachable,
   verifyAccountEgress,
   type AccountEgressVerification,
   type VerifyAccountEgressParams
@@ -95,6 +96,8 @@ export interface ElectronIsolatedRuntimeOptions {
   electronDeps?: ElectronRuntimeDependencies
   /** Injectable host network inspection for unit tests. */
   hostNetwork?: HostNetworkProbe
+  /** Optional override for the lightweight "node still answers" check (useful in tests). */
+  checkNodeReachable?: NodeReachabilityCheck
   onRuntimeUpdated?: (snapshot: RuntimeStatusSnapshot) => void
   onAccountUpdated?: (account: MuseAccount) => void
   onIsolationAlert?: (alert: IsolationAlertEvent) => void
@@ -105,6 +108,11 @@ export interface ElectronIsolatedRuntimeOptions {
   onViewNavigated?: (accountId: string, webContents: WebContentsLike, url: string) => void
   onViewDestroyed?: (accountId: string, webContentsId?: number) => void
 }
+
+export type NodeReachabilityCheck = (params: {
+  proxyUrl: string
+  relayProxyUrl?: string
+}) => Promise<{ ok: boolean; error?: string }>
 
 export interface HostNetworkProbe {
   /** Names of physical NICs that are currently up with a routable IPv4 address. */
@@ -119,6 +127,11 @@ const defaultHostNetworkProbe: HostNetworkProbe = {
 }
 
 const NETWORK_MONITOR_INTERVAL_MS = 3_000
+const NODE_HEALTH_INTERVAL_MS = 30_000
+const NODE_HEALTH_FAILURE_THRESHOLD = 2
+const NODE_FAILOVER_BACKOFF_MS = 60_000
+const NODE_FAILOVER_BACKOFF_MAX_MS = 5 * 60_000
+const MAX_POOL_FAILOVER_ATTEMPTS = 5
 
 function describeTunBypassIssue(reason: TunBypassIssueReason, hostTun: string): string {
   const impact = `检测到本机 TUN（${hostTun}）正在运行，此账号会先经过本机 TUN 再连接代理节点，出口 IP 仍是所选节点`
@@ -130,6 +143,13 @@ function describeTunBypassIssue(reason: TunBypassIssueReason, hostTun: string): 
     case 'interface_is_tun':
       return `${impact}。原因：「指定出站网卡」填写的就是 TUN 网卡，请改填物理网卡或留空自动识别。`
   }
+}
+
+interface FailoverContext {
+  /** Nodes already known to be dead for this attempt. */
+  excludeSlotIds?: ReadonlySet<string>
+  failoverFromLabel?: string
+  failoverReason?: string
 }
 
 interface ManagedAccountView {
@@ -144,8 +164,17 @@ interface ManagedAccountView {
   proxySlotId?: string
   /** Loopback URL of the core tunnel this account's bridge forwards to (undefined without a core tunnel). */
   coreTunnelUrl?: string
+  /** Upstream the bridge forwards to (local core tunnel or the node itself), used for health checks. */
+  upstreamProxyUrl?: string
+  upstreamRelayUrl?: string
   /** Consecutive monitor checks during which the bound NIC was gone. */
   nicLostChecks: number
+  /** Consecutive failed node health checks; two in a row mark the node unreachable. */
+  healthFailures: number
+  nextHealthCheckAt: number
+  /** Earliest time of the next mid-session failover attempt, with the delay to use after another miss. */
+  nextFailoverAt: number
+  failoverBackoffMs: number
   loadedEntryUrl: boolean
   lastActiveAt: number
 }
@@ -186,6 +215,7 @@ interface AccountRuntimeState {
   activeTaskId?: string
   queuedCount: number
   proxyStatus: NetworkAuditSnapshot['proxyStatus']
+  nodeUnreachable?: NetworkAuditSnapshot['nodeUnreachable']
   proxyProtocol?: ProxyProtocol
   coreTunnelActive?: boolean
   localBridgeUrl?: string
@@ -224,6 +254,14 @@ function defaultElectronDeps(): ElectronRuntimeDependencies {
   }
 }
 
+/**
+ * Only an account with strict mode off and no proxy pool may use the host network. Binding a pool means
+ * "use a node of this pool", so an empty or exhausted pool must block instead of exposing the host IP.
+ */
+function allowsDirectEgress(account: MuseAccount): boolean {
+  return account.strictProxyOnly === false && !account.proxyPoolId
+}
+
 function createInitialAccountState(account?: MuseAccount): AccountRuntimeState {
   const isQuarantined = account?.health === 'quarantined' || account?.health === 'banned'
   return {
@@ -232,7 +270,7 @@ function createInitialAccountState(account?: MuseAccount): AccountRuntimeState {
     queuedCount: 0,
     proxyStatus: isQuarantined
       ? 'blocked_fail_closed'
-      : account?.strictProxyOnly === false
+      : account && allowsDirectEgress(account)
         ? 'direct'
         : 'standby',
     verifiedExitIp: account?.lastVerifiedExitIp,
@@ -255,6 +293,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   private readonly deps: ElectronRuntimeDependencies
   private readonly verifyEgressFn: (params: VerifyAccountEgressParams) => Promise<AccountEgressVerification>
   private readonly hostNetwork: HostNetworkProbe
+  private readonly checkNodeReachable: NodeReachabilityCheck
   private readonly customResolveProxyUrl?: ElectronIsolatedRuntimeOptions['resolveProxyUrl']
   private readonly onRuntimeUpdated?: (snapshot: RuntimeStatusSnapshot) => void
   private readonly onAccountUpdated?: (account: MuseAccount) => void
@@ -284,6 +323,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   private lastDirectExitIp?: string
   private networkMonitor?: ReturnType<typeof setInterval>
   private networkCheckRunning = false
+  private healthCheckRunning = false
+  private disposed = false
   /** Last TUN-bypass issue alerted per account, so re-opening a view does not repeat the same alert. */
   private readonly alertedTunIssues = new Map<string, TunBypassIssueReason>()
 
@@ -296,6 +337,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     this.deps = options.electronDeps ?? defaultElectronDeps()
     this.verifyEgressFn = options.verifyEgress ?? verifyAccountEgress
     this.hostNetwork = options.hostNetwork ?? defaultHostNetworkProbe
+    this.checkNodeReachable =
+      options.checkNodeReachable ??
+      (({ proxyUrl, relayProxyUrl }) => checkProxyReachable(proxyUrl, { relayProxyUrl }))
     this.customResolveProxyUrl = options.resolveProxyUrl
     this.onRuntimeUpdated = options.onRuntimeUpdated
     this.onAccountUpdated = options.onAccountUpdated
@@ -399,7 +443,14 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     if (!account) throw new Error(`Account not found: ${accountId}`)
 
     let managed = this.views.get(accountId)
-    if (managed && this.getStaleCoreRoute(managed)) {
+    const nodeUnreachable = Boolean(this.states.get(accountId)?.nodeUnreachable)
+    if (managed) {
+      managed.nextHealthCheckAt = 0
+      managed.nextFailoverAt = 0
+    }
+    if (managed && (nodeUnreachable || this.getStaleCoreRoute(managed))) {
+      // Skip the warm-view shortcut so the node is verified (or replaced) before the page reloads.
+      managed.proxyConfigKey = ''
       const snapshot = await this.prepareAccountView(account, true)
       if (snapshot.network.proxyStatus !== 'connected') {
         this.syncAttachedViews()
@@ -503,6 +554,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
 
     const state = this.getOrCreateState(accountId)
     state.liveState = state.liveState === 'blocked' ? 'blocked' : 'offline'
+    state.nodeUnreachable = undefined
     state.localBridgeUrl = undefined
     state.coreTunnelActive = false
     state.relayActive = undefined
@@ -708,6 +760,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       proxyPoolId: effectivePoolId,
       proxyPoolName: effectivePoolName,
       proxyStatus: state.proxyStatus,
+      nodeUnreachable: state.nodeUnreachable,
       proxyProtocol: state.proxyProtocol ?? slot?.protocol ?? slot?.scheme,
       coreTunnelActive: state.coreTunnelActive ?? Boolean(slot?.coreManaged),
       localBridgeUrl: state.localBridgeUrl,
@@ -743,7 +796,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       state.proxyStatus === 'error'
     ) {
       state.liveState = 'offline'
-      state.proxyStatus = account.strictProxyOnly === false ? 'direct' : 'standby'
+      state.proxyStatus = allowsDirectEgress(account) ? 'direct' : 'standby'
       state.lastError = undefined
       this.emitRuntimeUpdated()
     }
@@ -867,7 +920,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           state.proxyStatus === 'error'
         ) {
           state.liveState = 'offline'
-          state.proxyStatus = account.strictProxyOnly === false ? 'direct' : 'standby'
+          state.proxyStatus = allowsDirectEgress(account) ? 'direct' : 'standby'
           state.lastError = undefined
         }
         this.emitRuntimeUpdated()
@@ -928,6 +981,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         proxyPoolId: effectivePoolId,
         proxyPoolName: effectivePoolName,
         proxyStatus: state.proxyStatus,
+        nodeUnreachable: state.nodeUnreachable,
         proxyProtocol: state.proxyProtocol ?? slot?.protocol ?? slot?.scheme,
         coreTunnelActive: state.coreTunnelActive ?? Boolean(slot?.coreManaged),
         localBridgeUrl: state.localBridgeUrl,
@@ -1039,6 +1093,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     if (this.networkMonitor) return
     this.networkMonitor = setInterval(() => {
       void this.checkNetworkRoutes()
+      void this.checkNodeHealth()
     }, intervalMs)
     this.networkMonitor.unref?.()
   }
@@ -1073,7 +1128,51 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     }
   }
 
+  /**
+   * Detect nodes that stop answering while an account is open (the core process stays up, so no crash event
+   * fires). The account keeps pointing at its node, so nothing leaks; it is only moved once another node of
+   * the pool has proved reachable, which also keeps bindings intact when the host itself is offline.
+   */
+  async checkNodeHealth(): Promise<void> {
+    if (this.healthCheckRunning || this.disposed) return
+    const now = Date.now()
+    const groups = new Map<string, ManagedAccountView[]>()
+    for (const managed of this.views.values()) {
+      if (!this.canCheckNodeHealth(managed)) continue
+      const key = `${managed.proxySlotId}|${managed.upstreamProxyUrl}`
+      groups.set(key, [...(groups.get(key) ?? []), managed])
+    }
+    const due = Array.from(groups.values()).filter((g) => g.some((m) => m.nextHealthCheckAt <= now))
+    if (due.length === 0) return
+
+    this.healthCheckRunning = true
+    try {
+      await Promise.all(due.map((group) => this.checkNodeGroupHealth(group)))
+    } finally {
+      this.healthCheckRunning = false
+    }
+  }
+
+  /** Reconnect open accounts after a subscription refresh replaced the credentials of their node. */
+  async handleSlotCredentialsUpdated(slotIds: readonly string[]): Promise<void> {
+    if (slotIds.length === 0) return
+    const changed = new Set(slotIds)
+    for (const account of this.store.listAccounts()) {
+      if (!account.proxySlotId || !changed.has(account.proxySlotId)) continue
+      const managed = this.views.get(account.id)
+      if (!managed || managed.view.webContents.isDestroyed()) {
+        this.clearBlockedState(account.id)
+        continue
+      }
+      managed.proxyConfigKey = ''
+      await this.reconnectAccountRoute(managed).catch((err) => {
+        console.warn(`[MuseIsle] Failed to reconnect ${account.id} after credential update:`, err)
+      })
+    }
+  }
+
   async dispose(): Promise<void> {
+    this.disposed = true
     if (this.networkMonitor) {
       clearInterval(this.networkMonitor)
       this.networkMonitor = undefined
@@ -1115,11 +1214,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   private async prepareAccountView(
     account: MuseAccount,
     loadMuse: boolean,
-    failoverCtx?: {
-      excludeSlotIds?: ReadonlySet<string>
-      failoverFromLabel?: string
-      failoverReason?: string
-    }
+    failoverCtx?: FailoverContext
   ): Promise<AccountRuntimeSnapshot> {
     const inflight = this.preparing.get(account.id)
     if (inflight) return inflight
@@ -1134,18 +1229,18 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   private async doPrepareAccountView(
     account: MuseAccount,
     loadMuse: boolean,
-    failoverCtx?: {
-      excludeSlotIds?: ReadonlySet<string>
-      failoverFromLabel?: string
-      failoverReason?: string
-    }
+    failoverCtx?: FailoverContext
   ): Promise<AccountRuntimeSnapshot> {
-    const MAX_POOL_FAILOVER_ATTEMPTS = 5
     const partition = getAccountPartition(account.id)
     const ses = this.deps.fromPartition(partition)
     const state = this.getOrCreateState(account.id, account)
     const wantBridge = canInjectMuseBridge(account)
     const initialFingerprint = account.fingerprint
+    const originalBinding = {
+      proxySlotId: account.proxySlotId,
+      proxyPoolId: account.proxyPoolId,
+      fingerprint: account.fingerprint
+    }
 
     // Ensure session header guard is installed (single unified onBeforeSendHeaders listener).
     installSessionHeaderGuard(ses, account.fingerprint)
@@ -1245,6 +1340,11 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       state.liveState !== 'blocked'
     ) {
       managed.lastActiveAt = Date.now()
+      if (state.nodeUnreachable) {
+        // The user came back to a dead node: re-check (and fail over, if enabled) without waiting.
+        managed.nextHealthCheckAt = 0
+        managed.nextFailoverAt = 0
+      }
       this.syncAttachedViews()
       if (loadMuse && !managed.loadedEntryUrl && !managed.view.webContents.isDestroyed()) {
         managed.loadedEntryUrl = true
@@ -1273,7 +1373,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     // Step 1: Lock partition into BLOCKING_PROXY_RULE until proxy + egress verification succeed.
     state.liveState = 'connecting'
     state.checkedAt = Date.now()
-    if (account.strictProxyOnly) {
+    if (!allowsDirectEgress(account)) {
       await ses.setProxy({
         mode: 'fixed_servers',
         proxyRules: BLOCKING_PROXY_RULE,
@@ -1335,6 +1435,17 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       return true
     }
 
+    // No node of the pool worked (or the host is offline): keep the account on the node it had before.
+    const restoreOriginalBinding = async (): Promise<void> => {
+      if (failoverAttempt === 0 || account.proxySlotId === originalBinding.proxySlotId) return
+      const restored = await this.store
+        .restoreAccountProxyBinding(account.id, originalBinding)
+        .catch(() => undefined)
+      if (!restored) return
+      account = restored
+      this.onAccountUpdated?.(restored)
+    }
+
     try {
       while (true) {
         releaseSlotLease()
@@ -1364,6 +1475,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           proxyProtocol = resolved.protocol ?? proxyProtocol
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err)
+          await this.recordSlotFailure(account.proxySlotId, message)
           if (await trySwitchToNextPoolSlot(message, currentSlot, Boolean(currentSlot?.coreManaged))) {
             continue
           }
@@ -1372,6 +1484,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
               ? `已尝试自动切换同池 ${failoverAttempt} 个备用节点仍失败（已触发 Fail-Closed）：${message}`
               : message
           await this.applyFailClosedProxy(ses, account.id, finalMessage)
+          await restoreOriginalBinding()
           this.emitIsolationAlert({
             severity: 'critical',
             accountId: account.id,
@@ -1382,9 +1495,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           return this.getAccountRuntimeSnapshot(account.id)
         }
 
-        if (account.strictProxyOnly && !proxyUrl) {
+        if (!allowsDirectEgress(account) && !proxyUrl) {
           const message = account.proxyPoolId
-            ? '所绑定的代理池内暂无可用健康节点（严格代理模式已触发 Fail-Closed 保护）'
+            ? '所绑定的代理池内暂无可用健康节点（已触发 Fail-Closed 断网保护，不会改走本机网络）'
             : 'Strict proxy mode enabled: assign a healthy proxy slot before loading muse.ai'
           await this.applyFailClosedProxy(ses, account.id, message)
           this.emitIsolationAlert({
@@ -1421,7 +1534,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
             otherAccounts: this.store.listAccounts(),
             enforceExitIpCheck: settings.isolation.enforceExitIpCheck,
             blockDirectIpMatch: Boolean(settings.isolation.blockDirectIpMatch),
-            maxAccountsPerProxy: settings.isolation.maxAccountsPerProxy
+            maxAccountsPerProxy: settings.isolation.maxAccountsPerProxy,
+            // With other nodes to try, do not wait out every probe target of a dead one.
+            ...(activeFailoverPolicy.enabled ? { probeOptions: { failFast: true } } : {})
           })
           if (verification.directExitIp) {
             this.lastDirectExitIp = verification.directExitIp
@@ -1442,6 +1557,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
                 })
                 .catch(() => undefined)
             }
+            if (!verification.probe?.ok && !verification.cnLeakBlocked) {
+              await this.recordSlotFailure(account.proxySlotId, reason)
+            }
             if (await trySwitchToNextPoolSlot(reason, currentSlot, isManagedCoreTunnel)) {
               continue
             }
@@ -1458,6 +1576,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
             if (isManagedCoreTunnel && account.proxySlotId) {
               await this.stopSlotTunnelIfUnused(account.proxySlotId, account.id)
             }
+            await restoreOriginalBinding()
             const alertCode: IsolationAlertEvent['code'] = verification.cnLeakBlocked
               ? 'cn_leak_blocked'
               : verification.collision.reason === 'matches_direct_ip'
@@ -1581,6 +1700,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
               : undefined
             : resolveChainedRelayUrl(proxyUrl, relayProxyUrl)
           state.proxyStatus = 'connected'
+          state.nodeUnreachable = undefined
           state.proxyProtocol = proxyProtocol
           state.coreTunnelActive = isManagedCoreTunnel
           state.localBridgeUrl = localBridgeUrl
@@ -1610,10 +1730,11 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           return this.getAccountRuntimeSnapshot(account.id)
         }
       } else {
-        // Only reachable when strictProxyOnly === false.
+        // Only reachable when `allowsDirectEgress(account)`.
         await this.bridgeManager.stop(account.id).catch(() => undefined)
         await ses.setProxy({ mode: 'direct' })
         state.proxyStatus = 'direct'
+        state.nodeUnreachable = undefined
         state.proxyProtocol = undefined
         state.coreTunnelActive = false
         state.localBridgeUrl = undefined
@@ -1664,7 +1785,13 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           proxyConfigKey,
           proxySlotId: account.proxySlotId ?? undefined,
           coreTunnelUrl: isManagedCoreTunnel ? proxyUrl : undefined,
+          upstreamProxyUrl: proxyUrl,
+          upstreamRelayUrl: relayProxyUrl,
           nicLostChecks: 0,
+          healthFailures: 0,
+          nextHealthCheckAt: Date.now() + NODE_HEALTH_INTERVAL_MS,
+          nextFailoverAt: 0,
+          failoverBackoffMs: NODE_FAILOVER_BACKOFF_MS,
           loadedEntryUrl: false,
           lastActiveAt: Date.now()
         }
@@ -1678,7 +1805,13 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         managed.proxyConfigKey = proxyConfigKey
         managed.proxySlotId = account.proxySlotId ?? undefined
         managed.coreTunnelUrl = isManagedCoreTunnel ? proxyUrl : undefined
+        managed.upstreamProxyUrl = proxyUrl
+        managed.upstreamRelayUrl = relayProxyUrl
         managed.nicLostChecks = 0
+        managed.healthFailures = 0
+        managed.nextHealthCheckAt = Date.now() + NODE_HEALTH_INTERVAL_MS
+        managed.nextFailoverAt = 0
+        managed.failoverBackoffMs = NODE_FAILOVER_BACKOFF_MS
         managed.lastActiveAt = Date.now()
       }
     } finally {
@@ -1778,6 +1911,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         if (state.liveState !== 'blocked') {
           state.liveState = 'error'
         }
+        const managed = this.views.get(accountId)
+        if (managed) managed.nextHealthCheckAt = 0
         this.emitRuntimeUpdated()
       }
     )
@@ -1824,6 +1959,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
 
     const state = this.getOrCreateState(accountId)
     state.proxyStatus = 'blocked_fail_closed'
+    state.nodeUnreachable = undefined
     state.coreTunnelActive = false
     state.localBridgeUrl = undefined
     state.relayActive = undefined
@@ -1860,7 +1996,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         timestamp: Date.now()
       })
       const policy = this.resolveAutoFailoverPolicy(acc, crashedSlot)
-      if (policy.enabled && policy.poolId) {
+      // Accounts that are not open pick a working node when they are next opened.
+      if (policy.enabled && policy.poolId && managed && !managed.view.webContents.isDestroyed()) {
         failoverTargets.push(acc)
       }
     }
@@ -1870,9 +2007,12 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       const crashedLabel =
         crashedSlot?.label || (crashedSlot ? `${crashedSlot.host}:${crashedSlot.port}` : slotId)
       for (const acc of failoverTargets) {
-        const latest = this.store.getAccount(acc.id) ?? acc
+        // A launch already in flight would swallow the failover request, so let it finish first.
+        await this.preparing.get(acc.id)?.catch(() => undefined)
+        const latest = this.store.getAccount(acc.id)
         const managed = this.views.get(acc.id)
-        await this.prepareAccountView(latest, Boolean(managed?.loadedEntryUrl), {
+        if (!latest || !managed || latest.proxySlotId !== slotId) continue
+        await this.prepareAccountView(latest, managed.loadedEntryUrl, {
           excludeSlotIds: new Set([slotId]),
           failoverFromLabel: crashedLabel,
           failoverReason: `隧道异常中断：${err.message}`
@@ -1905,12 +2045,15 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   }
 
   /** Re-resolve, re-verify and re-attach the proxy in place, keeping the page (reloaded only if it had failed). */
-  private async reconnectAccountRoute(managed: ManagedAccountView): Promise<void> {
+  private async reconnectAccountRoute(
+    managed: ManagedAccountView,
+    failoverCtx?: FailoverContext
+  ): Promise<void> {
     const { accountId } = managed
     const account = this.store.getAccount(accountId)
     if (!account) return
     const pageHadFailed = this.getOrCreateState(accountId).liveState === 'error'
-    await this.prepareAccountView(account, managed.loadedEntryUrl)
+    await this.prepareAccountView(account, managed.loadedEntryUrl, failoverCtx)
     if (
       pageHadFailed &&
       this.views.get(accountId) === managed &&
@@ -1921,6 +2064,167 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     }
     this.syncAttachedViews()
     this.emitRuntimeUpdated()
+  }
+
+  private canCheckNodeHealth(managed: ManagedAccountView): boolean {
+    return (
+      managed.proxyReady &&
+      Boolean(managed.proxySlotId && managed.upstreamProxyUrl) &&
+      this.views.get(managed.accountId) === managed &&
+      !managed.view.webContents.isDestroyed() &&
+      !this.preparing.has(managed.accountId) &&
+      this.states.get(managed.accountId)?.proxyStatus === 'connected' &&
+      !this.getStaleCoreRoute(managed)
+    )
+  }
+
+  private async checkNodeGroupHealth(group: readonly ManagedAccountView[]): Promise<void> {
+    const { upstreamProxyUrl, upstreamRelayUrl } = group[0]!
+    const result = await this.checkNodeReachable({
+      proxyUrl: upstreamProxyUrl!,
+      relayProxyUrl: upstreamRelayUrl
+    }).catch((err) => ({ ok: false, error: err instanceof Error ? err.message : String(err) }))
+
+    for (const managed of group) {
+      // The account may have been closed, switched or re-verified while the check was running.
+      if (this.disposed || !this.canCheckNodeHealth(managed)) continue
+      if (managed.upstreamProxyUrl !== upstreamProxyUrl) continue
+      if (result.ok) {
+        this.markNodeReachable(managed)
+      } else {
+        await this.handleNodeCheckFailure(managed, result.error ?? 'Proxy connection failed')
+      }
+    }
+  }
+
+  private markNodeReachable(managed: ManagedAccountView): void {
+    managed.healthFailures = 0
+    managed.nextHealthCheckAt = Date.now() + NODE_HEALTH_INTERVAL_MS
+    managed.nextFailoverAt = 0
+    managed.failoverBackoffMs = NODE_FAILOVER_BACKOFF_MS
+    const state = this.getOrCreateState(managed.accountId)
+    if (!state.nodeUnreachable) return
+    state.nodeUnreachable = undefined
+    if (state.liveState === 'error') managed.view.webContents.reload()
+    this.emitRuntimeUpdated()
+  }
+
+  private async handleNodeCheckFailure(managed: ManagedAccountView, error: string): Promise<void> {
+    managed.healthFailures += 1
+    if (managed.healthFailures < NODE_HEALTH_FAILURE_THRESHOLD) {
+      managed.nextHealthCheckAt = 0
+      return
+    }
+    managed.nextHealthCheckAt = Date.now() + NODE_HEALTH_INTERVAL_MS
+
+    const account = this.store.getAccount(managed.accountId)
+    if (!account?.proxySlotId || account.proxySlotId !== managed.proxySlotId) return
+    const slot = this.store.getProxySlot(account.proxySlotId)
+    const policy = this.resolveAutoFailoverPolicy(account, slot)
+    const state = this.getOrCreateState(account.id)
+    const firstReport = !state.nodeUnreachable
+    state.nodeUnreachable = {
+      since: state.nodeUnreachable?.since ?? Date.now(),
+      message: `代理节点无响应：${error}`
+    }
+    if (firstReport) this.emitRuntimeUpdated()
+
+    if (policy.enabled && policy.poolId && Date.now() >= managed.nextFailoverAt) {
+      if (await this.failoverFromDeadNode(managed, account, policy.poolId, error)) return
+      managed.nextFailoverAt = Date.now() + managed.failoverBackoffMs
+      managed.failoverBackoffMs = Math.min(managed.failoverBackoffMs * 2, NODE_FAILOVER_BACKOFF_MAX_MS)
+    }
+    // The failover may have closed or blocked the account, which reports itself.
+    if (!firstReport || !this.states.get(account.id)?.nodeUnreachable) return
+    const label = slot?.label || (slot ? `${slot.host}:${slot.port}` : account.proxySlotId)
+    this.emitIsolationAlert({
+      severity: 'warning',
+      accountId: account.id,
+      code: 'proxy_node_unreachable',
+      message: policy.enabled
+        ? `节点「${label}」无响应，同代理池内也没有可连通的未送中节点（本机可能已断网）。账号仍绑定原节点，不会改走本机网络，恢复后自动继续`
+        : `节点「${label}」无响应。账号不会改走本机网络，节点恢复后自动继续；也可以更换节点，或开启同池自动切换`,
+      detail: { proxySlotId: account.proxySlotId, error },
+      timestamp: Date.now()
+    })
+  }
+
+  /**
+   * Move an open account off a node that stopped answering. Candidates are checked first and the account is
+   * only touched once one answers; returns false (binding and proxy unchanged) when none does.
+   */
+  private async failoverFromDeadNode(
+    managed: ManagedAccountView,
+    account: MuseAccount,
+    poolId: string,
+    error: string
+  ): Promise<boolean> {
+    const deadSlotId = account.proxySlotId!
+    const isolation = this.store.getSettings().isolation
+    const excluded = new Set([deadSlotId])
+    const failed: Array<{ slotId: string; error: string }> = [{ slotId: deadSlotId, error }]
+
+    for (let attempt = 0; attempt < MAX_POOL_FAILOVER_ATTEMPTS; attempt += 1) {
+      const candidate = pickBestSlotInPool(this.store.listProxySlots(), poolId, {
+        excludeSlotIds: excluded,
+        excludeCnLeaked: true,
+        maxAccountsPerProxy: isolation.maxAccountsPerProxy,
+        forAccountId: account.id
+      })
+      if (!candidate) return false
+
+      const check = await this.checkSlotReachable(account, candidate.id, isolation)
+      if (this.disposed || !this.canCheckNodeHealth(managed)) return true
+      if (this.store.getAccount(account.id)?.proxySlotId !== deadSlotId) return true
+      if (!check.ok) {
+        excluded.add(candidate.id)
+        failed.push({ slotId: candidate.id, error: check.error ?? 'Proxy connection failed' })
+        continue
+      }
+
+      // One node answers, so the others really are down rather than the host being offline.
+      for (const entry of failed) await this.recordSlotFailure(entry.slotId, entry.error)
+      const deadSlot = this.store.getProxySlot(deadSlotId)
+      await this.reconnectAccountRoute(managed, {
+        excludeSlotIds: excluded,
+        failoverFromLabel: deadSlot?.label || (deadSlot ? `${deadSlot.host}:${deadSlot.port}` : deadSlotId),
+        failoverReason: `使用途中节点无响应：${error}`
+      })
+      return true
+    }
+    return false
+  }
+
+  private async checkSlotReachable(
+    account: MuseAccount,
+    slotId: string,
+    isolation: IsolationSettings
+  ): Promise<{ ok: boolean; error?: string }> {
+    const releaseLease = this.acquireSlotLease(slotId)
+    let result: { ok: boolean; error?: string }
+    try {
+      const target = await this.resolveAccountProxyTarget({ ...account, proxySlotId: slotId }, isolation)
+      result = target.proxyUrl
+        ? await this.checkNodeReachable({
+            proxyUrl: target.proxyUrl,
+            relayProxyUrl: target.relayProxyUrl
+          })
+        : { ok: false, error: 'Proxy URL unavailable' }
+    } catch (err) {
+      result = { ok: false, error: err instanceof Error ? err.message : String(err) }
+    } finally {
+      releaseLease()
+    }
+    if (!result.ok) await this.stopSlotTunnelIfUnused(slotId, account.id)
+    return result
+  }
+
+  /** Remember a connection failure so later picks try other nodes first. */
+  private async recordSlotFailure(slotId: string | null, error: string): Promise<void> {
+    if (!slotId) return
+    await this.store
+      .updateProxySlot(slotId, { lastError: error, lastCheckedAt: Date.now() })
+      .catch(() => undefined)
   }
 
   private clearOutboundRouteState(state: AccountRuntimeState): void {

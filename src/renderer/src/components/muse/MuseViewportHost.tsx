@@ -35,15 +35,17 @@ function BlockingBanner({
   verifying
 }: BlockingBannerProps) {
   const isQuarantined = account.health === 'quarantined' || account.health === 'banned'
-  const isMissingProxy = account.strictProxyOnly && !account.proxySlotId
+  const isMissingProxy = !account.proxySlotId
   const reason =
     alertMessage ||
     runtime?.network.lastError ||
     (isQuarantined
       ? account.quarantinedReason || '该账号已被手动标记隔离，代理已熔断保护。'
-      : isMissingProxy
-        ? '当前账号开启了「严格防连坐模式」，但尚未绑定静态代理。系统已拒绝加载 https://muse.ai 以防止暴露本机 IP。'
-        : '代理校验未通过或检测到出口 IP 撞车，已触发 Fail-Closed 黑洞断网保护（绝不回退本机直连）。')
+      : isMissingProxy && account.proxyPoolId
+        ? '所绑定的代理池内暂无可用节点，已断网保护（不会改走本机网络）。补充或刷新节点后，点击「重新验真出口 IP」即可。'
+        : isMissingProxy
+          ? '当前账号开启了「严格防连坐模式」，但尚未绑定静态代理。系统已拒绝加载 https://muse.ai 以防止暴露本机 IP。'
+          : '代理校验未通过或检测到出口 IP 撞车，已触发 Fail-Closed 黑洞断网保护（绝不回退本机直连）。')
 
   return (
     <div className="flex h-full w-full flex-col items-center justify-center bg-main p-6 text-center">
@@ -55,7 +57,9 @@ function BlockingBanner({
           {isQuarantined
             ? '账号已处于防连坐隔离状态'
             : isMissingProxy
-              ? '未绑定静态代理 · Fail-Closed 已拦截'
+              ? account.proxyPoolId
+                ? '代理池内无可用节点 · Fail-Closed 已拦截'
+                : '未绑定静态代理 · Fail-Closed 已拦截'
               : '网络隔离门禁已阻断加载'}
         </h3>
         <p className="mt-2 text-[12.5px] leading-relaxed text-ink-secondary">{reason}</p>
@@ -146,7 +150,8 @@ export function MuseViewportHost() {
     (account: MuseAccount | null, runtime?: AccountRuntimeSnapshot): boolean => {
       if (!account) return false
       if (account.health === 'quarantined' || account.health === 'banned') return true
-      if (account.strictProxyOnly && !account.proxySlotId) return true
+      // A pool-bound account without a node still activates: the runtime picks one, or blocks.
+      if (account.strictProxyOnly && !account.proxySlotId && !account.proxyPoolId) return true
       if (
         runtime?.liveState === 'blocked' ||
         runtime?.network.proxyStatus === 'blocked_fail_closed' ||

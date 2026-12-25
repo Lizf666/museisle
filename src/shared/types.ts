@@ -251,7 +251,10 @@ export interface SyncProxyPoolOptions {
   /** Probe synced nodes & run CN-leak check after refreshing (default `false` for fast sync; UI offers quick check). */
   probeAfterSync?: boolean
   checkCnLeak?: boolean
-  /** Remove stale nodes in this pool that are no longer in the subscription and have 0 bound accounts. */
+  /**
+   * Remove nodes this pool's subscription added earlier but no longer contains, if no account uses them.
+   * Nodes added by hand or imported from another subscription are never removed.
+   */
   pruneUnboundRemoved?: boolean
   fetchProxyUrl?: string
 }
@@ -262,6 +265,8 @@ export interface SyncProxyPoolResult {
   updated: number
   removed: number
   totalInPool: number
+  /** Existing nodes whose credentials or endpoint settings were replaced, so open accounts must reconnect. */
+  credentialChangedSlotIds: string[]
   probed?: number
   cleanCount?: number
   cnLeakedCount?: number
@@ -274,6 +279,8 @@ export interface ProxySlot {
   id: string
   /** Owning proxy pool ID (defaults to `pool_default` for backward compatibility). */
   poolId?: string
+  /** Pool whose bound subscription added this node; only such nodes are pruned when they vanish upstream. */
+  syncedFromPoolId?: string
   label?: string
   scheme: ProxyScheme
   /** Underlying protocol (e.g. `vless`, `hysteria2`, `anytls`, `openvpn`, `ss`, `vmess`, `trojan`, `tuic`, `wireguard`). */
@@ -688,6 +695,8 @@ export interface NetworkAuditSnapshot {
   proxyPoolId?: string | null
   proxyPoolName?: string
   proxyStatus: 'standby' | 'connected' | 'blocked_fail_closed' | 'direct' | 'error'
+  /** Set while the connected node no longer answers; traffic stays on the node, never on the host network. */
+  nodeUnreachable?: { since: number; message: string }
   proxyProtocol?: ProxyProtocol
   coreTunnelActive?: boolean
   localBridgeUrl?: string

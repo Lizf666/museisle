@@ -498,6 +498,7 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
         throw new Error('订阅同步服务未初始化')
       }
       const res = await subscriptionService.syncPoolSubscription(poolId, opts)
+      void runtime.handleSlotCredentialsUpdated(res.credentialChangedSlotIds)
       emitRuntimeUpdated()
       return res
     }
@@ -521,11 +522,9 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
       poolId?: string,
       newPoolName?: string
     ) => {
+      const createPoolName = newPoolName?.trim()
       let targetPoolId = normalizeSlotPoolId(poolId)
-      if (newPoolName?.trim()) {
-        const created = await appStore.createProxyPool({ name: newPoolName.trim() })
-        targetPoolId = created.id
-      } else if (!appStore.getProxyPool(targetPoolId)) {
+      if (!createPoolName && !appStore.getProxyPool(targetPoolId)) {
         throw new Error(`Proxy pool not found: ${poolId}`)
       }
 
@@ -538,7 +537,6 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
       for (const node of supportedNodes) {
         if (node.coreManaged && node.coreNode) {
           entries.push({
-            poolId: targetPoolId,
             creds: {
               scheme: 'socks5h',
               host: node.host,
@@ -558,7 +556,6 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
         } else if (node.standardCreds) {
           const identity = proxyEndpointIdentity(node.standardCreds)
           entries.push({
-            poolId: targetPoolId,
             creds: node.standardCreds,
             label: node.name !== `${node.standardCreds.scheme.toUpperCase()}-${node.host}:${node.port}` ? node.name : undefined,
             protocol: node.standardCreds.scheme,
@@ -571,7 +568,15 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
         }
       }
 
-      const res = await appStore.addProxySlots(entries)
+      if (createPoolName) {
+        if (entries.length === 0) {
+          throw new Error('没有解析到可导入的节点，未新建代理池')
+        }
+        targetPoolId = (await appStore.createProxyPool({ name: createPoolName })).id
+      }
+      const res = await appStore.addProxySlots(
+        entries.map((entry) => ({ ...entry, poolId: targetPoolId }))
+      )
 
       const persistedSecretRefs: string[] = []
       try {
@@ -591,6 +596,9 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
         }
         for (const ref of persistedSecretRefs) {
           await secretStore.deleteSecret(ref).catch(() => undefined)
+        }
+        if (createPoolName) {
+          await appStore.deleteProxyPool(targetPoolId).catch(() => undefined)
         }
         throw new Error(
           `加密保存代理凭据失败，已回滚本次导入：${err instanceof Error ? err.message : String(err)}`

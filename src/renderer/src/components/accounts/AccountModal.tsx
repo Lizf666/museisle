@@ -22,7 +22,8 @@ import {
   DEFAULT_PROXY_POOL_ID,
   getSlotAssignedAccountIds,
   getSlotIpUsage,
-  normalizeSlotPoolId
+  normalizeSlotPoolId,
+  pickBestSlotInPool
 } from '@shared/proxyPool'
 import type { AccountVisibility, FingerprintGeoMode, ProxySlot } from '@shared/types'
 import { cn } from '@/lib/cn'
@@ -264,8 +265,11 @@ export function AccountModal() {
   const effectiveSlotId = isPoolBindingSelection
     ? editingAccount && editingAccount.proxyPoolId === selectedPoolIdForBinding
       ? editingAccount.proxySlotId
-      : availableSlots.find((s) => normalizeSlotPoolId(s.poolId) === selectedPoolIdForBinding)?.id ??
-        null
+      : pickBestSlotInPool(proxies, selectedPoolIdForBinding!, {
+          excludeCnLeaked: Boolean(settings.isolation.blockCnLeakedProxy),
+          maxAccountsPerProxy,
+          forAccountId: editingAccount?.id
+        })?.id ?? null
     : resolvedProxySlotId()
   const selectedSlot = effectiveSlotId
     ? proxies.find((slot) => slot.id === effectiveSlotId) ?? null
@@ -684,7 +688,7 @@ export function AccountModal() {
                 <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-status-error/30 bg-status-error/10 px-2.5 py-2 text-[11.5px] text-status-error-ink">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                   <span>
-                    高风险警告：关闭严格防连坐模式后，无代理账号将直连本机网络，多号共用本机 IP 极易触发平台连坐风控！
+                    高风险警告：关闭严格防连坐模式后，无代理账号将直连本机网络，多号共用本机 IP 极易触发平台连坐风控！（按代理池绑定的账号除外：池内无可用节点时仍会断网）
                   </span>
                 </div>
               )}

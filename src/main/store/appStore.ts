@@ -1169,6 +1169,7 @@ export class AppStore {
         Pick<
           ProxySlot,
           | 'poolId'
+          | 'syncedFromPoolId'
           | 'protocol'
           | 'coreManaged'
           | 'protocolDetail'
@@ -1208,6 +1209,7 @@ export class AppStore {
         const slot: ProxySlot = {
           id: `px_${randomUUID().slice(0, 12)}`,
           poolId,
+          syncedFromPoolId: entry.syncedFromPoolId,
           label: entry.label,
           scheme: entry.creds.scheme,
           protocol: entry.protocol ?? entry.creds.scheme,
@@ -1257,6 +1259,7 @@ export class AppStore {
       Pick<
         ProxySlot,
         | 'poolId'
+        | 'syncedFromPoolId'
         | 'label'
         | 'scheme'
         | 'host'
@@ -1403,6 +1406,45 @@ export class AppStore {
   }
 
   /**
+   * Put back the node an account used before an auto-failover that found no working node.
+   * Returns `undefined` and changes nothing when that node was removed, quarantined or filled up meanwhile.
+   */
+  async restoreAccountProxyBinding(
+    accountId: string,
+    binding: Pick<MuseAccount, 'proxySlotId' | 'proxyPoolId' | 'fingerprint'>
+  ): Promise<MuseAccount | undefined> {
+    return this.withLock(() => {
+      const accounts = this.listAccounts()
+      const idx = accounts.findIndex((a) => a.id === accountId)
+      if (idx < 0) return undefined
+      const slots = this.listProxySlots()
+      let nextSlots: ProxySlot[]
+      if (binding.proxySlotId) {
+        try {
+          nextSlots = assignSpecificPoolSlot(slots, binding.proxySlotId, accountId, {
+            maxAccountsPerProxy: this.getSettings().isolation.maxAccountsPerProxy
+          }).pool
+        } catch {
+          return undefined
+        }
+      } else {
+        nextSlots = releasePoolSlot(slots, accountId)
+      }
+      writeJsonAtomic(this.proxyPoolPath, nextSlots)
+      const restored: MuseAccount = {
+        ...accounts[idx]!,
+        proxySlotId: binding.proxySlotId,
+        proxyPoolId: binding.proxyPoolId ?? null,
+        fingerprint: binding.fingerprint,
+        updatedAt: Date.now()
+      }
+      accounts[idx] = restored
+      writeJsonAtomic(this.accountsPath, accounts)
+      return restored
+    })
+  }
+
+  /**
    * Pick and assign the best healthy (non-CN-leaked by default) slot in `poolId` to `accountId`.
    * Used both when launching a pool-bound account with no active slot and during optional auto-failover.
    */
@@ -1489,7 +1531,10 @@ export class AppStore {
       const plan = planPoolAssignment(this.listProxySlots(), activeAccountIds, undefined, {
         maxAccountsPerProxy: isolation.maxAccountsPerProxy,
         excludeCnLeaked: Boolean(isolation.blockCnLeakedProxy),
-        poolId: targetPoolId
+        poolId: targetPoolId,
+        accountPoolIds: new Map(
+          accounts.flatMap((a): Array<[string, string]> => (a.proxyPoolId ? [[a.id, a.proxyPoolId]] : []))
+        )
       })
       writeJsonAtomic(this.proxyPoolPath, plan.pool)
 

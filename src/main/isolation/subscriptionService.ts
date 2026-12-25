@@ -22,7 +22,9 @@ import {
   proxyEndpointIdentity
 } from '@shared/proxyUrl'
 import type {
+  ProxyCredentials,
   ProxyProbeResult,
+  ProxyProtocol,
   ProxySlot,
   SubscriptionCheckInput,
   SubscriptionCheckResult,
@@ -113,6 +115,123 @@ async function probeOpenLoopbackProxyUrls(
     )
   )
   return results.filter((u): u is string => u !== null)
+}
+
+/** A supported subscription node reduced to what a stored proxy slot needs. */
+interface FreshSubscriptionNode {
+  /** `nodeFingerprint` for core nodes (covers credentials), endpoint identity for HTTP/SOCKS nodes. */
+  identity: string
+  /** Same server, port and protocol regardless of credentials. */
+  endpointKey: string
+  label: string
+  creds: ProxyCredentials
+  protocol: ProxyProtocol
+  coreManaged: boolean
+  protocolDetail?: string
+  secret?: string
+}
+
+function subscriptionEndpointKey(
+  coreManaged: boolean | undefined,
+  protocol: string | undefined,
+  host: string,
+  port: number
+): string {
+  return JSON.stringify([Boolean(coreManaged), protocol ?? '', host.trim().toLowerCase(), port])
+}
+
+function toFreshSubscriptionNodes(nodes: readonly ParsedProxyNode[]): FreshSubscriptionNode[] {
+  const byIdentity = new Map<string, FreshSubscriptionNode>()
+  for (const node of nodes) {
+    let fresh: FreshSubscriptionNode | undefined
+    if (node.coreManaged && node.coreNode) {
+      fresh = {
+        identity: node.nodeFingerprint,
+        endpointKey: subscriptionEndpointKey(true, node.protocol, node.host, node.port),
+        label: node.name,
+        creds: { scheme: 'socks5h', host: node.host, port: node.port, password: 'core' },
+        protocol: node.protocol,
+        coreManaged: true,
+        protocolDetail: node.protocolDetail,
+        secret: JSON.stringify({ coreNode: node.coreNode })
+      }
+    } else if (node.standardCreds) {
+      const creds = node.standardCreds
+      fresh = {
+        identity: proxyEndpointIdentity(creds),
+        endpointKey: subscriptionEndpointKey(false, creds.scheme, creds.host, creds.port),
+        label: node.name,
+        creds,
+        protocol: creds.scheme,
+        coreManaged: false,
+        secret: creds.password || undefined
+      }
+    }
+    if (fresh && !byIdentity.has(fresh.identity)) byIdentity.set(fresh.identity, fresh)
+  }
+  return Array.from(byIdentity.values())
+}
+
+/** True when this pool's bound subscription (rather than the user or another subscription) supplied the slot. */
+function isSlotFromSubscription(slot: ProxySlot, poolId: string, sourceLabel: string): boolean {
+  return slot.syncedFromPoolId === poolId || slot.sourceLabel === sourceLabel
+}
+
+/**
+ * Match subscription nodes to existing slots (`fresh.identity -> slot`): identical nodes first, then the same
+ * server/port/protocol with rotated credentials, by name or when only one candidate is left on that endpoint.
+ * The second step never touches slots from another source, so a hand-added node keeps its own credentials.
+ */
+function matchSubscriptionNodes(
+  freshNodes: readonly FreshSubscriptionNode[],
+  slots: readonly ProxySlot[],
+  isFromSubscription: (slot: ProxySlot) => boolean
+): Map<string, ProxySlot> {
+  const matches = new Map<string, ProxySlot>()
+  const unmatchedSlots = new Map<string, ProxySlot>()
+  for (const slot of slots) {
+    unmatchedSlots.set(slot.nodeFingerprint || proxyEndpointIdentity(slot), slot)
+  }
+  const pairUp = (fresh: FreshSubscriptionNode, identity: string, slot: ProxySlot): void => {
+    matches.set(fresh.identity, slot)
+    unmatchedSlots.delete(identity)
+  }
+  for (const fresh of freshNodes) {
+    const slot = unmatchedSlots.get(fresh.identity)
+    if (slot) pairUp(fresh, fresh.identity, slot)
+  }
+
+  const candidatesFor = (fresh: FreshSubscriptionNode): Array<[string, ProxySlot]> =>
+    Array.from(unmatchedSlots).filter(
+      ([, slot]) =>
+        isFromSubscription(slot) &&
+        subscriptionEndpointKey(slot.coreManaged, slot.protocol ?? slot.scheme, slot.host, slot.port) ===
+          fresh.endpointKey
+    )
+  const remaining = (): FreshSubscriptionNode[] => freshNodes.filter((n) => !matches.has(n.identity))
+  for (const fresh of remaining()) {
+    const sameName = candidatesFor(fresh).filter(([, slot]) => slot.label === fresh.label)
+    if (sameName.length === 1) pairUp(fresh, ...sameName[0]!)
+  }
+  for (const fresh of remaining()) {
+    const candidates = candidatesFor(fresh)
+    const rivals = remaining().filter((n) => n.endpointKey === fresh.endpointKey)
+    if (candidates.length === 1 && rivals.length === 1) pairUp(fresh, ...candidates[0]!)
+  }
+  return matches
+}
+
+/** Drop the display name stored inside core nodes, so a rename alone does not force a reconnect. */
+function comparableSecret(secret: string | null): string | null {
+  if (!secret) return null
+  try {
+    const parsed = JSON.parse(secret) as { coreNode?: Record<string, unknown> }
+    if (!parsed?.coreNode) return secret
+    const { name: _name, ...settings } = parsed.coreNode
+    return JSON.stringify(settings)
+  } catch {
+    return secret
+  }
 }
 
 export class SubscriptionService {
@@ -542,17 +661,10 @@ export class SubscriptionService {
       throw new Error('订阅预览会话已过期，请重新解析订阅链接或文件')
     }
 
+    const newPoolName = input.newPoolName?.trim()
+    const bindsSubscription = Boolean(input.saveSubscriptionToPool && session.sourceUrl)
     let targetPoolId = normalizeSlotPoolId(input.poolId)
-    if (input.newPoolName?.trim()) {
-      const createdPool = await this.appStore.createProxyPool({
-        name: input.newPoolName.trim(),
-        autoFailover: Boolean(input.autoFailover),
-        subscriptionUrl: input.saveSubscriptionToPool && session.sourceUrl ? session.sourceUrl : undefined,
-        subscriptionFetchProxy:
-          input.saveSubscriptionToPool && session.fetchProxyUrl ? session.fetchProxyUrl : undefined
-      })
-      targetPoolId = createdPool.id
-    } else if (!this.appStore.getProxyPool(targetPoolId)) {
+    if (!newPoolName && !this.appStore.getProxyPool(targetPoolId)) {
       targetPoolId = DEFAULT_PROXY_POOL_ID
     }
 
@@ -600,7 +712,6 @@ export class SubscriptionService {
 
       if (node.coreManaged && node.coreNode) {
         entries.push({
-          poolId: targetPoolId,
           creds: {
             scheme: 'socks5h',
             host: node.host,
@@ -622,7 +733,6 @@ export class SubscriptionService {
       } else if (node.standardCreds) {
         const idKey = proxyEndpointIdentity(node.standardCreds)
         entries.push({
-          poolId: targetPoolId,
           creds: node.standardCreds,
           label: node.name,
           protocol: node.standardCreds.scheme,
@@ -637,7 +747,26 @@ export class SubscriptionService {
       }
     }
 
-    const res = await this.appStore.addProxySlots(entries)
+    if (newPoolName) {
+      if (entries.length === 0) {
+        throw new Error('没有符合条件的节点可导入，未新建代理池')
+      }
+      const createdPool = await this.appStore.createProxyPool({
+        name: newPoolName,
+        autoFailover: Boolean(input.autoFailover),
+        subscriptionUrl: bindsSubscription ? session.sourceUrl : undefined,
+        subscriptionFetchProxy: bindsSubscription ? session.fetchProxyUrl : undefined
+      })
+      targetPoolId = createdPool.id
+    }
+
+    const res = await this.appStore.addProxySlots(
+      entries.map((entry) => ({
+        ...entry,
+        poolId: targetPoolId,
+        ...(bindsSubscription ? { syncedFromPoolId: targetPoolId } : {})
+      }))
+    )
 
     const persistedSecretRefs: string[] = []
     try {
@@ -657,6 +786,9 @@ export class SubscriptionService {
       }
       for (const ref of persistedSecretRefs) {
         await this.secretStore.deleteSecret(ref).catch(() => undefined)
+      }
+      if (newPoolName) {
+        await this.appStore.deleteProxyPool(targetPoolId).catch(() => undefined)
       }
       throw new Error(
         `加密保存节点凭据失败，已回滚本次导入：${err instanceof Error ? err.message : String(err)}`
@@ -689,12 +821,52 @@ export class SubscriptionService {
     }
   }
 
+  /** Update a node in place from the subscription; returns true when its credentials or settings changed. */
+  private async updateSlotFromSubscription(
+    slot: ProxySlot,
+    fresh: FreshSubscriptionNode,
+    ctx: { fromSubscription: boolean; poolId: string; sourceLabel: string }
+  ): Promise<boolean> {
+    const previousSecret = slot.secretRef
+      ? await this.secretStore.getSecret(slot.secretRef).catch(() => null)
+      : null
+    const changed =
+      (slot.nodeFingerprint || proxyEndpointIdentity(slot)) !== fresh.identity ||
+      comparableSecret(previousSecret) !== comparableSecret(fresh.secret ?? null)
+
+    let secretRef = slot.secretRef
+    if (fresh.secret) {
+      secretRef = secretRef || `proxy.${slot.id}`
+      await this.secretStore.setSecret(secretRef, fresh.secret)
+    } else if (secretRef) {
+      await this.secretStore.deleteSecret(secretRef).catch(() => undefined)
+      secretRef = undefined
+    }
+
+    await this.appStore.updateProxySlot(slot.id, {
+      label: fresh.label,
+      protocol: fresh.protocol,
+      protocolDetail: fresh.protocolDetail,
+      username: fresh.creds.username,
+      nodeFingerprint: fresh.identity,
+      secretRef,
+      hasPassword: Boolean(fresh.secret),
+      ...(ctx.fromSubscription
+        ? { sourceLabel: ctx.sourceLabel, syncedFromPoolId: ctx.poolId }
+        : {}),
+      // An old failure says nothing about the new credentials.
+      ...(changed ? { lastError: undefined } : {})
+    })
+    return changed
+  }
+
   /**
    * One-click refresh of a proxy pool's saved subscription URL:
    * - Fetches and parses the latest subscription nodes
    * - Adds new nodes into `poolId` and updates matching existing nodes' credentials/labels in place
-   *   (without disconnecting accounts bound to those slots)
-   * - Optionally prunes stale unbound nodes removed from upstream (`pruneUnboundRemoved: true`)
+   *   (accounts stay bound; `credentialChangedSlotIds` lists the nodes open accounts must reconnect to)
+   * - Optionally prunes unbound nodes this subscription added earlier but no longer contains
+   *   (`pruneUnboundRemoved: true`); nodes from any other source are kept
    * - Optionally probes & CN-leak checks the pool's nodes (`probeAfterSync: true`)
    */
   async syncPoolSubscription(
@@ -734,86 +906,40 @@ export class SubscriptionService {
     const existingPoolSlots = this.appStore
       .listProxySlots()
       .filter((s) => normalizeSlotPoolId(s.poolId) === pool.id)
-    const existingByIdentity = new Map<string, ProxySlot>()
-    for (const slot of existingPoolSlots) {
-      const idKey = slot.nodeFingerprint || proxyEndpointIdentity(slot)
-      existingByIdentity.set(idKey, slot)
-    }
+    const freshNodes = toFreshSubscriptionNodes(supported)
+    const matches = matchSubscriptionNodes(freshNodes, existingPoolSlots, (slot) =>
+      isSlotFromSubscription(slot, pool.id, sourceLabel)
+    )
 
-    const seenFreshIdentities = new Set<string>()
     const newEntries: Parameters<AppStore['addProxySlots']>[0] = []
     const secretPayloadByIdentity = new Map<string, string>()
+    const credentialChangedSlotIds: string[] = []
     let updated = 0
 
-    for (const node of supported) {
-      if (node.coreManaged && node.coreNode) {
-        const idKey = node.nodeFingerprint
-        seenFreshIdentities.add(idKey)
-        const payload = JSON.stringify({ coreNode: node.coreNode })
-        const existing = existingByIdentity.get(idKey)
-        if (existing) {
-          const secretRef = existing.secretRef || `proxy.${existing.id}`
-          await this.secretStore.setSecret(secretRef, payload)
-          await this.appStore.updateProxySlot(existing.id, {
-            label: node.name,
-            protocol: node.protocol,
-            protocolDetail: node.protocolDetail,
-            sourceLabel,
-            secretRef,
-            hasPassword: true
-          })
-          updated += 1
-        } else {
-          newEntries.push({
-            poolId: pool.id,
-            creds: {
-              scheme: 'socks5h',
-              host: node.host,
-              port: node.port,
-              password: 'core'
-            },
-            label: node.name,
-            protocol: node.protocol,
-            coreManaged: true,
-            protocolDetail: node.protocolDetail,
-            sourceLabel,
-            nodeFingerprint: idKey
-          })
-          secretPayloadByIdentity.set(idKey, payload)
-        }
-      } else if (node.standardCreds) {
-        const idKey = proxyEndpointIdentity(node.standardCreds)
-        seenFreshIdentities.add(idKey)
-        const existing = existingByIdentity.get(idKey)
-        if (existing) {
-          let secretRef = existing.secretRef
-          if (node.standardCreds.password) {
-            secretRef = secretRef || `proxy.${existing.id}`
-            await this.secretStore.setSecret(secretRef, node.standardCreds.password)
-          }
-          await this.appStore.updateProxySlot(existing.id, {
-            label: node.name,
-            protocol: node.standardCreds.scheme,
-            sourceLabel,
-            secretRef,
-            hasPassword: Boolean(node.standardCreds.password)
-          })
-          updated += 1
-        } else {
-          newEntries.push({
-            poolId: pool.id,
-            creds: node.standardCreds,
-            label: node.name,
-            protocol: node.standardCreds.scheme,
-            coreManaged: false,
-            sourceLabel,
-            nodeFingerprint: idKey
-          })
-          if (node.standardCreds.password) {
-            secretPayloadByIdentity.set(idKey, node.standardCreds.password)
-          }
-        }
+    for (const fresh of freshNodes) {
+      const existing = matches.get(fresh.identity)
+      if (existing) {
+        const changed = await this.updateSlotFromSubscription(existing, fresh, {
+          fromSubscription: isSlotFromSubscription(existing, pool.id, sourceLabel),
+          poolId: pool.id,
+          sourceLabel
+        })
+        if (changed) credentialChangedSlotIds.push(existing.id)
+        updated += 1
+        continue
       }
+      newEntries.push({
+        poolId: pool.id,
+        syncedFromPoolId: pool.id,
+        creds: fresh.creds,
+        label: fresh.label,
+        protocol: fresh.protocol,
+        coreManaged: fresh.coreManaged,
+        protocolDetail: fresh.protocolDetail,
+        sourceLabel,
+        nodeFingerprint: fresh.identity
+      })
+      if (fresh.secret) secretPayloadByIdentity.set(fresh.identity, fresh.secret)
     }
 
     let added = 0
@@ -847,8 +973,13 @@ export class SubscriptionService {
 
     let removed = 0
     if (opts?.pruneUnboundRemoved) {
-      for (const [idKey, slot] of existingByIdentity.entries()) {
-        if (seenFreshIdentities.has(idKey)) continue
+      const keptSlotIds = new Set(Array.from(matches.values(), (slot) => slot.id))
+      for (const { id } of existingPoolSlots) {
+        if (keptSlotIds.has(id)) continue
+        // Re-read: the node may have been assigned, moved or removed while the subscription was loading.
+        const slot = this.appStore.getProxySlot(id)
+        if (!slot || slot.syncedFromPoolId !== pool.id) continue
+        if (normalizeSlotPoolId(slot.poolId) !== pool.id) continue
         if (getSlotAssignedAccountIds(slot).length > 0) continue
         await this.coreManager.stopSlotTunnel(slot.id).catch(() => undefined)
         await this.appStore.removeProxySlot(slot.id)
@@ -888,6 +1019,12 @@ export class SubscriptionService {
 
       const coreBatch: Array<{ slot: ProxySlot; coreNode: Record<string, unknown> }> = []
       const stdSlots: ProxySlot[] = []
+      // Probe HTTP/SOCKS nodes over the same NIC-bound path accounts use, so host TUN cannot skew results.
+      const probeStdViaCore =
+        !this.fetchImpl &&
+        !relayProxyUrl &&
+        Boolean(outboundInterface) &&
+        Boolean(this.coreManager.resolveCoreBinary())
       for (const slot of poolSlots) {
         if (slot.coreManaged) {
           try {
@@ -900,7 +1037,18 @@ export class SubscriptionService {
             })
           }
         } else {
-          stdSlots.push(slot)
+          const stdUrl = probeStdViaCore
+            ? await resolveStandardSlotProxyUrl(slot, this.secretStore).catch(() => undefined)
+            : undefined
+          const stdCoreNode =
+            stdUrl && !isLoopbackProxyUrl(stdUrl)
+              ? buildMihomoNodeFromStandardUrl(slot.id, stdUrl)
+              : null
+          if (stdCoreNode) {
+            coreBatch.push({ slot, coreNode: stdCoreNode })
+          } else {
+            stdSlots.push(slot)
+          }
         }
       }
 
@@ -1000,6 +1148,7 @@ export class SubscriptionService {
       updated,
       removed,
       totalInPool,
+      credentialChangedSlotIds,
       probed,
       cleanCount,
       cnLeakedCount,

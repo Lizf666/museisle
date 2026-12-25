@@ -12,6 +12,7 @@ import {
 } from '@shared/geoProfiles'
 import { isIP } from 'node:net'
 import { performance } from 'node:perf_hooks'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { detectExitIpCollision, type ExitIpRecord } from '@shared/proxyPool'
 import { isLoopbackProxyUrl, resolveChainedRelayUrl } from '@shared/proxyUrl'
 import type {
@@ -32,6 +33,13 @@ const DEFAULT_PROBE_URLS = [
 export const INSTAGRAM_CN_LEAK_URL = 'https://www.instagram.com/accounts/signup/phone/'
 export const INSTAGRAM_CN_LEAK_UA = 'Mozilla/5.0 Mobile'
 
+const REACHABILITY_URLS = [
+  'https://www.gstatic.com/generate_204',
+  'https://www.cloudflare.com/cdn-cgi/trace',
+  'https://1.1.1.1/cdn-cgi/trace'
+] as const
+const REACHABILITY_TIMEOUT_MS = 6_000
+const REACHABILITY_FALLBACK_DELAY_MS = 1_500
 const DEFAULT_TIMEOUT_MS = 8_000
 const DEFAULT_CN_LEAK_TIMEOUT_MS = 20_000
 const DEFAULT_DIRECT_IP_TIMEOUT_MS = 3_000
@@ -54,6 +62,8 @@ export interface ProxyProbeOptions {
   cnLeakUrl?: string
   /** Timeout in ms for Instagram CN-leak check (default 20000ms). */
   cnLeakTimeoutMs?: number
+  /** Give up after one short reachability check instead of waiting for every target to time out. */
+  failFast?: boolean
   /** Optional custom fetch implementation for tests. */
   fetchImpl?: (proxyUrl: string | undefined, url: string, init?: RequestInit) => Promise<Response>
 }
@@ -227,6 +237,16 @@ export async function probeProxyUrl(
 
   let lastError = 'Proxy connection failed'
 
+  if (opts?.failFast && proxyUrl) {
+    const reachable = await checkProxyReachable(proxyUrl, {
+      relayProxyUrl: opts.relayProxyUrl,
+      fetchImpl: opts.fetchImpl
+    })
+    if (!reachable.ok) {
+      return { ok: false, error: reachable.error ?? lastError, checkedAt: Date.now() }
+    }
+  }
+
   for (const targetUrl of targets) {
     const startedAt = performance.now()
     try {
@@ -303,6 +323,53 @@ export async function probeProxyUrl(
     ok: false,
     error: lastError,
     checkedAt: Date.now()
+  }
+}
+
+export interface ProxyReachabilityOptions {
+  relayProxyUrl?: string
+  timeoutMs?: number
+  /** Delay before the fallback targets are tried alongside the first one. */
+  fallbackDelayMs?: number
+  urls?: readonly string[]
+  fetchImpl?: ProxyProbeOptions['fetchImpl']
+}
+
+/**
+ * Cheap "does this node still forward traffic" check: one tiny request, plus fallback targets when the first
+ * is slow or blocked by the node. Any answer from any target counts; no exit IP or geo lookup is made.
+ */
+export async function checkProxyReachable(
+  proxyUrl: string,
+  opts?: ProxyReachabilityOptions
+): Promise<{ ok: boolean; error?: string }> {
+  const timeoutMs = opts?.timeoutMs ?? REACHABILITY_TIMEOUT_MS
+  const fallbackDelayMs = opts?.fallbackDelayMs ?? REACHABILITY_FALLBACK_DELAY_MS
+  const relayActive = Boolean(resolveChainedRelayUrl(proxyUrl, opts?.relayProxyUrl))
+  const fetcher =
+    opts?.fetchImpl ??
+    ((url: string | undefined, target: string, init?: RequestInit) =>
+      proxyFetch(url, target, init, { relayProxyUrl: opts?.relayProxyUrl }))
+  const done = new AbortController()
+  const signal = AbortSignal.any([done.signal, AbortSignal.timeout(timeoutMs)])
+
+  const attempt = async (target: string, delayMs: number): Promise<void> => {
+    if (delayMs > 0) await sleep(delayMs, undefined, { signal })
+    const response = await fetcher(proxyUrl, target, { method: 'GET', redirect: 'manual', signal })
+    await response.body?.cancel().catch(() => undefined)
+    if (response.status === 407) throw new Error('407 Proxy Authentication Required')
+  }
+
+  try {
+    await Promise.any(
+      (opts?.urls ?? REACHABILITY_URLS).map((url, index) => attempt(url, index === 0 ? 0 : fallbackDelayMs))
+    )
+    return { ok: true }
+  } catch (err) {
+    const first = err instanceof AggregateError ? err.errors[0] : err
+    return { ok: false, error: formatProxyProbeError(first, timeoutMs, relayActive) }
+  } finally {
+    done.abort()
   }
 }
 

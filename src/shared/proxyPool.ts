@@ -20,6 +20,9 @@ export interface PoolSlotLike {
   assignedAccountIds?: string[]
   lastExitIp?: string
   lastLatencyMs?: number
+  lastCheckedAt?: number
+  /** Last connectivity failure; cleared by the next successful probe or launch. */
+  lastError?: string
   lastCnLeakStatus?: CnLeakStatus
   quarantinedAt?: number
   quarantinedReason?: string
@@ -40,6 +43,8 @@ export interface PoolAssignmentOptions {
   excludeCnLeaked?: boolean
   /** Optional pool ID restriction: only newly assign slots belonging to this pool. */
   poolId?: string
+  /** Accounts bound to a whole pool (`accountId -> poolId`): they only ever receive slots of that pool. */
+  accountPoolIds?: ReadonlyMap<string, string>
 }
 
 export interface PoolAssignmentPlan<T extends PoolSlotLike> {
@@ -137,8 +142,9 @@ function cnLeakRank(status?: CnLeakStatus): number {
  * Pick the best healthy candidate slot within a specific proxy pool (used for initial pool binding
  * and optional auto-failover to the next non-CN-leaked node).
  *
- * Priority: verified `clean` > unchecked > (if allowed) `cn_leaked`, then least loaded,
- * then lowest known latency, then oldest created.
+ * Priority: not `cn_leaked`, then nodes whose last connection did not fail, then verified `clean`
+ * over unchecked, then least loaded, then lowest known latency, then oldest created.
+ * Failed nodes stay eligible (they may have recovered) and rotate, least recently tried first.
  */
 export function pickBestSlotInPool<T extends PoolSlotLike>(
   slots: readonly T[],
@@ -172,6 +178,15 @@ export function pickBestSlotInPool<T extends PoolSlotLike>(
   if (candidates.length === 0) return undefined
 
   candidates.sort((a, b) => {
+    const leakedDiff =
+      Number(a.lastCnLeakStatus === 'cn_leaked') - Number(b.lastCnLeakStatus === 'cn_leaked')
+    if (leakedDiff !== 0) return leakedDiff
+    const failedDiff = Number(Boolean(a.lastError)) - Number(Boolean(b.lastError))
+    if (failedDiff !== 0) return failedDiff
+    if (a.lastError && b.lastError) {
+      const triedDiff = (a.lastCheckedAt ?? 0) - (b.lastCheckedAt ?? 0)
+      if (triedDiff !== 0) return triedDiff
+    }
     const cnDiff = cnLeakRank(a.lastCnLeakStatus) - cnLeakRank(b.lastCnLeakStatus)
     if (cnDiff !== 0) return cnDiff
     const loadDiff = getSlotAssignedAccountIds(a).length - getSlotAssignedAccountIds(b).length
@@ -196,6 +211,8 @@ export function pickBestSlotInPool<T extends PoolSlotLike>(
  * - Duplicate assignments for the same account across multiple slots are deduplicated (first wins).
  * - Unassigned accounts are balanced least-loaded-first (0-used slots first, then 1-used, etc.),
  *   preferring verified `clean` (non-CN-leaked) slots over unchecked slots over `cn_leaked` slots.
+ *   Slots whose last connection failed are used only when no other slot is left.
+ * - Accounts listed in `options.accountPoolIds` never receive a slot outside their own pool.
  * - When `excludeCnLeaked` is true, slots marked `cn_leaked` are not newly assigned.
  * - When `options.poolId` is specified, only slots in that pool are used for new assignments.
  */
@@ -243,19 +260,28 @@ export function planPoolAssignment<T extends PoolSlotLike>(
       (!excludeCnLeaked || slot.lastCnLeakStatus !== 'cn_leaked')
   )
 
-  const pickLeastLoadedSlot = (): T | undefined => {
+  const pickLeastLoadedSlot = (requiredPoolId?: string): T | undefined => {
     let best: T | undefined
+    let bestFailed = true
     let bestRank = Number.POSITIVE_INFINITY
-    let bestLoad = isUnlimited ? Number.POSITIVE_INFINITY : limit
+    let bestLoad = Number.POSITIVE_INFINITY
     for (const slot of eligibleSlots) {
+      if (requiredPoolId && normalizeSlotPoolId(slot.poolId) !== requiredPoolId) continue
       const load = slot.assignedAccountIds?.length ?? 0
       if (!isUnlimited && load >= limit) continue
+      const failed = Boolean(slot.lastError)
       const rank = cnLeakRank(slot.lastCnLeakStatus)
-      if (load < bestLoad || (load === bestLoad && rank < bestRank)) {
+      const better =
+        !best ||
+        (failed !== bestFailed
+          ? !failed
+          : load < bestLoad || (load === bestLoad && rank < bestRank))
+      if (better) {
         best = slot
+        bestFailed = failed
         bestLoad = load
         bestRank = rank
-        if (bestLoad === 0 && bestRank === 0) break
+        if (!bestFailed && bestLoad === 0 && bestRank === 0) break
       }
     }
     return best
@@ -270,7 +296,8 @@ export function planPoolAssignment<T extends PoolSlotLike>(
       assigned.push({ accountId, slot: existing })
       continue
     }
-    const candidate = pickLeastLoadedSlot()
+    const boundPoolId = options?.accountPoolIds?.get(accountId)
+    const candidate = pickLeastLoadedSlot(boundPoolId ? normalizeSlotPoolId(boundPoolId) : undefined)
     if (!candidate) {
       unassignedAccountIds.push(accountId)
       continue
