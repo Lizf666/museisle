@@ -1,18 +1,39 @@
-import { useEffect, type ReactNode } from 'react'
+/**
+ * Top-level MuseIsle workspace layout orchestrating routes, modals, lazy views, and toasts.
+ *
+ * Responsibility: mount Sidebar, persistent MuseViewportHost, route views (lazy SettingsView/MemoryView), error boundaries, and modals
+ * Features: workspace routing, keyboard command palette shortcut, native-view overlay isolation
+ * Depends on: react, lucide-react, cn, useAppStore, domain view/modal components
+ */
+
+import { Suspense, lazy, useEffect, type ReactNode } from 'react'
 import { AlertCircle, CheckCircle2, Info, ShieldAlert, X } from 'lucide-react'
 import { AccountModal } from '@/components/accounts/AccountModal'
 import { VisibilityToggleModal } from '@/components/accounts/VisibilityToggleModal'
 import { CommandPalette } from '@/components/common/CommandPalette'
 import { CrashNotice, ErrorBoundary } from '@/components/common/ErrorBoundary'
 import { ApprovalToast } from '@/components/mcp/ApprovalToast'
-import { MemoryView } from '@/components/memory/MemoryView'
 import { MuseViewportHost } from '@/components/muse/MuseViewportHost'
 import { OrchestratorView } from '@/components/orchestrator/OrchestratorView'
 import { RoomsView } from '@/components/rooms/RoomsView'
-import { SettingsView } from '@/components/settings/SettingsView'
 import { Sidebar } from '@/components/sidebar/Sidebar'
 import { cn } from '@/lib/cn'
 import { useAppStore } from '@/store/useAppStore'
+
+const MemoryView = lazy(() =>
+  import('@/components/memory/MemoryView').then((m) => ({ default: m.MemoryView }))
+)
+const SettingsView = lazy(() =>
+  import('@/components/settings/SettingsView').then((m) => ({ default: m.SettingsView }))
+)
+
+function RouteLoadingFallback() {
+  return (
+    <div className="flex flex-1 items-center justify-center text-[13px] text-ink-muted">
+      正在加载…
+    </div>
+  )
+}
 
 function ToastStack() {
   const toasts = useAppStore((s) => s.toasts)
@@ -147,10 +168,12 @@ export function App() {
         </div>
 
         <ErrorBoundary resetKey={activeRoute} fallback={(error) => <CrashNotice error={error} />}>
-          {activeRoute === 'orchestrator' && <OrchestratorView />}
-          {activeRoute === 'rooms' && <RoomsView />}
-          {activeRoute === 'memory' && <MemoryView />}
-          {activeRoute === 'settings' && <SettingsView />}
+          <Suspense fallback={<RouteLoadingFallback />}>
+            {activeRoute === 'orchestrator' && <OrchestratorView />}
+            {activeRoute === 'rooms' && <RoomsView />}
+            {activeRoute === 'memory' && <MemoryView />}
+            {activeRoute === 'settings' && <SettingsView />}
+          </Suspense>
         </ErrorBoundary>
       </main>
 
