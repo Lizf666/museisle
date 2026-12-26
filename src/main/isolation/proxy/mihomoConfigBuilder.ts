@@ -125,7 +125,8 @@ function applyRelayDialerIfEligible(
 /**
  * Sanitize and enrich a single Mihomo outbound node before rendering YAML:
  * - Assigns deterministic internal proxy name (so listeners match cleanly even if original names have special chars).
- * - Strips internal MuseIsle metadata (`__museisle_dialer_chain`).
+ * - Strips internal MuseIsle metadata (`__museisle_dialer_chain`) and any `interface-name` set by the
+ *   subscription, which would override the physical NIC chosen for TUN bypass.
  * - Enforces `remote-dns-resolve: true` + tunnel DNS for `openvpn` and `wireguard` to block ISP DNS leaks/poisoning.
  * - Optionally rewrites `dialer-proxy` (for explicit chain hops or Mainland `__museisle_relay__`).
  */
@@ -137,6 +138,7 @@ export function prepareMihomoProxyEntry(
 ): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...rawNode, name: internalName }
   delete copy[INTERNAL_DIALER_CHAIN_KEY]
+  delete copy['interface-name']
 
   coerceMihomoStringFields(copy)
   const type = typeof copy.type === 'string' ? copy.type.toLowerCase() : ''
@@ -207,7 +209,7 @@ function applyOutboundInterfaceBinding(
   if (!hasLoopbackProxy) return outboundInterface
 
   for (const proxy of proxies) {
-    if (!isLoopbackHost(proxy.server) && !proxy['interface-name']) {
+    if (!isLoopbackHost(proxy.server)) {
       proxy['interface-name'] = outboundInterface
     }
   }

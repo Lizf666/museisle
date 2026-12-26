@@ -3,11 +3,12 @@
  *
  * Responsibility: hold local isolation policy draft state, detect system proxy/NIC, validate relay URLs, and persist changes
  * Features: host TUN bypass, mainland relay chaining, CN-leak & stagger policy persistence
- * Depends on: react, proxyPool, types, ipcClient, useAppStore, ProxyIsolationSections
+ * Depends on: react, proxyPool, proxyUrl, types, ipcClient, useAppStore, ProxyIsolationSections
  */
 
 import { useEffect, useState } from 'react'
 import { clampMaxAccountsPerProxy } from '@shared/proxyPool'
+import { sanitizeProxyEndpoint } from '@shared/proxyUrl'
 import type { AppSettings } from '@shared/types'
 import { getMuseIsleApi } from '@/lib/ipcClient'
 import { useAppStore } from '@/store/useAppStore'
@@ -121,13 +122,13 @@ export function ProxyIsolationPolicyCards() {
       if (res.detected && res.proxyUrl) {
         setDraft((prev) => ({ ...prev, relayProxyUrl: res.proxyUrl, relayProxyEnabled: true }))
         const sourceLabel =
+        // The address may carry a username and password; those only belong in the input field.
+        const endpoint = sanitizeProxyEndpoint(res.proxyUrl) ?? '地址已填入'
           res.source === 'electron' ? '系统代理' : res.source === 'env' ? '环境变量' : '系统配置'
-        setSystemProxyHint(
-          `已从${sourceLabel}检测到：${res.proxyUrl}（请点击下方「保存策略」生效）`
-        )
+        setSystemProxyHint(`已从${sourceLabel}检测到：${endpoint}（请点击下方「保存策略」生效）`)
         pushToast({
           tone: 'success',
-          title: `已检测到本地代理 ${res.proxyUrl}`,
+          title: `已检测到本地代理 ${endpoint}`,
           detail: '已自动填入并勾选启用，点击保存后立即生效'
         })
       } else {

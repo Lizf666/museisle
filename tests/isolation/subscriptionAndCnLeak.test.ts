@@ -219,6 +219,27 @@ proxies:
     })
   })
 
+  it('treats inherited object names as unsupported protocols instead of failing the import', () => {
+    const parsed = parseSubscriptionContent(`
+proxies:
+  - { type: constructor, server: 203.0.113.1, port: 443 }
+  - { name: Good, type: socks5, server: 203.0.113.2, port: 1080 }
+`)
+    expect(parsed.nodes.find((n) => n.supported)?.name).toBe('Good')
+    expect(parsed.nodes.filter((n) => n.supported)).toHaveLength(1)
+  })
+
+  it('reports broken YAML by line number without quoting its content', () => {
+    for (const secretLine of ['    password: "SECRETPW', '    password: *SECRETPW']) {
+      const parsed = parseSubscriptionContent(
+        `proxies:\n  - name: A\n    type: trojan\n${secretLine}\n    port: 443\n`
+      )
+      const text = parsed.warnings.join('\n')
+      expect(text).toMatch(/YAML 解析失败：第 \d+ 行附近/)
+      expect(text).not.toContain('SECRETPW')
+    }
+  })
+
   it('parses share URI links and Base64 subscriptions (VLESS+REALITY, Hysteria2, AnyTLS, Trojan, VMess, SS, TUIC)', () => {
     const vmessJson = Buffer.from(
       JSON.stringify({
@@ -1072,6 +1093,33 @@ Network Destination        Netmask          Gateway       Interface  Metric
     ).toBeUndefined()
   })
 
+  it('ignores a network adapter chosen by the subscription', () => {
+    const node = {
+      name: 'JP-Test',
+      type: 'anytls',
+      server: 'jp.example.test',
+      port: 443,
+      password: 'pw',
+      'interface-name': 'utun9'
+    }
+    const local = { name: 'Local', type: 'http', server: '127.0.0.1', port: 8080 }
+    const build = (outboundInterface?: string) =>
+      yamlLoad(
+        buildMihomoConfigYaml(
+          [
+            { key: 'k1', port: 32001, node },
+            { key: 'k2', port: 32002, node: local }
+          ],
+          { outboundInterface }
+        )
+      ) as { proxies: Array<Record<string, unknown>> }
+
+    const remoteOf = (doc: ReturnType<typeof build>) =>
+      doc.proxies.find((p) => p.server === 'jp.example.test')
+    expect(remoteOf(build('en0'))?.['interface-name']).toBe('en0')
+    expect(remoteOf(build())).not.toHaveProperty('interface-name')
+  })
+
   it('rejects subscription URLs in URI-list parser and auto-fetches single subscription URL pasted into rawContent', async () => {
     expect(isLikelySubscriptionHttpUrl('https://sub.example.test/sub-123.yaml')).toBe(true)
     expect(isLikelySubscriptionHttpUrl('https://sub.example.test/?token=abc')).toBe(true)
@@ -1215,6 +1263,42 @@ proxies:
       })
     ).rejects.toThrow(/ECONNREFUSED/)
     expect(fallbackCalled).toBe(false)
+  })
+
+  it('probes local proxy ports only after the system proxy failed, and never repeats it', async () => {
+    const dir = makeTempDir()
+    const sysProxy = 'http://127.0.0.1:7890'
+    const run = async (workingProxy: string) => {
+      const calls: string[] = []
+      const service = new SubscriptionService({
+        appStore: new AppStore(dir),
+        secretStore: makeMemorySecretStore(dir),
+        coreManager: new MihomoCore({ userDataDir: dir }),
+        fetchImpl: async (proxyUrl) => {
+          if (proxyUrl) calls.push(proxyUrl)
+          if (proxyUrl !== workingProxy) throw new Error('net::ERR_NAME_NOT_RESOLVED')
+          return new Response('socks5://203.0.113.9:1080#A', { status: 200 })
+        },
+        fallbackResolvers: {
+          directFetch: async () => {
+            throw new Error('fetch failed')
+          },
+          dohFetch: async () => {
+            throw new Error('ECONNRESET')
+          },
+          detectSystemProxy: async () => sysProxy,
+          probeLocalProxyUrls: async () => {
+            calls.push('probe')
+            return [sysProxy, 'http://127.0.0.1:7897']
+          }
+        }
+      })
+      await service.preview({ url: 'https://sub.example.test/list' })
+      return calls
+    }
+
+    expect(await run(sysProxy)).toEqual([sysProxy])
+    expect(await run('http://127.0.0.1:7897')).toEqual([sysProxy, 'probe', 'http://127.0.0.1:7897'])
   })
 
   it('resolveIpv4ViaDirectDoH filters Fake-IP 198.18.x.x and directFetchWithDoH preserves original Host header', async () => {

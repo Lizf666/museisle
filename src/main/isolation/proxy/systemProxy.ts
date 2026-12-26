@@ -105,7 +105,7 @@ export async function detectSystemProxy(
       proxyUrl: electronProxy,
       raw: rawElectron,
       source: 'electron',
-      message: `已检测到系统代理：${sanitizeProxyEndpoint(electronProxy) ?? electronProxy}`
+      message: `已检测到系统代理：${sanitizeProxyEndpoint(electronProxy) ?? '地址已隐藏'}`
     }
   }
 
@@ -115,7 +115,7 @@ export async function detectSystemProxy(
       detected: true,
       proxyUrl: envProxy,
       source: 'env',
-      message: `已从环境变量检测到代理：${sanitizeProxyEndpoint(envProxy) ?? envProxy}`
+      message: `已从环境变量检测到代理：${sanitizeProxyEndpoint(envProxy) ?? '地址已隐藏'}`
     }
   }
 

@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { load as yamlLoad } from 'js-yaml'
+import { load as yamlLoad, YAMLException } from 'js-yaml'
 import { proxyEndpointIdentity, unbracketProxyHost } from '@shared/proxyUrl'
 import type { ProxyCredentials, ProxyProtocol, ProxyScheme } from '@shared/types'
 import {
@@ -328,6 +328,13 @@ function buildRawProxyMap(proxyItems: readonly unknown[]): Map<string, Record<st
   return map
 }
 
+/** The parser's own message quotes the source lines, which may hold node passwords. */
+function describeYamlError(err: unknown): string {
+  if (!(err instanceof YAMLException)) return 'YAML 解析失败：内容格式不受支持'
+  const line = err.mark ? `第 ${err.mark.line + 1} 行附近` : '内容'
+  return `YAML 解析失败：${line}格式有误，请检查缩进、引号与特殊字符`
+}
+
 export function parseClashYamlSubscription(
   trimmed: string,
   warnings: string[]
@@ -371,7 +378,7 @@ export function parseClashYamlSubscription(
 
     return { sourceType: 'yaml', nodes, warnings }
   } catch (err) {
-    warnings.push(`YAML 解析失败：${err instanceof Error ? err.message : String(err)}`)
+    warnings.push(describeYamlError(err))
     return { sourceType: 'yaml', nodes: [], warnings }
   }
 }

@@ -161,20 +161,17 @@ async function tryProxyCandidateList(params: {
   return undefined
 }
 
-async function collectFallbackProxyCandidates(
+async function detectFallbackSystemProxy(
   urlStr: string,
   fallbackResolvers?: SubscriptionFetchFallbackResolvers
-): Promise<string[]> {
+): Promise<string | undefined> {
   const detectSys =
     fallbackResolvers?.detectSystemProxy ??
     (async (u: string) => {
       const res = await detectSystemProxy({ targetUrl: u }).catch(() => undefined)
       return res?.detected ? res.proxyUrl : undefined
     })
-  const sysProxy = await detectSys(urlStr).catch(() => undefined)
-  const probeLocal = fallbackResolvers?.probeLocalProxyUrls ?? (() => probeOpenLoopbackProxyUrls())
-  const localProxyUrls = await probeLocal().catch(() => [])
-  return sysProxy ? [sysProxy, ...localProxyUrls] : localProxyUrls
+  return detectSys(urlStr).catch(() => undefined)
 }
 
 async function tryFallbackFetchStages(params: {
@@ -201,14 +198,24 @@ async function tryFallbackFetchStages(params: {
   if (stage3.text !== undefined) return { text: stage3.text }
   recordServerErr(stage3)
 
-  const candidates = await collectFallbackProxyCandidates(urlStr, fallbackResolvers)
-  const text = await tryProxyCandidateList({
+  const sysProxy = await detectFallbackSystemProxy(urlStr, fallbackResolvers)
+  const viaSystemProxy = await tryProxyCandidateList({
     urlStr,
     baseFetcher,
-    candidates,
+    candidates: sysProxy ? [sysProxy] : [],
     recordServerErr
   })
-  return text !== undefined ? { text } : { serverError }
+  if (viaSystemProxy !== undefined) return { text: viaSystemProxy }
+
+  const probeLocal = fallbackResolvers?.probeLocalProxyUrls ?? (() => probeOpenLoopbackProxyUrls())
+  const localProxyUrls = await probeLocal().catch((): string[] => [])
+  const viaLocalPort = await tryProxyCandidateList({
+    urlStr,
+    baseFetcher,
+    candidates: localProxyUrls.filter((url) => url !== sysProxy),
+    recordServerErr
+  })
+  return viaLocalPort !== undefined ? { text: viaLocalPort } : { serverError }
 }
 
 export async function fetchSubscriptionText(params: {

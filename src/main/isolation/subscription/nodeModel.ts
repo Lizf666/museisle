@@ -41,15 +41,15 @@ export const INTERNAL_DIALER_CHAIN_KEY = '__museisle_dialer_chain'
 
 const SUPPORTED_CORE_PROTOCOL_SET = new Set<string>(SUPPORTED_CORE_PROTOCOLS)
 
-const PROTOCOL_ALIASES: Record<string, ProxyProtocol> = {
-  hy2: 'hysteria2',
-  hy: 'hysteria',
-  shadowsocks: 'ss',
-  shadowsocksr: 'ssr',
-  wg: 'wireguard',
-  ovpn: 'openvpn',
-  socks: 'socks5h'
-}
+const PROTOCOL_ALIASES: ReadonlyMap<string, ProxyProtocol> = new Map([
+  ['hy2', 'hysteria2'],
+  ['hy', 'hysteria'],
+  ['shadowsocks', 'ss'],
+  ['shadowsocksr', 'ssr'],
+  ['wg', 'wireguard'],
+  ['ovpn', 'openvpn'],
+  ['socks', 'socks5h']
+])
 
 export interface ParsedProxyNode {
   tempId: string
@@ -141,10 +141,7 @@ export function parseCsvList(raw: string | null | undefined): string[] | undefin
 
 export function normalizeProtocolName(rawType: string): ProxyProtocol | string {
   const lower = rawType.trim().toLowerCase()
-  if (lower in PROTOCOL_ALIASES) {
-    return PROTOCOL_ALIASES[lower]!
-  }
-  return lower
+  return PROTOCOL_ALIASES.get(lower) ?? lower
 }
 
 export function isCoreProtocol(protocol: string): protocol is CoreProxyProtocol {
