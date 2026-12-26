@@ -6,7 +6,7 @@
 - 独立空间（`standalone`）、Hark 与 Hey Momo 账号绝不经过本模块
 
 ## 对外接口
-- `MuseSiteAdapter`：页面健康检测、发送消息与流式结果回读
+- `buildMuseSiteAdapterScript` / `parseMuseSessionState` / `parseMuseReplyResult`（`museSiteAdapter.ts`）：生成并解析站点适配脚本、页面健康状态与流式回复
 - `StaggeredTaskScheduler`：排队错峰派发、取消与查询任务状态
 - `MuseBridge`：主进程与 `museTeamPreload` 间的轻量协作桥
 

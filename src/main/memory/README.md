@@ -9,5 +9,5 @@
 - `MemoryStore`：读写核心记忆、日记、Muse 档案、执行检索与按账号清理历史
 
 ## 依赖
-- `node:fs/promises`、`shared/types`、`security/visibilityGuard`
+- `node:fs`、`shared/types`、`security/visibilityGuard`
 - `orchestrator/openaiClient`（仅可选摘要调用接口）
