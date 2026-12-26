@@ -6,7 +6,7 @@
 - `subscription/`：Clash YAML / 节点 URI / `.ovpn` 解析、批量探活导入与代理池一键刷新同步
 
 ## 对外接口
-- `AccountRuntime`（`views/accountRuntime.ts`）：视图激活、排布、网络体检、故障切换与账号隔离恢复
+- `ElectronIsolatedRuntime`（`views/accountRuntime.ts`）：视图激活、排布、网络体检、故障切换与账号隔离恢复
 - `MihomoCore` / `LocalProxyBridge`（`proxy/`）：代理隧道与本地桥接生命周期
 - `SubscriptionService`（`subscription/subscriptionService.ts`）：订阅预览、批量检测、导入与池刷新
 

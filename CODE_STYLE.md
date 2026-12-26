@@ -880,7 +880,7 @@ src/renderer/src/
 | 工具 | 作用 | 状态 |
 | --- | --- | --- |
 | TypeScript `strict` | 类型检查，前后端各一份配置 | 已启用：`npm run typecheck` |
-| Vitest | 单元测试 | 已启用：`npm test`，234 个（24 个测试文件） |
+| Vitest | 单元测试 | 已启用：`npm test`，244 个（24 个测试文件） |
 | ESLint（代码） | 行数、复杂度、嵌套、参数、`any`、Hooks、未处理的 Promise | 未写入 `package.json`，按附录 A 本地验证当前 0 处 error、0 项豁免 |
 | ESLint `no-restricted-imports`（架构） | §5.4、§14.4 的主要依赖方向 | 同上，0 处违规 |
 | Prettier + EditorConfig | 统一格式：无分号、单引号、2 空格、行尾不加逗号、每行 100 字符 | 未写入 `package.json`，已在全库执行格式化 |

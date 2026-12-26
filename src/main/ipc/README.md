@@ -7,8 +7,8 @@
 
 ## 对外接口
 - `registerIpcHandlers`：在主进程启动时一次性绑定全部 IPC 频道
-- `IpcHandlerContext`：由 `src/main/index.ts` 注入各领域服务实例的上下文接口
+- `IpcHandlerDependencies`：由 `src/main/index.ts` 注入各领域服务实例的上下文接口
 
 ## 依赖
 - `shared/ipc`、`shared/types`
-- `isolation`、`orchestrator`、`rooms`、`memory`、`mcp`、`store`（仅通过 `IpcHandlerContext` 注入）
+- `isolation`、`orchestrator`、`rooms`、`memory`、`mcp`、`store`（仅通过 `IpcHandlerDependencies` 注入）

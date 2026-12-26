@@ -5,8 +5,8 @@
 - 提供全项目唯一的账号可见性判定（`visibilityGuard`），将独立空间及非协作平台账号彻底隔离在协作链路之外
 
 ## 对外接口
-- `isTeamVisible` / `filterTeamAccounts` / `assertTeamVisible`（`visibilityGuard.ts`）
-- `encryptStringSafe` / `decryptStringSafe`（`safeStorageGuard.ts`）与 `LocalKeyCipher`（`localKeyCipher.ts`）
+- `isTeamAccount` / `filterTeamAccounts` / `assertTeamAccount`（`visibilityGuard.ts`）
+- `encryptWithSafeStorage` / `decryptWithSafeStorage`（`safeStorageGuard.ts`）与 `LocalKeyCipher`（`localKeyCipher.ts`）
 
 ## 依赖
 - `electron`（`safeStorage`）、`node:crypto`、`shared/siteProviders`、`shared/types`

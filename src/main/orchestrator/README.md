@@ -7,8 +7,8 @@
 
 ## 对外接口
 - `OrchestratorEngine`：处理用户高层目标、管理工具循环、流式事件推送与取消运行
-- `OpenAICompatibleClient`：测试连接与执行流式/非流式模型推理
-- `MuseTaskDispatcherPort`：任务派发器抽象接口
+- `OpenAiCompatClient`：测试连接与执行流式/非流式模型推理
+- `MuseDispatcherPort`：任务派发器抽象接口
 
 ## 依赖
 - `security/visibilityGuard`、`https-proxy-agent`、`socks-proxy-agent`
