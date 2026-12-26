@@ -280,7 +280,14 @@ export function MuseIsleLogo({ size = 28, className, title = 'MuseIsle' }: MuseI
           <stop offset="56%" stopColor="#F7F8FA" />
           <stop offset="100%" stopColor="#E7ECF2" />
         </linearGradient>
-        <linearGradient id={rimId} x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+        <linearGradient
+          id={rimId}
+          x1="256"
+          y1="24"
+          x2="256"
+          y2="488"
+          gradientUnits="userSpaceOnUse"
+        >
           <stop offset="0%" stopColor="#FFFFFF" />
           <stop offset="100%" stopColor="#CDD5E0" />
         </linearGradient>
@@ -296,12 +303,26 @@ export function MuseIsleLogo({ size = 28, className, title = 'MuseIsle' }: MuseI
           <stop offset="58%" stopColor="#32ADE6" stopOpacity="0.13" />
           <stop offset="100%" stopColor="#32ADE6" stopOpacity="0" />
         </radialGradient>
-        <linearGradient id={isleTopId} x1="108" y1="292" x2="404" y2="392" gradientUnits="userSpaceOnUse">
+        <linearGradient
+          id={isleTopId}
+          x1="108"
+          y1="292"
+          x2="404"
+          y2="392"
+          gradientUnits="userSpaceOnUse"
+        >
           <stop offset="0%" stopColor="#64D2FF" />
           <stop offset="50%" stopColor="#007AFF" />
           <stop offset="100%" stopColor="#0055CC" />
         </linearGradient>
-        <linearGradient id={isleGlassId} x1="256" y1="284" x2="256" y2="386" gradientUnits="userSpaceOnUse">
+        <linearGradient
+          id={isleGlassId}
+          x1="256"
+          y1="284"
+          x2="256"
+          y2="386"
+          gradientUnits="userSpaceOnUse"
+        >
           <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.62" />
           <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.06" />
         </linearGradient>
@@ -318,7 +339,14 @@ export function MuseIsleLogo({ size = 28, className, title = 'MuseIsle' }: MuseI
           <stop offset="76%" stopColor="#D1BBA7" />
           <stop offset="100%" stopColor="#B99F8A" />
         </radialGradient>
-        <linearGradient id={bounceId} x1="256" y1="286" x2="256" y2="344" gradientUnits="userSpaceOnUse">
+        <linearGradient
+          id={bounceId}
+          x1="256"
+          y1="286"
+          x2="256"
+          y2="344"
+          gradientUnits="userSpaceOnUse"
+        >
           <stop offset="0%" stopColor="#64D2FF" stopOpacity="0" />
           <stop offset="100%" stopColor="#7AD7FF" stopOpacity="0.24" />
         </linearGradient>
@@ -334,7 +362,14 @@ export function MuseIsleLogo({ size = 28, className, title = 'MuseIsle' }: MuseI
           <stop offset="68%" stopColor="#FCEFE4" />
           <stop offset="100%" stopColor="#EED8C6" />
         </radialGradient>
-        <linearGradient id={faceRimId} x1="256" y1="158" x2="256" y2="236" gradientUnits="userSpaceOnUse">
+        <linearGradient
+          id={faceRimId}
+          x1="256"
+          y1="158"
+          x2="256"
+          y2="236"
+          gradientUnits="userSpaceOnUse"
+        >
           <stop offset="0%" stopColor="#A68B74" stopOpacity="0.58" />
           <stop offset="48%" stopColor="#C8AF99" stopOpacity="0.22" />
           <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.65" />
@@ -345,7 +380,15 @@ export function MuseIsleLogo({ size = 28, className, title = 'MuseIsle' }: MuseI
       </defs>
 
       <rect x="24" y="24" width="464" height="464" rx="108" fill={`url(#${bgId})`} />
-      <rect x="26" y="26" width="460" height="460" rx="106" stroke={`url(#${rimId})`} strokeWidth="4" />
+      <rect
+        x="26"
+        y="26"
+        width="460"
+        height="460"
+        rx="106"
+        stroke={`url(#${rimId})`}
+        strokeWidth="4"
+      />
 
       <ellipse cx="256" cy="370" rx="172" ry="78" fill={`url(#${poolId})`} />
 
@@ -354,7 +397,15 @@ export function MuseIsleLogo({ size = 28, className, title = 'MuseIsle' }: MuseI
         fill={`url(#${isleTopId})`}
       />
       <ellipse cx="256" cy="336" rx="148" ry="50" fill={`url(#${isleGlassId})`} />
-      <ellipse cx="256" cy="336" rx="147" ry="49" stroke="#FFFFFF" strokeOpacity="0.58" strokeWidth="3" />
+      <ellipse
+        cx="256"
+        cy="336"
+        rx="147"
+        ry="49"
+        stroke="#FFFFFF"
+        strokeOpacity="0.58"
+        strokeWidth="3"
+      />
       <ellipse
         cx="256"
         cy="336"
@@ -507,7 +558,10 @@ export function MuseAvatar({
 
   return (
     <span
-      className={cn('relative inline-flex shrink-0 select-none items-center justify-center', className)}
+      className={cn(
+        'relative inline-flex shrink-0 select-none items-center justify-center',
+        className
+      )}
       style={{ width: size, height: size }}
       title={statusTitle || name}
     >
@@ -529,7 +583,14 @@ export function MuseAvatar({
               className="block size-full"
             >
               <defs>
-                <linearGradient id={providerGradId} x1="12" y1="8" x2="88" y2="92" gradientUnits="userSpaceOnUse">
+                <linearGradient
+                  id={providerGradId}
+                  x1="12"
+                  y1="8"
+                  x2="88"
+                  y2="92"
+                  gradientUnits="userSpaceOnUse"
+                >
                   <stop offset="0%" stopColor={harkPalette.bgFrom} />
                   <stop offset="100%" stopColor={harkPalette.bgTo} />
                 </linearGradient>
@@ -549,7 +610,14 @@ export function MuseAvatar({
               className="block size-full"
             >
               <defs>
-                <linearGradient id={providerGradId} x1="12" y1="10" x2="88" y2="90" gradientUnits="userSpaceOnUse">
+                <linearGradient
+                  id={providerGradId}
+                  x1="12"
+                  y1="10"
+                  x2="88"
+                  y2="90"
+                  gradientUnits="userSpaceOnUse"
+                >
                   <stop offset="0%" stopColor={momoPalette.bgFrom} />
                   <stop offset="100%" stopColor={momoPalette.bgTo} />
                 </linearGradient>
@@ -585,10 +653,7 @@ export function MuseAvatar({
               <g clipPath={`url(#${bgClipId})`}>
                 <rect width="100" height="100" fill={plushBg} />
                 {/* Plushie shoulders */}
-                <path
-                  d="M18 104 C18 68 28 53 50 53 C72 53 82 68 82 104 Z"
-                  fill={plushBody}
-                />
+                <path d="M18 104 C18 68 28 53 50 53 C72 53 82 68 82 104 Z" fill={plushBody} />
                 {/* Hooded head */}
                 <rect
                   x="24"

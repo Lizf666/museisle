@@ -220,7 +220,9 @@ describe('coherent macOS & Windows device profile library', () => {
       regenerateDeviceFingerprint: 'macos'
     })
     expect(rerolledMac.fingerprint.deviceOs).toBe('macos')
-    expect(rerolledMac.fingerprint.devicePresetId).not.toBe(switchedToMac.fingerprint.devicePresetId)
+    expect(rerolledMac.fingerprint.devicePresetId).not.toBe(
+      switchedToMac.fingerprint.devicePresetId
+    )
     expect(rerolledMac.fingerprint.profileSeed).not.toBe(switchedToMac.fingerprint.profileSeed)
   })
 })
@@ -346,12 +348,20 @@ describe('hardened CDP fingerprint init script execution', () => {
   }
 
   it('overrides navigator, screen, WebGL1/2, transparent-corner Canvas toDataURL/toBlob, AudioBuffer, and masks toString as [native code]', () => {
-    const macFpA = createDeterministicFingerprint('realm-mac-a', { regionCode: 'JP' }, {
-      deviceOs: 'macos'
-    })
-    const macFpB = createDeterministicFingerprint('realm-mac-b', { regionCode: 'JP' }, {
-      deviceOs: 'macos'
-    })
+    const macFpA = createDeterministicFingerprint(
+      'realm-mac-a',
+      { regionCode: 'JP' },
+      {
+        deviceOs: 'macos'
+      }
+    )
+    const macFpB = createDeterministicFingerprint(
+      'realm-mac-b',
+      { regionCode: 'JP' },
+      {
+        deviceOs: 'macos'
+      }
+    )
 
     const realmA = runScriptInMockRealm(macFpA)
     const realmB = runScriptInMockRealm(macFpB)
@@ -454,9 +464,13 @@ describe('hardened CDP fingerprint init script execution', () => {
   })
 
   it('sends matching macOS Client Hints headers (including selective non-Google high-entropy requests) and CDP MacIntel platform override', async () => {
-    const macFp = createDeterministicFingerprint('cdp-mac-hints', { regionCode: 'JP' }, {
-      deviceOs: 'macos'
-    })
+    const macFp = createDeterministicFingerprint(
+      'cdp-mac-hints',
+      { regionCode: 'JP' },
+      {
+        deviceOs: 'macos'
+      }
+    )
     const commands: Array<{ method: string; params?: Record<string, unknown> }> = []
     let attached = false
     const dbg: CdpDebuggerLike = {
@@ -499,12 +513,9 @@ describe('hardened CDP fingerprint init script execution', () => {
     )
 
     let googleHeaders: Record<string, string> = {}
-    handler!(
-      { url: 'https://accounts.google.com/signin', requestHeaders: {} },
-      (out) => {
-        googleHeaders = out.requestHeaders ?? {}
-      }
-    )
+    handler!({ url: 'https://accounts.google.com/signin', requestHeaders: {} }, (out) => {
+      googleHeaders = out.requestHeaders ?? {}
+    })
     expect(googleHeaders['Sec-CH-UA-Platform']).toBe('"macOS"')
     expect(googleHeaders['Sec-CH-UA-Arch']).toBe('"arm"')
     expect(googleHeaders['Sec-CH-UA-Platform-Version']).toBe(
@@ -599,9 +610,13 @@ describe('hardened CDP fingerprint init script execution', () => {
     ).toBe(false)
 
     // Wire via installSessionHeaderGuard and verify onBeforeRequest + Device-Memory headers.
-    const win4GbFp = createDeterministicFingerprint('win-4gb-mem', { regionCode: 'US' }, {
-      deviceOs: 'windows'
-    })
+    const win4GbFp = createDeterministicFingerprint(
+      'win-4gb-mem',
+      { regionCode: 'US' },
+      {
+        deviceOs: 'windows'
+      }
+    )
     win4GbFp.deviceMemory = 4
 
     let beforeReqHandler:
@@ -672,26 +687,35 @@ describe('hardened CDP fingerprint init script execution', () => {
 
     // Must NOT inject Device-Memory headers unsolicited when site did not request them.
     let noMemHeaders: Record<string, string> = {}
-    beforeSendHandler!(
-      { url: 'https://muse.ai/app', requestHeaders: {} },
-      (out) => {
-        noMemHeaders = out.requestHeaders ?? {}
-      }
-    )
+    beforeSendHandler!({ url: 'https://muse.ai/app', requestHeaders: {} }, (out) => {
+      noMemHeaders = out.requestHeaders ?? {}
+    })
     expect(noMemHeaders['Sec-CH-Device-Memory']).toBeUndefined()
     expect(noMemHeaders['Device-Memory']).toBeUndefined()
   })
 
   it('derives coherent WebGPU profiles and hardens Battery, MediaDevices, WebGPU, AnalyserNode, and blob: Worker prelude', async () => {
-    const macFpA = createDeterministicFingerprint('hardening-mac-a', { regionCode: 'JP' }, {
-      deviceOs: 'macos'
-    })
-    const macFpB = createDeterministicFingerprint('hardening-mac-b', { regionCode: 'JP' }, {
-      deviceOs: 'macos'
-    })
-    const winFp = createDeterministicFingerprint('hardening-win-a', { regionCode: 'US' }, {
-      deviceOs: 'windows'
-    })
+    const macFpA = createDeterministicFingerprint(
+      'hardening-mac-a',
+      { regionCode: 'JP' },
+      {
+        deviceOs: 'macos'
+      }
+    )
+    const macFpB = createDeterministicFingerprint(
+      'hardening-mac-b',
+      { regionCode: 'JP' },
+      {
+        deviceOs: 'macos'
+      }
+    )
+    const winFp = createDeterministicFingerprint(
+      'hardening-win-a',
+      { regionCode: 'US' },
+      {
+        deviceOs: 'windows'
+      }
+    )
 
     expect(resolveEffectiveWebgpuInfo(macFpA)).toEqual({
       vendor: 'apple',
@@ -729,7 +753,12 @@ describe('hardened CDP fingerprint init script execution', () => {
         enumerateDevices() {
           if (opts?.grantMediaPerm) {
             return Promise.resolve([
-              { deviceId: 'host-obs-1', kind: 'videoinput', label: 'OBS Virtual Camera', groupId: 'g1' },
+              {
+                deviceId: 'host-obs-1',
+                kind: 'videoinput',
+                label: 'OBS Virtual Camera',
+                groupId: 'g1'
+              },
               { deviceId: 'host-bh-1', kind: 'audioinput', label: 'BlackHole 2ch', groupId: 'g2' }
             ])
           }
@@ -788,9 +817,7 @@ describe('hardened CDP fingerprint init script execution', () => {
           this.type = init?.type ?? ''
         }
         toText(): string {
-          return this.parts
-            .map((p) => (p instanceof MockBlob ? p.toText() : String(p)))
-            .join('')
+          return this.parts.map((p) => (p instanceof MockBlob ? p.toText() : String(p))).join('')
         }
       }
       let blobCounter = 0
@@ -874,7 +901,9 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(preDevices).toHaveLength(3)
     expect(preDevices.map((d) => d.kind)).toEqual(['audioinput', 'videoinput', 'audiooutput'])
     expect(preDevices.every((d) => d instanceof macRealmA.MockMediaDeviceInfo)).toBe(true)
-    expect(preDevices.every((d) => d.deviceId === '' && d.label === '' && d.groupId === '')).toBe(true)
+    expect(preDevices.every((d) => d.deviceId === '' && d.label === '' && d.groupId === '')).toBe(
+      true
+    )
     expect(preDevices.every((d) => Object.keys(d).length === 0)).toBe(true)
     expect(preDevices.every((d) => Object.getOwnPropertyNames(d).length === 0)).toBe(true)
     expect(
@@ -987,9 +1016,13 @@ describe('hardened CDP fingerprint init script execution', () => {
   })
 
   it('propagates CDP overrides & worker prelude via Target.setAutoAttach without Runtime.enable, enforces default-deny permissions, and guards external popups', async () => {
-    const macFp = createDeterministicFingerprint('cdp-worker-mac', { regionCode: 'JP' }, {
-      deviceOs: 'macos'
-    })
+    const macFp = createDeterministicFingerprint(
+      'cdp-worker-mac',
+      { regionCode: 'JP' },
+      {
+        deviceOs: 'macos'
+      }
+    )
     const commands: Array<{
       method: string
       params?: Record<string, unknown>
@@ -1126,7 +1159,13 @@ describe('hardened CDP fingerprint init script execution', () => {
     await new Promise((r) => setTimeout(r, 20))
 
     const oopifCmds = commands.filter((c) => c.sessionId === 'oopif-sess-1')
-    expect(oopifCmds.some((c) => c.method === 'Emulation.setTimezoneOverride' && c.params?.timezoneId === 'America/New_York')).toBe(true)
+    expect(
+      oopifCmds.some(
+        (c) =>
+          c.method === 'Emulation.setTimezoneOverride' &&
+          c.params?.timezoneId === 'America/New_York'
+      )
+    ).toBe(true)
     expect(oopifCmds.some((c) => c.method === 'Page.addScriptToEvaluateOnNewDocument')).toBe(true)
     expect(oopifCmds.some((c) => c.method === 'Target.setAutoAttach')).toBe(true)
     expect(oopifCmds.some((c) => c.method === 'Runtime.runIfWaitingForDebugger')).toBe(true)
@@ -1147,9 +1186,11 @@ describe('hardened CDP fingerprint init script execution', () => {
 
     // Default-deny session permissions: geolocation, media, clipboard-read, notifications, etc. MUST be denied.
     let checkHandler: ((wc: unknown, perm: string, origin: string) => boolean) | null = null
-    let reqHandler: ((wc: unknown, perm: string, cb: (allow: boolean) => void) => void) | null = null
+    let reqHandler: ((wc: unknown, perm: string, cb: (allow: boolean) => void) => void) | null =
+      null
     let devHandler: ((details: unknown) => boolean) | null = null
-    let displayHandler: ((req: unknown, cb: (streams: Record<string, never>) => void) => void) | null = null
+    let displayHandler:
+      ((req: unknown, cb: (streams: Record<string, never>) => void) => void) | null = null
     installSessionPermissionGuard({
       setPermissionCheckHandler: (h) => {
         checkHandler = h
@@ -1276,7 +1317,10 @@ describe('hardened CDP fingerprint init script execution', () => {
           attach: () => undefined,
           detach: () => undefined,
           sendCommand: async (method: string, params?: Record<string, unknown>) => {
-            if (method === 'Emulation.setTimezoneOverride' && typeof params?.timezoneId === 'string') {
+            if (
+              method === 'Emulation.setTimezoneOverride' &&
+              typeof params?.timezoneId === 'string'
+            ) {
               popupCdpTimezones.push(params.timezoneId)
             }
             return {}
@@ -1308,15 +1352,27 @@ describe('hardened CDP fingerprint init script execution', () => {
   })
 
   it('leaves zero global symbols, aligns Chromium 156 GREASE & legacy Chrome UA migration, clamps window geometry, perturbs OffscreenCanvas 2D, and filters cross-OS SpeechSynthesis voices', async () => {
-    const macFp = createDeterministicFingerprint('audit-fix-mac', { regionCode: 'JP' }, {
-      deviceOs: 'macos'
-    })
-    const macFpOther = createDeterministicFingerprint('audit-fix-mac-other', { regionCode: 'JP' }, {
-      deviceOs: 'macos'
-    })
-    const winFp = createDeterministicFingerprint('audit-fix-win', { regionCode: 'US' }, {
-      deviceOs: 'windows'
-    })
+    const macFp = createDeterministicFingerprint(
+      'audit-fix-mac',
+      { regionCode: 'JP' },
+      {
+        deviceOs: 'macos'
+      }
+    )
+    const macFpOther = createDeterministicFingerprint(
+      'audit-fix-mac-other',
+      { regionCode: 'JP' },
+      {
+        deviceOs: 'macos'
+      }
+    )
+    const winFp = createDeterministicFingerprint(
+      'audit-fix-win',
+      { regionCode: 'US' },
+      {
+        deviceOs: 'windows'
+      }
+    )
 
     // 1. Zero global symbols and zero "museisle" marker string in both init script & worker prelude.
     const initScript = buildFingerprintInitScript(macFp)
@@ -1358,7 +1414,10 @@ describe('hardened CDP fingerprint init script execution', () => {
     expect(synced.changed).toBe(true)
     expect(synced.fingerprint.userAgent).toContain('Chrome/156.0.8078.')
     expect(synced.fingerprint.userAgent).toContain('Windows NT 10.0; Win64; x64')
-    expect(synced.fingerprint.userAgentMetadata.brands[0]).toEqual({ brand: 'Not:A-Brand', version: '8' })
+    expect(synced.fingerprint.userAgentMetadata.brands[0]).toEqual({
+      brand: 'Not:A-Brand',
+      version: '8'
+    })
     expect(synced.fingerprint.userAgentMetadata.fullVersionList?.[0]).toEqual({
       brand: 'Not:A-Brand',
       version: '8.0.0.0'
@@ -1457,7 +1516,11 @@ describe('hardened CDP fingerprint init script execution', () => {
           return [
             { name: 'Samantha', voiceURI: 'com.apple.voice.compact.en-US.Samantha', lang: 'en-US' },
             { name: 'Tingting', voiceURI: 'com.apple.voice.compact.zh-CN.Tingting', lang: 'zh-CN' },
-            { name: 'Microsoft Zira - English (United States)', voiceURI: 'Microsoft Zira', lang: 'en-US' },
+            {
+              name: 'Microsoft Zira - English (United States)',
+              voiceURI: 'Microsoft Zira',
+              lang: 'en-US'
+            },
             { name: 'Google US English', voiceURI: 'Google US English', lang: 'en-US' }
           ]
         }
@@ -1477,12 +1540,22 @@ describe('hardened CDP fingerprint init script execution', () => {
         innerWidth: { get: () => 1200, configurable: true, enumerable: true },
         innerHeight: { get: () => 800, configurable: true, enumerable: true },
         outerWidth: { get: () => 1800, set: () => undefined, configurable: true, enumerable: true },
-        outerHeight: { get: () => 1200, set: () => undefined, configurable: true, enumerable: true },
+        outerHeight: {
+          get: () => 1200,
+          set: () => undefined,
+          configurable: true,
+          enumerable: true
+        },
         screenX: { get: () => 900, set: () => undefined, configurable: true, enumerable: true },
         screenLeft: { get: () => 900, set: () => undefined, configurable: true, enumerable: true },
         screenY: { get: () => 500, set: () => undefined, configurable: true, enumerable: true },
         screenTop: { get: () => 500, set: () => undefined, configurable: true, enumerable: true },
-        devicePixelRatio: { get: () => 1, set: () => undefined, configurable: true, enumerable: true }
+        devicePixelRatio: {
+          get: () => 1,
+          set: () => undefined,
+          configurable: true,
+          enumerable: true
+        }
       })
       sandbox.window = sandbox
       sandbox.globalThis = sandbox
@@ -1533,7 +1606,9 @@ describe('hardened CDP fingerprint init script execution', () => {
     const blobOffA = await offA.convertToBlob()
     const blobOffB = await offB.convertToBlob()
     expect(Buffer.from(blobOffA.bytes).equals(Buffer.from(blobOffB.bytes))).toBe(false)
-    expect(macRealm.evalInRealm('OffscreenCanvasRenderingContext2D.prototype.getImageData.length')).toBe(4)
+    expect(
+      macRealm.evalInRealm('OffscreenCanvasRenderingContext2D.prototype.getImageData.length')
+    ).toBe(4)
     expect(macRealm.evalInRealm('OffscreenCanvas.prototype.convertToBlob.length')).toBe(0)
 
     // 50 repeated OffscreenCanvas read/write cycles must never drift by more than 1.
@@ -1571,11 +1646,18 @@ describe('hardened CDP fingerprint init script execution', () => {
     // High-bit 32-bit unsigned noiseSeed (>= 0x80000000) must still perturb RGB channels (not negative alpha index!).
     const highBitFp = { ...macFp, noiseSeed: 0xfffffffd }
     const highBitRealm = runAuditRealm(highBitFp)
-    const highBitPixels = highBitRealm.makeOffscreen().getContext('2d')!.getImageData(0, 0, 32, 32).data
+    const highBitPixels = highBitRealm
+      .makeOffscreen()
+      .getContext('2d')!
+      .getImageData(0, 0, 32, 32).data
     let highBitRgbDiffs = 0
     for (let i = 0; i < highBitPixels.length; i += 4) {
       if (highBitPixels[i + 3] === 255) {
-        if (highBitPixels[i] !== 100 || highBitPixels[i + 1] !== 140 || highBitPixels[i + 2] !== 180) {
+        if (
+          highBitPixels[i] !== 100 ||
+          highBitPixels[i + 1] !== 140 ||
+          highBitPixels[i + 2] !== 180
+        ) {
           highBitRgbDiffs += 1
         }
       }
@@ -1620,7 +1702,9 @@ describe('hardened CDP fingerprint init script execution', () => {
       {},
       {
         get() {
-          throw new Error('SecurityError: Blocked a frame with origin from accessing a cross-origin frame.')
+          throw new Error(
+            'SecurityError: Blocked a frame with origin from accessing a cross-origin frame.'
+          )
         }
       }
     )

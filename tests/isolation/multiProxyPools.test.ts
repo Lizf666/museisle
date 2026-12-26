@@ -136,10 +136,26 @@ describe('AppStore multi-proxy-pool CRUD, per-pool dedup, move & scoped auto-ass
 
     // Same endpoint in two different pools is allowed; duplicate within the same pool is skipped.
     const res1 = await store.addProxySlots([
-      { poolId: poolA.id, creds: { scheme: 'socks5h', host: '203.0.113.1', port: 1080 }, label: 'A-1' },
-      { poolId: poolA.id, creds: { scheme: 'socks5h', host: '203.0.113.1', port: 1080 }, label: 'A-dup' },
-      { poolId: poolB.id, creds: { scheme: 'socks5h', host: '203.0.113.1', port: 1080 }, label: 'B-1' },
-      { poolId: poolB.id, creds: { scheme: 'socks5h', host: '203.0.113.2', port: 1080 }, label: 'B-2' }
+      {
+        poolId: poolA.id,
+        creds: { scheme: 'socks5h', host: '203.0.113.1', port: 1080 },
+        label: 'A-1'
+      },
+      {
+        poolId: poolA.id,
+        creds: { scheme: 'socks5h', host: '203.0.113.1', port: 1080 },
+        label: 'A-dup'
+      },
+      {
+        poolId: poolB.id,
+        creds: { scheme: 'socks5h', host: '203.0.113.1', port: 1080 },
+        label: 'B-1'
+      },
+      {
+        poolId: poolB.id,
+        creds: { scheme: 'socks5h', host: '203.0.113.2', port: 1080 },
+        label: 'B-2'
+      }
     ])
     expect(res1.added).toHaveLength(3)
     const slotA1 = res1.added[0]!
@@ -319,7 +335,13 @@ describe('ElectronIsolatedRuntime pool binding & optional non-CN auto-failover',
     bindByPoolOnly?: boolean
     egressByHost: Record<
       string,
-      { ok: boolean; cnLeakStatus?: 'clean' | 'cn_leaked'; igCountryCode?: string; country?: string; error?: string }
+      {
+        ok: boolean
+        cnLeakStatus?: 'clean' | 'cn_leaked'
+        igCountryCode?: string
+        country?: string
+        error?: string
+      }
     >
   }) {
     const dir = makeTempDir('museisle-failover-test-')
@@ -339,12 +361,28 @@ describe('ElectronIsolatedRuntime pool binding & optional non-CN auto-failover',
     const otherPool = await store.createProxyPool({ name: '其他池', autoFailover: true })
 
     const { added } = await store.addProxySlots([
-      { poolId: targetPool.id, creds: { scheme: 'http', host: '198.51.100.1', port: 8080 }, label: 'Node-1' },
-      { poolId: targetPool.id, creds: { scheme: 'http', host: '198.51.100.2', port: 8080 }, label: 'Node-2' },
-      { poolId: targetPool.id, creds: { scheme: 'http', host: '198.51.100.3', port: 8080 }, label: 'Node-3' },
-      { poolId: otherPool.id, creds: { scheme: 'http', host: '198.51.100.9', port: 8080 }, label: 'Other-Clean' }
+      {
+        poolId: targetPool.id,
+        creds: { scheme: 'http', host: '198.51.100.1', port: 8080 },
+        label: 'Node-1'
+      },
+      {
+        poolId: targetPool.id,
+        creds: { scheme: 'http', host: '198.51.100.2', port: 8080 },
+        label: 'Node-2'
+      },
+      {
+        poolId: targetPool.id,
+        creds: { scheme: 'http', host: '198.51.100.3', port: 8080 },
+        label: 'Node-3'
+      },
+      {
+        poolId: otherPool.id,
+        creds: { scheme: 'http', host: '198.51.100.9', port: 8080 },
+        label: 'Other-Clean'
+      }
     ])
-    const [slot1, slot2, slot3] = added as [typeof added[0], typeof added[0], typeof added[0]]
+    const [slot1, slot2, slot3] = added as [(typeof added)[0], (typeof added)[0], (typeof added)[0]]
 
     const account = await store.createAccount({
       name: 'FailoverMuse',
@@ -410,7 +448,18 @@ describe('ElectronIsolatedRuntime pool binding & optional non-CN auto-failover',
       onIsolationAlert: (alert) => alerts.push(alert)
     })
 
-    return { store, runtime, account, targetPool, slot1, slot2, slot3, alerts, probedHosts, mockElectron }
+    return {
+      store,
+      runtime,
+      account,
+      targetPool,
+      slot1,
+      slot2,
+      slot3,
+      alerts,
+      probedHosts,
+      mockElectron
+    }
   }
 
   it('stays strictly Fail-Closed without switching slots when autoFailover is OFF (default)', async () => {
@@ -532,9 +581,15 @@ describe('ElectronIsolatedRuntime pool binding & optional non-CN auto-failover',
         secretRef: 'proxy.core2'
       }
     ])
-    await secretStore.setSecret('proxy.core1', JSON.stringify({ coreNode: { name: 'c1', type: 'vless', server: '203.0.113.80', port: 443 } }))
-    await secretStore.setSecret('proxy.core2', JSON.stringify({ coreNode: { name: 'c2', type: 'vless', server: '203.0.113.81', port: 443 } }))
-    const [slot1, slot2] = added as [typeof added[0], typeof added[0]]
+    await secretStore.setSecret(
+      'proxy.core1',
+      JSON.stringify({ coreNode: { name: 'c1', type: 'vless', server: '203.0.113.80', port: 443 } })
+    )
+    await secretStore.setSecret(
+      'proxy.core2',
+      JSON.stringify({ coreNode: { name: 'c2', type: 'vless', server: '203.0.113.81', port: 443 } })
+    )
+    const [slot1, slot2] = added as [(typeof added)[0], (typeof added)[0]]
 
     const acc = await store.createAccount({ name: 'CoreMuse', proxySlotId: slot1.id })
 

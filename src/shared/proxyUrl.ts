@@ -98,7 +98,9 @@ export function requireValidProxyUrl(raw: string | undefined | null): string | u
   if (!(raw ?? '').trim()) return undefined
   const url = normalizeProxyUrl(raw)
   if (!url) {
-    throw new Error('Invalid proxy URL: expected http://, https://, socks5://, or socks5h:// with host:port')
+    throw new Error(
+      'Invalid proxy URL: expected http://, https://, socks5://, or socks5h:// with host:port'
+    )
   }
   return url
 }
@@ -272,7 +274,9 @@ export function buildProxyUrl(creds: ProxyCredentials): string {
 }
 
 /** Build a canonical deduplication identity for a proxy endpoint (excluding password). */
-export function proxyEndpointIdentity(creds: Pick<ProxyCredentials, 'scheme' | 'host' | 'port' | 'username'>): string {
+export function proxyEndpointIdentity(
+  creds: Pick<ProxyCredentials, 'scheme' | 'host' | 'port' | 'username'>
+): string {
   const host = unbracketProxyHost(creds.host.trim().toLowerCase())
   return JSON.stringify([creds.scheme, host, creds.port, creds.username?.trim() ?? ''])
 }

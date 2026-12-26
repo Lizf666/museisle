@@ -146,7 +146,9 @@ export function isCoreProtocol(protocol: string): protocol is CoreProxyProtocol 
 }
 
 export function isStandardScheme(protocol: string): protocol is ProxyScheme {
-  return protocol === 'http' || protocol === 'https' || protocol === 'socks5' || protocol === 'socks5h'
+  return (
+    protocol === 'http' || protocol === 'https' || protocol === 'socks5' || protocol === 'socks5h'
+  )
 }
 
 function shortSha256(val: unknown): string {
@@ -196,14 +198,18 @@ export function computeCoreNodeFingerprint(
     protocol: protocol.toLowerCase(),
     host: canonicalHost,
     port,
-    ports: typeof node.ports === 'string' || typeof node.ports === 'number' ? String(node.ports) : '',
+    ports:
+      typeof node.ports === 'string' || typeof node.ports === 'number' ? String(node.ports) : '',
     uuid: typeof node.uuid === 'string' ? node.uuid : '',
     username: typeof node.username === 'string' ? node.username : '',
     passwordHash: shortSha256(node.password),
     privateKeyHash: shortSha256(node['private-key'] ?? node.key),
     publicKey: typeof node['public-key'] === 'string' ? node['public-key'] : '',
     wgIp: typeof node.ip === 'string' ? node.ip : '',
-    alterId: typeof node.alterId === 'number' || typeof node.alterId === 'string' ? String(node.alterId) : '',
+    alterId:
+      typeof node.alterId === 'number' || typeof node.alterId === 'string'
+        ? String(node.alterId)
+        : '',
     network: typeof node.network === 'string' ? node.network : '',
     proto: typeof node.proto === 'string' ? node.proto : '',
     flow: typeof node.flow === 'string' ? node.flow : '',
@@ -331,9 +337,7 @@ function normalizeClashHopObject(
     return { error: `前置节点 "${fallbackName}" 缺少有效的 server 或 port` }
   }
   const name =
-    typeof rawObj.name === 'string' && rawObj.name.trim()
-      ? rawObj.name.trim()
-      : fallbackName
+    typeof rawObj.name === 'string' && rawObj.name.trim() ? rawObj.name.trim() : fallbackName
   const hopNode: Record<string, unknown> = {
     ...rawObj,
     name,
@@ -444,7 +448,9 @@ function parseClashProxyObject(
   const server = typeof rawObj.server === 'string' ? rawObj.server.trim() : ''
   const port = toPortNumber(rawObj.port ?? rawObj.ports)
   if (!server || !port) {
-    warnings.push(`节点 "${String(rawObj.name ?? `#${index + 1}`)}" 缺少有效的 server 或 port，已跳过`)
+    warnings.push(
+      `节点 "${String(rawObj.name ?? `#${index + 1}`)}" 缺少有效的 server 或 port，已跳过`
+    )
     return null
   }
 
@@ -456,16 +462,19 @@ function parseClashProxyObject(
   // Plain standard HTTP/HTTPS/SOCKS5 without Mihomo-specific extensions can run directly via standard bridge.
   const hasAdvancedClashOpts = Boolean(
     rawObj['dialer-proxy'] ||
-      rawObj['skip-cert-verify'] ||
-      rawObj.fingerprint ||
-      rawObj.sni ||
-      rawObj['client-fingerprint'] ||
-      rawObj.headers ||
-      rawObj.smux
+    rawObj['skip-cert-verify'] ||
+    rawObj.fingerprint ||
+    rawObj.sni ||
+    rawObj['client-fingerprint'] ||
+    rawObj.headers ||
+    rawObj.smux
   )
 
   if (
-    (normalizedType === 'http' || normalizedType === 'https' || normalizedType === 'socks5' || normalizedType === 'socks5h') &&
+    (normalizedType === 'http' ||
+      normalizedType === 'https' ||
+      normalizedType === 'socks5' ||
+      normalizedType === 'socks5h') &&
     !hasAdvancedClashOpts
   ) {
     const scheme: ProxyScheme =
@@ -474,8 +483,10 @@ function parseClashProxyObject(
         : normalizedType === 'socks5'
           ? 'socks5h'
           : normalizedType
-    const username = typeof rawObj.username === 'string' && rawObj.username ? rawObj.username : undefined
-    const password = typeof rawObj.password === 'string' && rawObj.password ? rawObj.password : undefined
+    const username =
+      typeof rawObj.username === 'string' && rawObj.username ? rawObj.username : undefined
+    const password =
+      typeof rawObj.password === 'string' && rawObj.password ? rawObj.password : undefined
     const standardCreds: ProxyCredentials = {
       scheme,
       host: unbracketProxyHost(server),
@@ -500,7 +511,12 @@ function parseClashProxyObject(
     const coreNode: Record<string, unknown> = {
       ...rawObj,
       name,
-      type: normalizedType === 'socks5h' ? 'socks5' : normalizedType === 'https' ? 'http' : normalizedType,
+      type:
+        normalizedType === 'socks5h'
+          ? 'socks5'
+          : normalizedType === 'https'
+            ? 'http'
+            : normalizedType,
       server: unbracketProxyHost(server),
       port
     }
@@ -594,7 +610,10 @@ function parseVlessUri(line: string): ParsedProxyNode | null {
   if (fp) coreNode['client-fingerprint'] = fp
   if (allowInsecure !== undefined) coreNode['skip-cert-verify'] = allowInsecure
   if (alpnRaw) {
-    coreNode.alpn = alpnRaw.split(',').map((s) => s.trim()).filter(Boolean)
+    coreNode.alpn = alpnRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
   }
   if (encryption && encryption !== 'none') {
     coreNode.encryption = encryption
@@ -627,7 +646,11 @@ function parseVlessUri(line: string): ParsedProxyNode | null {
     coreNode.network = 'h2'
     const h2Opts: Record<string, unknown> = {}
     if (pathParam) h2Opts.path = safeDecode(pathParam)
-    if (hostHeader) h2Opts.host = hostHeader.split(',').map((s) => s.trim()).filter(Boolean)
+    if (hostHeader)
+      h2Opts.host = hostHeader
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
     if (Object.keys(h2Opts).length > 0) coreNode['h2-opts'] = h2Opts
   } else if (network === 'xhttp' || network === 'splithttp') {
     coreNode.network = 'xhttp'
@@ -690,7 +713,11 @@ function parseHysteria2Uri(line: string): ParsedProxyNode | null {
   const mport = params.get('mport')?.trim()
   if (mport) coreNode.ports = mport
   const alpn = params.get('alpn')?.trim()
-  if (alpn) coreNode.alpn = alpn.split(',').map((s) => s.trim()).filter(Boolean)
+  if (alpn)
+    coreNode.alpn = alpn
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
   const pin = params.get('pinSHA256')?.trim()
   if (pin) coreNode.fingerprint = pin
   const up = params.get('upmbps')?.trim() || params.get('up')?.trim()
@@ -744,9 +771,15 @@ function parseAnyTlsUri(line: string): ParsedProxyNode | null {
   const insecure = parseBoolParam(params.get('insecure') ?? params.get('allowInsecure'))
   if (insecure !== undefined) coreNode['skip-cert-verify'] = insecure
   const alpn = params.get('alpn')?.trim()
-  if (alpn) coreNode.alpn = alpn.split(',').map((s) => s.trim()).filter(Boolean)
+  if (alpn)
+    coreNode.alpn = alpn
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
 
-  const checkInterval = Number(params.get('idle_session_check_interval') ?? params.get('idle-session-check-interval'))
+  const checkInterval = Number(
+    params.get('idle_session_check_interval') ?? params.get('idle-session-check-interval')
+  )
   if (Number.isFinite(checkInterval) && checkInterval > 0) {
     coreNode['idle-session-check-interval'] = Math.round(checkInterval)
   }
@@ -808,7 +841,11 @@ function parseTrojanUri(line: string): ParsedProxyNode | null {
   const insecure = parseBoolParam(params.get('allowInsecure') ?? params.get('insecure'))
   if (insecure !== undefined) coreNode['skip-cert-verify'] = insecure
   const alpn = params.get('alpn')?.trim()
-  if (alpn) coreNode.alpn = alpn.split(',').map((s) => s.trim()).filter(Boolean)
+  if (alpn)
+    coreNode.alpn = alpn
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
 
   if (network === 'ws') {
     coreNode.network = 'ws'
@@ -861,7 +898,8 @@ function parseVmessUri(line: string): ParsedProxyNode | null {
   if (!server || !port || !uuid) return null
 
   const name = (typeof obj.ps === 'string' && obj.ps.trim()) || `VMess-${server}:${port}`
-  const network = typeof obj.net === 'string' && obj.net.trim() ? obj.net.trim().toLowerCase() : 'tcp'
+  const network =
+    typeof obj.net === 'string' && obj.net.trim() ? obj.net.trim().toLowerCase() : 'tcp'
   const tlsEnabled = typeof obj.tls === 'string' && obj.tls.toLowerCase() === 'tls'
   const coreNode: Record<string, unknown> = {
     name,
@@ -877,7 +915,10 @@ function parseVmessUri(line: string): ParsedProxyNode | null {
   if (typeof obj.sni === 'string' && obj.sni.trim()) coreNode.servername = obj.sni.trim()
   if (typeof obj.fp === 'string' && obj.fp.trim()) coreNode['client-fingerprint'] = obj.fp.trim()
   if (typeof obj.alpn === 'string' && obj.alpn.trim()) {
-    coreNode.alpn = obj.alpn.split(',').map((s) => s.trim()).filter(Boolean)
+    coreNode.alpn = obj.alpn
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
   }
   if (network === 'ws') {
     coreNode.network = 'ws'
@@ -895,7 +936,10 @@ function parseVmessUri(line: string): ParsedProxyNode | null {
     const h2Opts: Record<string, unknown> = {}
     if (typeof obj.path === 'string' && obj.path) h2Opts.path = obj.path
     if (typeof obj.host === 'string' && obj.host) {
-      h2Opts.host = obj.host.split(',').map((s) => s.trim()).filter(Boolean)
+      h2Opts.host = obj.host
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
     }
     if (Object.keys(h2Opts).length > 0) coreNode['h2-opts'] = h2Opts
   }
@@ -1050,7 +1094,11 @@ function parseTuicUri(line: string): ParsedProxyNode | null {
   const udpRelay = params.get('udp_relay_mode')?.trim()
   if (udpRelay) coreNode['udp-relay-mode'] = udpRelay
   const alpn = params.get('alpn')?.trim()
-  if (alpn) coreNode.alpn = alpn.split(',').map((s) => s.trim()).filter(Boolean)
+  if (alpn)
+    coreNode.alpn = alpn
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
   const disableSni = parseBoolParam(params.get('disable_sni'))
   if (disableSni !== undefined) coreNode['disable-sni'] = disableSni
   const reduceRtt = parseBoolParam(params.get('reduce_rtt'))
@@ -1183,8 +1231,7 @@ export function parseOvpnContent(content: string, sourceLabel?: string): ParsedP
     password = credLines[1]
   }
 
-  const name =
-    sourceLabel?.replace(/\.ovpn$/i, '').trim() || `OpenVPN-${server}:${port}`
+  const name = sourceLabel?.replace(/\.ovpn$/i, '').trim() || `OpenVPN-${server}:${port}`
 
   const coreNode: Record<string, unknown> = {
     name,
@@ -1196,7 +1243,10 @@ export function parseOvpnContent(content: string, sourceLabel?: string): ParsedP
   }
   if (cipher) coreNode.cipher = cipher
   if (dataCiphersRaw) {
-    coreNode['data-ciphers'] = dataCiphersRaw.split(':').map((s) => s.trim()).filter(Boolean)
+    coreNode['data-ciphers'] = dataCiphersRaw
+      .split(':')
+      .map((s) => s.trim())
+      .filter(Boolean)
   }
   if (dataCiphersFallback) coreNode['data-ciphers-fallback'] = dataCiphersFallback
   if (auth) coreNode.auth = auth
@@ -1364,18 +1414,17 @@ export function parseSubscriptionContent(
       warnings.push('YAML 中未找到有效的 proxies 节点列表')
       return { sourceType: 'yaml', nodes: [], warnings }
     } catch (err) {
-      warnings.push(
-        `YAML 解析失败：${err instanceof Error ? err.message : String(err)}`
-      )
+      warnings.push(`YAML 解析失败：${err instanceof Error ? err.message : String(err)}`)
       return { sourceType: 'yaml', nodes: [], warnings }
     }
   }
 
   // 3. Check if content is a single Base64-encoded subscription blob (common for V2Ray/Clash sub URLs).
   let candidateText = trimmed
-  const hasKnownUriPrefix = /(?:^|\n)\s*(?:vless|vmess|trojan|ss|ssr|hysteria2|hy2|anytls|tuic|https?|socks5h?):\/\//i.test(
-    trimmed
-  )
+  const hasKnownUriPrefix =
+    /(?:^|\n)\s*(?:vless|vmess|trojan|ss|ssr|hysteria2|hy2|anytls|tuic|https?|socks5h?):\/\//i.test(
+      trimmed
+    )
   const tryAdoptDecodedBase64 = (decoded: string | null): ParsedSubscriptionPayload | null => {
     if (!decoded) return null
     if (looksLikeOvpn(decoded) || /(?:^|\n)\s*proxies\s*:/m.test(decoded)) {

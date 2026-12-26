@@ -41,7 +41,10 @@ export interface DialProxyChainResult {
 const CONNECT_TIMEOUT_MS = 20_000
 const MAX_CONNECT_HEADER_BYTES = 16_384
 
-export function buildValidatedProxySpec(rawUrl: string, label = 'upstream proxy'): {
+export function buildValidatedProxySpec(
+  rawUrl: string,
+  label = 'upstream proxy'
+): {
   spec: UpstreamProxySpec
   url: string
 } {
@@ -406,10 +409,15 @@ export async function dialProxyChain(params: {
     const { socket, readyEvent } = openBaseSocket(upstream, tlsOpts)
     onSocketCreated?.(socket)
     try {
-      const extraHead = await withConnectTimeout(socket, timeoutMs, 'Upstream proxy CONNECT', async () => {
-        await waitForSocketReady(socket, readyEvent, 'Upstream proxy')
-        return negotiateHop(socket, upstream, target, 'Upstream proxy')
-      })
+      const extraHead = await withConnectTimeout(
+        socket,
+        timeoutMs,
+        'Upstream proxy CONNECT',
+        async () => {
+          await waitForSocketReady(socket, readyEvent, 'Upstream proxy')
+          return negotiateHop(socket, upstream, target, 'Upstream proxy')
+        }
+      )
       return { socket, extraHead }
     } catch (err) {
       socket.destroy()

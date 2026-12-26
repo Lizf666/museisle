@@ -24,11 +24,7 @@ import type { SessionHeaderGuardTarget, WindowOpenHandlerResult } from './oauthG
 export type RuntimeProviderKind = 'electron-isolated' | 'external-browser'
 
 export interface SessionLike extends SessionHeaderGuardTarget {
-  setProxy(config: {
-    mode?: string
-    proxyRules?: string
-    proxyBypassRules?: string
-  }): Promise<void>
+  setProxy(config: { mode?: string; proxyRules?: string; proxyBypassRules?: string }): Promise<void>
   closeAllConnections(): Promise<void>
   clearStorageData?(options?: Record<string, unknown>): Promise<void>
   clearCache?(): Promise<void>
@@ -54,7 +50,11 @@ export interface WebContentsLike {
   executeJavaScript<T = unknown>(code: string, userGesture?: boolean): Promise<T>
   send(channel: string, ...args: unknown[]): void
   setWindowOpenHandler(
-    handler: (details: { url: string; frameName?: string; disposition?: string }) => WindowOpenHandlerResult
+    handler: (details: {
+      url: string
+      frameName?: string
+      disposition?: string
+    }) => WindowOpenHandlerResult
   ): void
   on(event: string, listener: (...args: unknown[]) => void): void
   removeListener?(event: string, listener: (...args: unknown[]) => void): void

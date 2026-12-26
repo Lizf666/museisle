@@ -109,9 +109,7 @@ export interface SessionHeaderGuardTarget {
   ): void
   setDevicePermissionHandler?(handler: ((details: unknown) => boolean) | null): void
   setDisplayMediaRequestHandler?(
-    handler:
-      | ((request: unknown, callback: (streams: Record<string, never>) => void) => void)
-      | null
+    handler: ((request: unknown, callback: (streams: Record<string, never>) => void) => void) | null
   ): void
 }
 
@@ -122,7 +120,11 @@ export interface WindowOpenHandlerResult {
 
 export interface PopupGuardWebContentsLike extends DebuggerHost {
   setWindowOpenHandler(
-    handler: (details: { url: string; frameName?: string; disposition?: string }) => WindowOpenHandlerResult
+    handler: (details: {
+      url: string
+      frameName?: string
+      disposition?: string
+    }) => WindowOpenHandlerResult
   ): void
   on(event: string, listener: (...args: unknown[]) => void): void
   setUserAgent?(userAgent: string): void
@@ -268,7 +270,9 @@ export function isGoogleAuthUrl(rawUrl: string): boolean {
     if (GOOGLE_AUTH_EXACT_HOSTS.has(host)) return true
     if (host === 'google.com' || host.endsWith('.google.com')) {
       const path = parsed.pathname.toLowerCase()
-      return path.startsWith('/signin') || path.startsWith('/o/oauth') || path.startsWith('/accounts')
+      return (
+        path.startsWith('/signin') || path.startsWith('/o/oauth') || path.startsWith('/accounts')
+      )
     }
     return false
   } catch {
@@ -281,10 +285,7 @@ export function isGoogleAuthUrl(rawUrl: string): boolean {
  * or a common OAuth identity provider that MUST stay confined inside the account's isolated
  * partition, proxy bridge, and fingerprint.
  */
-export function isConfinedPopupUrl(
-  rawUrl: string,
-  provider: AccountProvider = 'muse'
-): boolean {
+export function isConfinedPopupUrl(rawUrl: string, provider: AccountProvider = 'muse'): boolean {
   const trimmed = rawUrl.trim()
   if (!trimmed || trimmed === 'about:blank') return true
 
@@ -381,7 +382,9 @@ const POPUP_WEB_CONTENTS = new WeakSet<object>()
 const inflightMicrophonePrompts = new Map<string, Promise<boolean>>()
 
 function isTrackedPopupWebContents(webContents: unknown): boolean {
-  return Boolean(webContents && typeof webContents === 'object' && POPUP_WEB_CONTENTS.has(webContents))
+  return Boolean(
+    webContents && typeof webContents === 'object' && POPUP_WEB_CONTENTS.has(webContents)
+  )
 }
 
 function isAllowedMainViewWebContents(
@@ -426,7 +429,7 @@ async function promptConfirmMicrophoneAccess(ctx: MicrophonePromptContext): Prom
   try {
     const parentWindow =
       typeof BrowserWindow?.getFocusedWindow === 'function'
-        ? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows?.()?.[0]
+        ? (BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows?.()?.[0])
         : undefined
     const dialogOptions = {
       type: 'question' as const,
@@ -708,7 +711,10 @@ let lastExternalConfirmEndedAt = 0
 async function promptConfirmExternalOpen(url: string): Promise<boolean> {
   // Prevent a hostile page from spamming modal dialogs or chaining silent external launches.
   const now = Date.now()
-  if (externalConfirmDialogInFlight || now - lastExternalConfirmEndedAt < EXTERNAL_OPEN_COOLDOWN_MS) {
+  if (
+    externalConfirmDialogInFlight ||
+    now - lastExternalConfirmEndedAt < EXTERNAL_OPEN_COOLDOWN_MS
+  ) {
     return false
   }
   if (!dialog || typeof dialog.showMessageBox !== 'function') {
@@ -720,7 +726,7 @@ async function promptConfirmExternalOpen(url: string): Promise<boolean> {
     const displayUrl = url.length > 260 ? `${url.slice(0, 257)}...` : url
     const parentWindow =
       typeof BrowserWindow?.getFocusedWindow === 'function'
-        ? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows?.()?.[0]
+        ? (BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows?.()?.[0])
         : undefined
     const dialogOptions = {
       type: 'warning' as const,

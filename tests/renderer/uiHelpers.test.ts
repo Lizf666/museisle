@@ -111,7 +111,13 @@ function makeRuntime(
 describe('partitionAccounts', () => {
   it('separates team and standalone accounts and sorts pinned accounts first', () => {
     const accounts: MuseAccount[] = [
-      makeAccount({ id: 't2', name: 'Muse 写作', visibility: 'team', pinned: false, createdAt: 200 }),
+      makeAccount({
+        id: 't2',
+        name: 'Muse 写作',
+        visibility: 'team',
+        pinned: false,
+        createdAt: 200
+      }),
       makeAccount({
         id: 's2',
         name: 'Muse 私人B',
@@ -119,8 +125,20 @@ describe('partitionAccounts', () => {
         pinned: false,
         createdAt: 300
       }),
-      makeAccount({ id: 't1', name: 'Muse 架构', visibility: 'team', pinned: true, createdAt: 400 }),
-      makeAccount({ id: 't3', name: 'Muse 调研', visibility: 'team', pinned: false, createdAt: 100 }),
+      makeAccount({
+        id: 't1',
+        name: 'Muse 架构',
+        visibility: 'team',
+        pinned: true,
+        createdAt: 400
+      }),
+      makeAccount({
+        id: 't3',
+        name: 'Muse 调研',
+        visibility: 'team',
+        pinned: false,
+        createdAt: 100
+      }),
       makeAccount({
         id: 's1',
         name: 'Muse 私人A',
@@ -230,7 +248,10 @@ describe('countryCodeToFlag & formatProxyBadge', () => {
 
     const quarantinedProxy = makeProxy({ id: 'p2', status: 'quarantined' })
     expect(
-      formatProxyBadge(makeAccount({ id: 'a5', name: 'Muse 5', proxySlotId: 'p2' }), quarantinedProxy)
+      formatProxyBadge(
+        makeAccount({ id: 'a5', name: 'Muse 5', proxySlotId: 'p2' }),
+        quarantinedProxy
+      )
     ).toMatchObject({
       label: '代理已隔离',
       tone: 'error'
@@ -248,26 +269,37 @@ describe('network status text and notices', () => {
     makeRuntime('a1', { liveState, network: { ...makeRuntime('a1').network, ...network } })
 
   it('names the state instead of calling every warning "to be checked"', () => {
-    const status = (runtime: AccountRuntimeSnapshot) => formatProxyBadge(account, proxy, runtime).status
+    const status = (runtime: AccountRuntimeSnapshot) =>
+      formatProxyBadge(account, proxy, runtime).status
     expect(status(withNetwork({}))).toBe('防泄漏正常')
     expect(status(withNetwork({ latencyMs: 1533 }))).toBe('延迟偏高')
     expect(status(withNetwork({ proxyStatus: 'standby' }, 'connecting'))).toBe('正在连接节点')
     expect(status(withNetwork({ proxyStatus: 'standby' }, 'offline'))).toBe('未连接')
     expect(status(withNetwork({ nodeUnreachable: { since: 1, message: 'x' } }))).toBe('节点无响应')
-    expect(status(withNetwork({ pageLoadError: { message: 'ERR_TIMED_OUT' } }, 'error'))).toBe('页面打不开')
-    expect(status(withNetwork({ proxyStatus: 'blocked_fail_closed' }, 'blocked'))).toBe('已断网保护')
+    expect(status(withNetwork({ pageLoadError: { message: 'ERR_TIMED_OUT' } }, 'error'))).toBe(
+      '页面打不开'
+    )
+    expect(status(withNetwork({ proxyStatus: 'blocked_fail_closed' }, 'blocked'))).toBe(
+      '已断网保护'
+    )
   })
 
   it('explains node, block and page failures, and stays silent when all is well', () => {
     expect(getNetworkNotice(withNetwork({}))).toBeUndefined()
     expect(getNetworkNotice(undefined)).toBeUndefined()
     expect(
-      getNetworkNotice(withNetwork({ nodeUnreachable: { since: 1, message: '代理节点无响应：超时' } }))
+      getNetworkNotice(
+        withNetwork({ nodeUnreachable: { since: 1, message: '代理节点无响应：超时' } })
+      )
     ).toMatchObject({ tone: 'error', text: expect.stringContaining('代理节点无响应：超时') })
     expect(
-      getNetworkNotice(withNetwork({ proxyStatus: 'blocked_fail_closed', lastError: '节点拒绝连接' }))
+      getNetworkNotice(
+        withNetwork({ proxyStatus: 'blocked_fail_closed', lastError: '节点拒绝连接' })
+      )
     ).toEqual({ tone: 'error', text: '节点拒绝连接' })
-    expect(getNetworkNotice(withNetwork({ pageLoadError: { message: 'ERR_X' } }))?.text).toContain('正在检查节点')
+    expect(getNetworkNotice(withNetwork({ pageLoadError: { message: 'ERR_X' } }))?.text).toContain(
+      '正在检查节点'
+    )
     expect(
       getNetworkNotice(withNetwork({ pageLoadError: { message: 'ERR_X', nodeOk: true } }))?.text
     ).toContain('节点本身能联网')
@@ -285,9 +317,16 @@ describe('network status text and notices', () => {
       tone: 'success',
       detail: expect.stringContaining('198.51.100.24')
     })
-    const dead = withNetwork({ nodeUnreachable: { since: 1, message: '代理节点无响应：超时' } }).network
-    expect(describeNetworkAudit(dead, 1)).toMatchObject({ tone: 'error', detail: expect.stringContaining('超时') })
-    expect(describeNetworkAudit(withNetwork({ proxyStatus: 'standby' }).network, 1).tone).toBe('warning')
+    const dead = withNetwork({
+      nodeUnreachable: { since: 1, message: '代理节点无响应：超时' }
+    }).network
+    expect(describeNetworkAudit(dead, 1)).toMatchObject({
+      tone: 'error',
+      detail: expect.stringContaining('超时')
+    })
+    expect(describeNetworkAudit(withNetwork({ proxyStatus: 'standby' }).network, 1).tone).toBe(
+      'warning'
+    )
   })
 })
 
@@ -488,12 +527,12 @@ describe('Multi-platform grouping & isolation in renderer helpers', () => {
       ]).map((a) => a.id)
     ).toEqual(['m-legacy'])
 
-    expect(filterAccountsByQuery([legacyMuse, tamperedHark, momo], 'hark').map((a) => a.id)).toEqual([
-      'h-1'
-    ])
-    expect(filterAccountsByQuery([legacyMuse, tamperedHark, momo], 'momo').map((a) => a.id)).toEqual([
-      'mo-1'
-    ])
+    expect(
+      filterAccountsByQuery([legacyMuse, tamperedHark, momo], 'hark').map((a) => a.id)
+    ).toEqual(['h-1'])
+    expect(
+      filterAccountsByQuery([legacyMuse, tamperedHark, momo], 'momo').map((a) => a.id)
+    ).toEqual(['mo-1'])
     expect(
       filterAccountsByQuery([legacyMuse, tamperedHark, momo], 'hey-momo.com').map((a) => a.id)
     ).toEqual(['mo-1'])

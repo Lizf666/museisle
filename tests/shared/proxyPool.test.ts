@@ -107,9 +107,9 @@ describe('proxyPool (unlimited default, optional cap locking, quarantine, exit-I
       makeSlot('px3', { status: 'quarantined' })
     ]
 
-    expect(() =>
-      assignSpecificPoolSlot(pool, 'px1', 'acc-b', { maxAccountsPerProxy: 1 })
-    ).toThrow(/exclusively locked/i)
+    expect(() => assignSpecificPoolSlot(pool, 'px1', 'acc-b', { maxAccountsPerProxy: 1 })).toThrow(
+      /exclusively locked/i
+    )
     expect(() => assignSpecificPoolSlot(pool, 'px3', 'acc-b')).toThrow(/quarantined/i)
 
     // Default unlimited mode allows sharing px1 cleanly across accounts.
@@ -218,9 +218,21 @@ describe('proxyPool (unlimited default, optional cap locking, quarantine, exit-I
 
   it('computes live per-IP account counts across both same-slot and cross-slot bindings', () => {
     const proxies = [
-      makeSlot('px1', { status: 'assigned', lastExitIp: '203.0.113.77', assignedAccountIds: ['a1', 'a2'] }),
-      makeSlot('px2', { status: 'assigned', lastExitIp: '203.0.113.77', assignedAccountIds: ['a3'] }),
-      makeSlot('px3', { status: 'assigned', lastExitIp: '198.51.100.9', assignedAccountIds: ['a4'] })
+      makeSlot('px1', {
+        status: 'assigned',
+        lastExitIp: '203.0.113.77',
+        assignedAccountIds: ['a1', 'a2']
+      }),
+      makeSlot('px2', {
+        status: 'assigned',
+        lastExitIp: '203.0.113.77',
+        assignedAccountIds: ['a3']
+      }),
+      makeSlot('px3', {
+        status: 'assigned',
+        lastExitIp: '198.51.100.9',
+        assignedAccountIds: ['a4']
+      })
     ]
     const accounts = [
       { id: 'a1', name: 'Muse 1', proxySlotId: 'px1', lastVerifiedExitIp: '203.0.113.77' },
@@ -345,7 +357,9 @@ describe('proxyPool (unlimited default, optional cap locking, quarantine, exit-I
       'http://127.0.0.1:7890'
     )
     expect(resolveChainedRelayUrl('http://127.0.0.1:7890', 'http://127.0.0.1:7890')).toBeUndefined()
-    expect(resolveChainedRelayUrl('http://127.0.0.1:10808', 'http://127.0.0.1:7890')).toBeUndefined()
+    expect(
+      resolveChainedRelayUrl('http://127.0.0.1:10808', 'http://127.0.0.1:7890')
+    ).toBeUndefined()
   })
 
   it('serializes concurrent operations with createMutex', async () => {

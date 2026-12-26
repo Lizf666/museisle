@@ -273,8 +273,8 @@ describe('AccountAvatarService & local avatar protocol', () => {
     const onTeamViewLoaded = vi.fn()
     const onViewLoaded = vi.fn()
     const onViewNavigated = vi.fn()
-    let createdWc: (WebContentsLike & { emit: (event: string, ...args: unknown[]) => void }) | null =
-      null
+    let createdWc:
+      (WebContentsLike & { emit: (event: string, ...args: unknown[]) => void }) | null = null
 
     const runtime = new ElectronIsolatedRuntime({
       store,
@@ -318,7 +318,11 @@ describe('AccountAvatarService & local avatar protocol', () => {
     expect(onTeamViewLoaded).not.toHaveBeenCalled()
     expect(onViewLoaded).toHaveBeenCalledTimes(1)
     expect(onViewLoaded).toHaveBeenCalledWith(standalone.id, createdWc)
-    expect(onViewNavigated).toHaveBeenCalledWith(standalone.id, createdWc, 'https://muse.ai/chat/123')
+    expect(onViewNavigated).toHaveBeenCalledWith(
+      standalone.id,
+      createdWc,
+      'https://muse.ai/chat/123'
+    )
 
     await runtime.dispose()
   })

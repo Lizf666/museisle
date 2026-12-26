@@ -196,7 +196,8 @@ function buildChainedDispatcher(
           tlsSocket.destroy()
           finish(err, null)
         }
-        const onClose = (): void => finish(new Error('TLS socket closed before secureConnect'), null)
+        const onClose = (): void =>
+          finish(new Error('TLS socket closed before secureConnect'), null)
 
         tlsSocket.once('secureConnect', onSecure)
         tlsSocket.once('error', onError)
@@ -222,9 +223,7 @@ function dispatcherFor(raw: string, tlsOptions?: TransportTlsOptions): Dispatche
   const effectiveRelay = resolveChainedRelayUrl(url, tlsOptions?.relayProxyUrl)
   const relayKind = effectiveRelay ? proxyKind(effectiveRelay) : null
   const proxyTls =
-    kind === 'https' || relayKind === 'https'
-      ? resolveTlsPolicy(tlsOptions?.proxyTls)
-      : undefined
+    kind === 'https' || relayKind === 'https' ? resolveTlsPolicy(tlsOptions?.proxyTls) : undefined
   const requestTls = resolveTlsPolicy(tlsOptions?.requestTls)
   const key = JSON.stringify([url, effectiveRelay ?? null, proxyTls?.key, requestTls.key])
   let entry = dispatchers.get(key)
@@ -510,7 +509,10 @@ export function proxyFetch(
     return tlsOpts?.bypassSystemProxy ? directFetch(input, init) : systemAwareFetch(input, init)
   }
   const dispatcher = dispatcherFor(proxyUrl, tlsOpts)
-  return undiciFetch(input, { ...(init as object), dispatcher } as never) as unknown as Promise<Response>
+  return undiciFetch(input, {
+    ...(init as object),
+    dispatcher
+  } as never) as unknown as Promise<Response>
 }
 
 /** Forward an HTTP exchange preserving original encoding and repeated headers. */

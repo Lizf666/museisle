@@ -189,13 +189,15 @@ export function resolveMihomoReleaseAsset(
   }
 }
 
-export function verifyArchiveSha256(buf: Buffer, expectedSha256: string | undefined, label: string): void {
+export function verifyArchiveSha256(
+  buf: Buffer,
+  expectedSha256: string | undefined,
+  label: string
+): void {
   if (!expectedSha256) return
   const actual = createHash('sha256').update(buf).digest('hex')
   if (actual !== expectedSha256.toLowerCase()) {
-    throw new Error(
-      `核心安装包 SHA-256 校验失败（${label}），疑似下载损坏或被中转篡改`
-    )
+    throw new Error(`核心安装包 SHA-256 校验失败（${label}），疑似下载损坏或被中转篡改`)
   }
 }
 
@@ -364,8 +366,7 @@ export function prepareMihomoProxyEntry(
 
   if (relayInfo && !copy['dialer-proxy']) {
     const isUdpOpenVpn =
-      type === 'openvpn' &&
-      (typeof copy.proto !== 'string' || copy.proto.toLowerCase() !== 'tcp')
+      type === 'openvpn' && (typeof copy.proto !== 'string' || copy.proto.toLowerCase() !== 'tcp')
     const requiresUdp = UDP_ONLY_PROTOCOLS.has(type) || isUdpOpenVpn
     if (!requiresUdp || relayInfo.supportsUdp) {
       copy['dialer-proxy'] = '__museisle_relay__'
@@ -498,11 +499,7 @@ export function buildMihomoConfigYaml(
         'https://cloudflare-dns.com/dns-query',
         '223.5.5.5'
       ],
-      nameserver: [
-        'https://doh.pub/dns-query',
-        'https://dns.alidns.com/dns-query',
-        '1.1.1.1'
-      ]
+      nameserver: ['https://doh.pub/dns-query', 'https://dns.alidns.com/dns-query', '1.1.1.1']
     },
     listeners,
     proxies
@@ -1068,14 +1065,11 @@ export class ProxyCoreManager {
     }
 
     const [port] = await allocateFreeLoopbackPorts(1)
-    const configYaml = buildMihomoConfigYaml(
-      [{ key: slotId, port: port!, node: coreNode }],
-      {
-        relayProxyUrl: opts?.relayProxyUrl,
-        chainThroughRelay: opts?.chainThroughRelay,
-        outboundInterface: opts?.outboundInterface
-      }
-    )
+    const configYaml = buildMihomoConfigYaml([{ key: slotId, port: port!, node: coreNode }], {
+      relayProxyUrl: opts?.relayProxyUrl,
+      chainThroughRelay: opts?.chainThroughRelay,
+      outboundInterface: opts?.outboundInterface
+    })
 
     const { child, configPath, stderrRef } = await this.spawnMihomoAndWait(
       binaryPath,
@@ -1141,9 +1135,7 @@ export class ProxyCoreManager {
   }
 
   /** Current loopback URL and bound NIC of a live slot tunnel, used to spot stale account bridges. */
-  getSlotTunnelRoute(
-    slotId: string
-  ): { localUrl: string; outboundInterface?: string } | undefined {
+  getSlotTunnelRoute(slotId: string): { localUrl: string; outboundInterface?: string } | undefined {
     const active = this.slotTunnels.get(slotId)
     if (!active || active.stopping || active.child.exitCode !== null) return undefined
     return { localUrl: active.localUrl, outboundInterface: active.outboundInterface }
@@ -1180,10 +1172,7 @@ export class ProxyCoreManager {
    */
   async withTempListeners<R>(
     items: ReadonlyArray<{ key: string; node: Record<string, unknown> }>,
-    fn: (
-      localUrlByKey: Map<string, string>,
-      startupErrorByKey: Map<string, string>
-    ) => Promise<R>,
+    fn: (localUrlByKey: Map<string, string>, startupErrorByKey: Map<string, string>) => Promise<R>,
     opts?: MihomoConfigBuildOptions
   ): Promise<R> {
     if (items.length === 0) {
@@ -1256,10 +1245,7 @@ export class ProxyCoreManager {
   }
 
   async closeAll(): Promise<void> {
-    const slotIds = new Set<string>([
-      ...this.slotTunnels.keys(),
-      ...this.pendingStarts.keys()
-    ])
+    const slotIds = new Set<string>([...this.slotTunnels.keys(), ...this.pendingStarts.keys()])
     const tempProcs = Array.from(this.tempChildren)
     this.tempChildren.clear()
     await Promise.allSettled([

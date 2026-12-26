@@ -393,7 +393,8 @@ export class MemoryStore {
       return
     }
 
-    const summarySectionRe = /^##\s+(?:Daily Summary|当日总结)\s*\r?\n[\s\S]*?(?=^##\s+|$(?![\r\n]))/m
+    const summarySectionRe =
+      /^##\s+(?:Daily Summary|当日总结)\s*\r?\n[\s\S]*?(?=^##\s+|$(?![\r\n]))/m
     if (summarySectionRe.test(existing)) {
       const replaced = existing.replace(summarySectionRe, `${summaryBlock}\n`)
       this.writeDiary(dateKey, replaced)
@@ -818,13 +819,11 @@ export class MemoryStore {
       if (score <= 0) continue
 
       const matchingLine =
-        doc.text
-          .split(/\r?\n/)
-          .find((line) => {
-            const lowerLine = line.toLowerCase()
-            if (lowerLine.includes(lowerQuery)) return true
-            return queryTokens.some((tok) => lowerLine.includes(tok))
-          }) ?? doc.text.slice(0, 200)
+        doc.text.split(/\r?\n/).find((line) => {
+          const lowerLine = line.toLowerCase()
+          if (lowerLine.includes(lowerQuery)) return true
+          return queryTokens.some((tok) => lowerLine.includes(tok))
+        }) ?? doc.text.slice(0, 200)
 
       hits.push({
         source: doc.source,

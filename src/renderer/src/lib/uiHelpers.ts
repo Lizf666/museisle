@@ -221,8 +221,7 @@ export function formatProxyBadge(
     proxySlot?.lastCountry ||
     ''
   ).toUpperCase()
-  const latency =
-    runtime?.network.latencyMs ?? account.lastLatencyMs ?? proxySlot?.lastLatencyMs
+  const latency = runtime?.network.latencyMs ?? account.lastLatencyMs ?? proxySlot?.lastLatencyMs
   const exitIp =
     runtime?.network.verifiedExitIp || account.lastVerifiedExitIp || proxySlot?.lastExitIp
 
@@ -324,7 +323,10 @@ export function describeNetworkAudit(
   if (typeof audit.latencyMs === 'number') parts.push(`延迟 ${Math.round(audit.latencyMs)}ms`)
   if (audit.relayActive) parts.push(`经中转 ${audit.relayEndpoint ?? '已启用'}`)
   parts.push('WebRTC/QUIC/DNS 防泄漏已就绪')
-  return { tone: audit.cnLeakStatus === 'cn_leaked' ? 'error' : 'success', detail: parts.join(' · ') }
+  return {
+    tone: audit.cnLeakStatus === 'cn_leaked' ? 'error' : 'success',
+    detail: parts.join(' · ')
+  }
 }
 
 export interface LiveStateMeta {
@@ -520,14 +522,21 @@ export function shouldHideNativeViews(state: NativeViewHideState): boolean {
 const AVATAR_PALETTES = [
   { bg: 'bg-zinc-500/16', text: 'text-zinc-700 dark:text-zinc-300', ring: 'ring-zinc-500/25' },
   { bg: 'bg-sky-500/18', text: 'text-sky-600 dark:text-sky-300', ring: 'ring-sky-500/25' },
-  { bg: 'bg-emerald-500/18', text: 'text-emerald-600 dark:text-emerald-300', ring: 'ring-emerald-500/25' },
+  {
+    bg: 'bg-emerald-500/18',
+    text: 'text-emerald-600 dark:text-emerald-300',
+    ring: 'ring-emerald-500/25'
+  },
   { bg: 'bg-amber-500/18', text: 'text-amber-600 dark:text-amber-300', ring: 'ring-amber-500/25' },
   { bg: 'bg-rose-500/18', text: 'text-rose-600 dark:text-rose-300', ring: 'ring-rose-500/25' },
   { bg: 'bg-slate-500/18', text: 'text-slate-600 dark:text-slate-300', ring: 'ring-slate-500/25' },
   { bg: 'bg-teal-500/18', text: 'text-teal-600 dark:text-teal-300', ring: 'ring-teal-500/25' }
 ] as const
 
-export function getAvatarMeta(name: string, seed: string): {
+export function getAvatarMeta(
+  name: string,
+  seed: string
+): {
   monogram: string
   bg: string
   text: string

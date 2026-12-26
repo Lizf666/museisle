@@ -188,14 +188,19 @@ async function probeAndPersistSlot(
   let result: ProxyProbeResult
   try {
     if (preboundLocalUrl) {
-      result = await probeProxyUrl(preboundLocalUrl, { checkCnLeak, timeoutMs: NODE_CONNECT_TIMEOUT_MS })
+      result = await probeProxyUrl(preboundLocalUrl, {
+        checkCnLeak,
+        timeoutMs: NODE_CONNECT_TIMEOUT_MS
+      })
     } else if (slot.coreManaged) {
       const liveUrl = coreManager?.getSlotTunnelUrl(slot.id)
       if (liveUrl) {
         result = await probeProxyUrl(liveUrl, { checkCnLeak, timeoutMs: NODE_CONNECT_TIMEOUT_MS })
       } else {
         if (!coreManager) {
-          throw new Error(`Built-in proxy core unavailable for ${slot.protocol ?? 'core'} slot ${slot.id}`)
+          throw new Error(
+            `Built-in proxy core unavailable for ${slot.protocol ?? 'core'} slot ${slot.id}`
+          )
         }
         const coreNode = await loadSlotCoreNode(slot, secretStore)
         const relayProxyUrl = isolation.chainCoreThroughRelay
@@ -244,7 +249,9 @@ async function probeAndPersistSlot(
           bypassTunInterface: isolation.bypassTunInterface,
           chainThroughRelay: false
         })
-        const stdCoreNode = outboundInterface ? buildMihomoNodeFromStandardUrl(slot.id, proxyUrl) : null
+        const stdCoreNode = outboundInterface
+          ? buildMihomoNodeFromStandardUrl(slot.id, proxyUrl)
+          : null
         if (outboundInterface && stdCoreNode) {
           result = await coreManager.withTempListeners(
             [{ key: slot.id, node: stdCoreNode }],
@@ -255,9 +262,16 @@ async function probeAndPersistSlot(
               }
               const tempUrl = urlMap.get(slot.id)
               if (!tempUrl) {
-                return { ok: false, error: '未能启动内置代理核心临时监听端口', checkedAt: Date.now() }
+                return {
+                  ok: false,
+                  error: '未能启动内置代理核心临时监听端口',
+                  checkedAt: Date.now()
+                }
               }
-              return await probeProxyUrl(tempUrl, { checkCnLeak, timeoutMs: NODE_CONNECT_TIMEOUT_MS })
+              return await probeProxyUrl(tempUrl, {
+                checkCnLeak,
+                timeoutMs: NODE_CONNECT_TIMEOUT_MS
+              })
             },
             { outboundInterface }
           )
@@ -592,7 +606,10 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
           const identity = proxyEndpointIdentity(node.standardCreds)
           entries.push({
             creds: node.standardCreds,
-            label: node.name !== `${node.standardCreds.scheme.toUpperCase()}-${node.host}:${node.port}` ? node.name : undefined,
+            label:
+              node.name !== `${node.standardCreds.scheme.toUpperCase()}-${node.host}:${node.port}`
+                ? node.name
+                : undefined,
             protocol: node.standardCreds.scheme,
             coreManaged: false,
             nodeFingerprint: identity
@@ -918,20 +935,17 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
     return await coreManager.getStatus()
   })
 
-  handle(
-    IPC_CHANNELS.proxies.ensureCore,
-    async (_event, opts?: { forceDownload?: boolean }) => {
-      if (!coreManager) {
-        return {
-          available: false,
-          engine: 'mihomo' as const,
-          supportedProtocols: [],
-          error: '内置代理核心管理器未初始化'
-        }
+  handle(IPC_CHANNELS.proxies.ensureCore, async (_event, opts?: { forceDownload?: boolean }) => {
+    if (!coreManager) {
+      return {
+        available: false,
+        engine: 'mihomo' as const,
+        supportedProtocols: [],
+        error: '内置代理核心管理器未初始化'
       }
-      return await coreManager.ensureCoreBinary(opts)
     }
-  )
+    return await coreManager.ensureCoreBinary(opts)
+  })
 
   handle(IPC_CHANNELS.proxies.pickSubscriptionFile, async () => {
     const res = await dialog.showOpenDialog({
@@ -971,15 +985,12 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
     }
   )
 
-  handle(
-    IPC_CHANNELS.proxies.checkSubscription,
-    async (_event, input: SubscriptionCheckInput) => {
-      if (!subscriptionService) {
-        throw new Error('订阅检测服务未初始化')
-      }
-      return await subscriptionService.check(input)
+  handle(IPC_CHANNELS.proxies.checkSubscription, async (_event, input: SubscriptionCheckInput) => {
+    if (!subscriptionService) {
+      throw new Error('订阅检测服务未初始化')
     }
-  )
+    return await subscriptionService.check(input)
+  })
 
   handle(
     IPC_CHANNELS.proxies.importSubscription,
@@ -1163,14 +1174,11 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
 
   handle(IPC_CHANNELS.memory.getSettings, () => appStore.getMemorySettings())
 
-  handle(
-    IPC_CHANNELS.memory.updateSettings,
-    async (_event, patch: Partial<MemorySettings>) => {
-      const next = await appStore.updateMemorySettings(patch)
-      await museBridge.updateObserverSettings(next.manualObserverMode, next.observerDebounceMs)
-      return next
-    }
-  )
+  handle(IPC_CHANNELS.memory.updateSettings, async (_event, patch: Partial<MemorySettings>) => {
+    const next = await appStore.updateMemorySettings(patch)
+    await museBridge.updateObserverSettings(next.manualObserverMode, next.observerDebounceMs)
+    return next
+  })
 
   handle(IPC_CHANNELS.memory.readCoreMemory, () => memoryStore.readCoreMemory())
 
@@ -1295,8 +1303,10 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
     const transportSettingsChanged =
       Boolean(prev.isolation.relayProxyEnabled) !== Boolean(next.isolation.relayProxyEnabled) ||
       (prev.isolation.relayProxyUrl ?? '') !== (next.isolation.relayProxyUrl ?? '') ||
-      Boolean(prev.isolation.chainCoreThroughRelay) !== Boolean(next.isolation.chainCoreThroughRelay) ||
-      Boolean(prev.isolation.bypassHostTun ?? true) !== Boolean(next.isolation.bypassHostTun ?? true) ||
+      Boolean(prev.isolation.chainCoreThroughRelay) !==
+        Boolean(next.isolation.chainCoreThroughRelay) ||
+      Boolean(prev.isolation.bypassHostTun ?? true) !==
+        Boolean(next.isolation.bypassHostTun ?? true) ||
       (prev.isolation.bypassTunInterface ?? '') !== (next.isolation.bypassTunInterface ?? '') ||
       (prev.isolation.proxyCoreBinaryPath ?? '') !== (next.isolation.proxyCoreBinaryPath ?? '')
     const cnLeakPolicyChanged =

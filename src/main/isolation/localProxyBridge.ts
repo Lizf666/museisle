@@ -318,7 +318,12 @@ export class LocalProxyBridgeManager {
     const upstreamKey = JSON.stringify([upstreamUrl, effectiveRelayUrl ?? null, tlsPolicy.key])
 
     const existing = this.bridges.get(accountId)
-    if (existing && !existing.closing && existing.server.listening && existing.upstreamKey === upstreamKey) {
+    if (
+      existing &&
+      !existing.closing &&
+      existing.server.listening &&
+      existing.upstreamKey === upstreamKey
+    ) {
       existing.onBridgeError = opts?.onBridgeError ?? existing.onBridgeError
       return this.toHandle(existing)
     }

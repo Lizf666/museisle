@@ -135,8 +135,7 @@ export function MuseViewportHeader({
     runtime?.network.verifiedExitIp || account.lastVerifiedExitIp || proxySlot?.lastExitIp
   const exitCountry =
     runtime?.network.verifiedCountry || account.lastVerifiedCountry || proxySlot?.lastCountry
-  const latencyMs =
-    runtime?.network.latencyMs ?? account.lastLatencyMs ?? proxySlot?.lastLatencyMs
+  const latencyMs = runtime?.network.latencyMs ?? account.lastLatencyMs ?? proxySlot?.lastLatencyMs
   const tunBypassIssue = networkLive ? runtime?.network.tunBypassIssue : undefined
   const outboundInterface = networkLive ? runtime?.network.outboundInterface : undefined
 
@@ -555,9 +554,7 @@ export function MuseViewportHeader({
             type="button"
             onClick={() => openVisibilityModal(account.id, isStandalone ? 'team' : 'standalone')}
             title={
-              isStandalone
-                ? '独立空间（点击切换为协作团队）'
-                : '协作团队（点击切换为独立不可见）'
+              isStandalone ? '独立空间（点击切换为协作团队）' : '协作团队（点击切换为独立不可见）'
             }
             className={cn(
               'press inline-flex h-[26px] items-center gap-1 rounded-[7px] border px-2 text-[11.5px] font-medium transition-colors',

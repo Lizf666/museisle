@@ -1,12 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  BookOpen,
-  Compass,
-  MessageSquare,
-  Plus,
-  Search,
-  Settings
-} from 'lucide-react'
+import { BookOpen, Compass, MessageSquare, Plus, Search, Settings } from 'lucide-react'
 import { getSiteProviderSpec } from '@shared/siteProviders'
 import { MuseAvatar } from '@/components/common/BrandIcons'
 import { filterAccountsByQuery } from '@/lib/uiHelpers'
@@ -42,17 +35,13 @@ export function CommandPalette() {
     return () => window.removeEventListener('keydown', onKey)
   }, [open, closeCommandPalette])
 
-  const matchedAccounts = useMemo(
-    () => filterAccountsByQuery(accounts, query),
-    [accounts, query]
-  )
+  const matchedAccounts = useMemo(() => filterAccountsByQuery(accounts, query), [accounts, query])
 
   const matchedRooms = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return rooms
     return rooms.filter(
-      (r) =>
-        r.name.toLowerCase().includes(q) || (r.description ?? '').toLowerCase().includes(q)
+      (r) => r.name.toLowerCase().includes(q) || (r.description ?? '').toLowerCase().includes(q)
     )
   }, [rooms, query])
 
@@ -84,9 +73,7 @@ export function CommandPalette() {
           {/* Quick Workspace Jumps */}
           {!query.trim() && (
             <div className="mb-2">
-              <div className="px-2.5 py-1 text-[11px] font-semibold text-ink-muted">
-                快捷入口
-              </div>
+              <div className="px-2.5 py-1 text-[11px] font-semibold text-ink-muted">快捷入口</div>
               <div className="grid grid-cols-2 gap-1">
                 <button
                   type="button"
@@ -177,11 +164,7 @@ export function CommandPalette() {
                       </div>
                       <span className="shrink-0 rounded-md bg-sunken px-1.5 py-0.5 text-[10.5px] text-ink-muted">
                         {spec.shortName} ·{' '}
-                        {!spec.supportsTeamMode
-                          ? '纯隔离'
-                          : isStandalone
-                            ? '独立空间'
-                            : '协作团队'}
+                        {!spec.supportsTeamMode ? '纯隔离' : isStandalone ? '独立空间' : '协作团队'}
                       </span>
                     </button>
                   )

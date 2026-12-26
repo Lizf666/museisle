@@ -218,7 +218,10 @@ export interface MuseIsleApi {
     create: (input: CreateAccountInput) => Promise<MuseAccount>
     update: (accountId: string, patch: UpdateAccountInput) => Promise<MuseAccount>
     delete: (accountId: string, opts?: { clearPartition?: boolean }) => Promise<void>
-    quarantine: (accountId: string, reason?: string) => Promise<{
+    quarantine: (
+      accountId: string,
+      reason?: string
+    ) => Promise<{
       account: MuseAccount
       proxySlot?: ProxySlot
       affectedAccountIds?: string[]
@@ -249,12 +252,21 @@ export interface MuseIsleApi {
       defaultScheme?: ProxyScheme,
       poolId?: string,
       newPoolName?: string
-    ) => Promise<{ added: number; total: number; poolId: string; items: ProxySlot[]; pools: ProxyPool[] }>
+    ) => Promise<{
+      added: number
+      total: number
+      poolId: string
+      items: ProxySlot[]
+      pools: ProxyPool[]
+    }>
     add: (input: ProxyCredentials & { label?: string; poolId?: string }) => Promise<ProxySlot>
     remove: (slotId: string) => Promise<ProxySlot[]>
     quarantine: (slotId: string, reason?: string) => Promise<ProxySlot>
     unquarantine: (slotId: string) => Promise<ProxySlot>
-    assign: (accountId: string, slotId: string) => Promise<{ account: MuseAccount; slot: ProxySlot }>
+    assign: (
+      accountId: string,
+      slotId: string
+    ) => Promise<{ account: MuseAccount; slot: ProxySlot }>
     release: (accountId: string) => Promise<MuseAccount>
     autoAssign: (poolId?: string) => Promise<{ assignedCount: number; items: ProxySlot[] }>
     probe: (slotId: string) => Promise<ProxyProbeResult>
@@ -268,7 +280,11 @@ export interface MuseIsleApi {
     importSubscription: (input: SubscriptionImportInput) => Promise<SubscriptionImportResult>
   }
   views: {
-    activate: (accountId: string, bounds: ViewBounds, slot?: 'primary' | 'secondary') => Promise<AccountRuntimeSnapshot>
+    activate: (
+      accountId: string,
+      bounds: ViewBounds,
+      slot?: 'primary' | 'secondary'
+    ) => Promise<AccountRuntimeSnapshot>
     setBounds: (bounds: { primary?: ViewBounds; secondary?: ViewBounds }) => void
     hideAll: () => Promise<void>
     setSplitLayout: (layout: SplitViewLayout) => Promise<SplitViewLayout>
@@ -287,7 +303,10 @@ export interface MuseIsleApi {
     getHistory: (sessionId?: string) => Promise<OrchestratorMessage[]>
     clearHistory: (sessionId?: string) => Promise<void>
     cancelRun: (sessionId: string) => Promise<void>
-    listTasks: (filter?: { accountId?: string; status?: TaskRecord['status'] }) => Promise<TaskRecord[]>
+    listTasks: (filter?: {
+      accountId?: string
+      status?: TaskRecord['status']
+    }) => Promise<TaskRecord[]>
     cancelTask: (taskId: string) => Promise<TaskRecord | null>
   }
   rooms: {
@@ -301,7 +320,9 @@ export interface MuseIsleApi {
     }) => Promise<Room>
     update: (
       roomId: string,
-      patch: Partial<Pick<Room, 'name' | 'description' | 'mode' | 'memberAccountIds' | 'orchestratorEnabled'>>
+      patch: Partial<
+        Pick<Room, 'name' | 'description' | 'mode' | 'memberAccountIds' | 'orchestratorEnabled'>
+      >
     ) => Promise<Room>
     delete: (roomId: string) => Promise<void>
     getMessages: (roomId: string) => Promise<RoomMessage[]>
@@ -317,7 +338,10 @@ export interface MuseIsleApi {
     readDiary: (date: string) => Promise<string>
     writeDiary: (date: string, markdown: string) => Promise<void>
     summarizeDiary: (date: string) => Promise<{ date: string; summary: string }>
-    search: (query: string, opts?: { limit?: number; dateFrom?: string; dateTo?: string }) => Promise<MemorySearchHit[]>
+    search: (
+      query: string,
+      opts?: { limit?: number; dateFrom?: string; dateTo?: string }
+    ) => Promise<MemorySearchHit[]>
     eraseAccountHistory: (accountId: string) => Promise<{ removedEntries: number }>
   }
   mcp: {

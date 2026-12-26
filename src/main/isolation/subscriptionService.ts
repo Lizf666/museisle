@@ -41,7 +41,11 @@ import { resolveOutboundBypassInterface } from './networkInterface'
 import type { ProxyCoreManager } from './proxyCoreManager'
 import { NODE_CONNECT_TIMEOUT_MS, probeProxyUrl, runWithConcurrency } from './proxyHealthCheck'
 import { directFetch, directFetchWithDoH, proxyFetch } from './proxyTransport'
-import { buildMihomoNodeFromStandardUrl, loadSlotCoreNode, resolveStandardSlotProxyUrl } from './slotResolver'
+import {
+  buildMihomoNodeFromStandardUrl,
+  loadSlotCoreNode,
+  resolveStandardSlotProxyUrl
+} from './slotResolver'
 import {
   isLikelySubscriptionHttpUrl,
   parseSubscriptionContent,
@@ -205,10 +209,15 @@ function matchSubscriptionNodes(
     Array.from(unmatchedSlots).filter(
       ([, slot]) =>
         isFromSubscription(slot) &&
-        subscriptionEndpointKey(slot.coreManaged, slot.protocol ?? slot.scheme, slot.host, slot.port) ===
-          fresh.endpointKey
+        subscriptionEndpointKey(
+          slot.coreManaged,
+          slot.protocol ?? slot.scheme,
+          slot.host,
+          slot.port
+        ) === fresh.endpointKey
     )
-  const remaining = (): FreshSubscriptionNode[] => freshNodes.filter((n) => !matches.has(n.identity))
+  const remaining = (): FreshSubscriptionNode[] =>
+    freshNodes.filter((n) => !matches.has(n.identity))
   for (const fresh of remaining()) {
     const sameName = candidatesFor(fresh).filter(([, slot]) => slot.label === fresh.label)
     if (sameName.length === 1) pairUp(fresh, ...sameName[0]!)
@@ -305,10 +314,7 @@ export class SubscriptionService {
     return { reachedServer, error: lastError }
   }
 
-  private async fetchSubscriptionText(
-    rawUrl: string,
-    fetchProxyUrl?: string
-  ): Promise<string> {
+  private async fetchSubscriptionText(rawUrl: string, fetchProxyUrl?: string): Promise<string> {
     let parsedUrl: URL
     try {
       parsedUrl = new URL(rawUrl.trim())
@@ -363,7 +369,8 @@ export class SubscriptionService {
 
     // Stage 2: Direct Node/undici fetch (bypasses Electron Chromium AsyncDNS issues).
     const directFn =
-      this.fallbackResolvers?.directFetch ?? ((u: string, init?: RequestInit) => directFetch(u, init))
+      this.fallbackResolvers?.directFetch ??
+      ((u: string, init?: RequestInit) => directFetch(u, init))
     const stage2 = await this.tryFetchWithTransport((init) => directFn(urlStr, init))
     if (stage2.text !== undefined) return stage2.text
     if (stage2.reachedServer && stage2.error) serverError = stage2.error
@@ -429,7 +436,12 @@ export class SubscriptionService {
     }
 
     // Auto-detect a single subscription URL pasted into the raw-text tab and fetch it properly.
-    if (!url && rawContent && !/[\r\n]/.test(rawContent) && isLikelySubscriptionHttpUrl(rawContent)) {
+    if (
+      !url &&
+      rawContent &&
+      !/[\r\n]/.test(rawContent) &&
+      isLikelySubscriptionHttpUrl(rawContent)
+    ) {
       url = rawContent
     }
 
@@ -490,7 +502,10 @@ export class SubscriptionService {
 
     const checkCnLeak = input.checkCnLeak !== false
     const concurrency = Math.max(1, Math.min(10, Math.round(input.concurrency ?? 5)))
-    const timeoutMs = Math.max(2_000, Math.min(30_000, Math.round(input.timeoutMs ?? NODE_CONNECT_TIMEOUT_MS)))
+    const timeoutMs = Math.max(
+      2_000,
+      Math.min(30_000, Math.round(input.timeoutMs ?? NODE_CONNECT_TIMEOUT_MS))
+    )
     const cnLeakTimeoutMs = Math.max(timeoutMs, 20_000)
 
     const isolation = this.appStore.getSettings().isolation
@@ -1117,7 +1132,11 @@ export class SubscriptionService {
                       cnLeakTimeoutMs: 20_000,
                       fetchImpl: this.fetchImpl
                     })
-                  : { ok: false, error: startupErr || '未能启动核心监听端口', checkedAt: Date.now() }
+                  : {
+                      ok: false,
+                      error: startupErr || '未能启动核心监听端口',
+                      checkedAt: Date.now()
+                    }
                 await persistSlotProbe(slot, probe)
               },
               5
@@ -1133,7 +1152,9 @@ export class SubscriptionService {
     const summaryParts = [`新增 ${added}`, `更新 ${updated}`]
     if (removed > 0) summaryParts.push(`清理失效 ${removed}`)
     if (probed !== undefined) {
-      summaryParts.push(`已检测 ${probed}（未送中 ${cleanCount ?? 0} / 送中 ${cnLeakedCount ?? 0}）`)
+      summaryParts.push(
+        `已检测 ${probed}（未送中 ${cleanCount ?? 0} / 送中 ${cnLeakedCount ?? 0}）`
+      )
     }
     const updatedPool = await this.appStore.updateProxyPool(pool.id, {
       lastSyncedAt: Date.now(),

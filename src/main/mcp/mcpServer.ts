@@ -200,8 +200,7 @@ export class MuseIsleMcpServer {
       })
       server.listen(targetPort, '127.0.0.1', () => {
         const addr = server.address()
-        this.listeningPort =
-          addr && typeof addr === 'object' ? addr.port : targetPort
+        this.listeningPort = addr && typeof addr === 'object' ? addr.port : targetPort
         this.httpServer = server
         this.lastError = undefined
         resolve()
@@ -518,7 +517,8 @@ export class MuseIsleMcpServer {
             },
             wait_sec: {
               type: 'number',
-              description: 'Optional short wait in seconds (0..60) before returning current task status.'
+              description:
+                'Optional short wait in seconds (0..60) before returning current task status.'
             }
           },
           required: ['goal'],
@@ -550,7 +550,8 @@ export class MuseIsleMcpServer {
             },
             wait_sec: {
               type: 'number',
-              description: 'Optional short wait in seconds (0..60) before returning current task status.'
+              description:
+                'Optional short wait in seconds (0..60) before returning current task status.'
             }
           },
           required: ['muse_id', 'prompt'],
@@ -625,8 +626,7 @@ export class MuseIsleMcpServer {
         }
 
         case 'get_workspace_brief': {
-          const days =
-            typeof args.days === 'number' && Number.isFinite(args.days) ? args.days : 3
+          const days = typeof args.days === 'number' && Number.isFinite(args.days) ? args.days : 3
           const brief = this.memoryStore.getWorkspaceBrief(days, allAccounts)
           return textToolResult({ days: Math.max(1, Math.min(14, Math.round(days))), brief })
         }
@@ -867,10 +867,7 @@ export class MuseIsleMcpServer {
       if (err instanceof McpGateError) {
         return textToolResult({ error: err.message, code: err.code }, true)
       }
-      return textToolResult(
-        { error: err instanceof Error ? err.message : String(err) },
-        true
-      )
+      return textToolResult({ error: err instanceof Error ? err.message : String(err) }, true)
     }
   }
 }

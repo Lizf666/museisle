@@ -107,7 +107,9 @@ function formatProxyOption(
   if (maxPerProxy === 0) {
     if (isCurrent) {
       capacityTag =
-        effectiveCount > 1 ? ` [当前 · 共 ${effectiveCount} 个号用此 IP]` : ' [当前 · 1 个号用此 IP]'
+        effectiveCount > 1
+          ? ` [当前 · 共 ${effectiveCount} 个号用此 IP]`
+          : ' [当前 · 1 个号用此 IP]'
     } else if (effectiveCount === 0) {
       capacityTag = ' [空闲 · 0 个号用此 IP]'
     } else {
@@ -150,7 +152,7 @@ export function AccountModal() {
   const editingAccount = useMemo(
     () =>
       accountModal.mode === 'edit' && accountModal.accountId
-        ? accounts.find((a) => a.id === accountModal.accountId) ?? null
+        ? (accounts.find((a) => a.id === accountModal.accountId) ?? null)
         : null,
     [accountModal, accounts]
   )
@@ -195,7 +197,15 @@ export function AccountModal() {
     const poolOrder =
       proxyPools.length > 0
         ? proxyPools
-        : [{ id: DEFAULT_PROXY_POOL_ID, name: '默认代理池', autoFailover: false, createdAt: 0, updatedAt: 0 }]
+        : [
+            {
+              id: DEFAULT_PROXY_POOL_ID,
+              name: '默认代理池',
+              autoFailover: false,
+              createdAt: 0,
+              updatedAt: 0
+            }
+          ]
     const byPool = new Map<string, ProxySlot[]>()
     for (const slot of availableSlots) {
       const pid = normalizeSlotPoolId(slot.poolId)
@@ -229,7 +239,8 @@ export function AccountModal() {
   }, [proxies])
 
   const hostDefaultOs: DeviceOsFamily = resolveHostDefaultDeviceOs(
-    getMuseIsleApi()?.platform ?? (typeof navigator !== 'undefined' ? navigator.platform : undefined)
+    getMuseIsleApi()?.platform ??
+      (typeof navigator !== 'undefined' ? navigator.platform : undefined)
   )
 
   const [provider, setProvider] = useState<AccountProvider>('muse')
@@ -345,19 +356,19 @@ export function AccountModal() {
   const effectiveSlotId = isPoolBindingSelection
     ? editingAccount && editingAccount.proxyPoolId === selectedPoolIdForBinding
       ? editingAccount.proxySlotId
-      : pickBestSlotInPool(proxies, selectedPoolIdForBinding!, {
+      : (pickBestSlotInPool(proxies, selectedPoolIdForBinding!, {
           excludeCnLeaked: Boolean(enforceCnLeak && settings.isolation.blockCnLeakedProxy),
           maxAccountsPerProxy,
           forAccountId: editingAccount?.id
-        })?.id ?? null
+        })?.id ?? null)
     : resolvedProxySlotId()
   const selectedSlot = effectiveSlotId
-    ? proxies.find((slot) => slot.id === effectiveSlotId) ?? null
+    ? (proxies.find((slot) => slot.id === effectiveSlotId) ?? null)
     : null
   const effectivePoolIdForPolicy =
     selectedPoolIdForBinding ?? (selectedSlot ? normalizeSlotPoolId(selectedSlot.poolId) : null)
   const effectivePoolObj = effectivePoolIdForPolicy
-    ? proxyPools.find((p) => p.id === effectivePoolIdForPolicy) ?? null
+    ? (proxyPools.find((p) => p.id === effectivePoolIdForPolicy) ?? null)
     : null
   const effectiveAutoFailoverChecked =
     autoFailoverOverride !== null ? autoFailoverOverride : Boolean(effectivePoolObj?.autoFailover)
@@ -421,7 +432,9 @@ export function AccountModal() {
     const effectiveMem = clampRealChromeDeviceMemory(fp.deviceMemory)
     return {
       os,
-      label: fp.deviceLabel || (os === 'macos' ? 'macOS 设备' : 'Windows 旧版画像（已自动补齐显卡与屏幕）'),
+      label:
+        fp.deviceLabel ||
+        (os === 'macos' ? 'macOS 设备' : 'Windows 旧版画像（已自动补齐显卡与屏幕）'),
       gpuShort: formatShortWebglRenderer(webgl.renderer),
       screenText: `${screen.width}×${screen.height} @${screen.devicePixelRatio}x`,
       hardwareText: `${fp.hardwareConcurrency}C / ${effectiveMem}GB`,
@@ -431,8 +444,8 @@ export function AccountModal() {
 
   const willReloadGeo = Boolean(
     editingAccount &&
-      (editingAccount.fingerprint.timezone !== previewGeo.timezone ||
-        editingAccount.fingerprint.locale !== previewGeo.locale)
+    (editingAccount.fingerprint.timezone !== previewGeo.timezone ||
+      editingAccount.fingerprint.locale !== previewGeo.locale)
   )
   const willReloadView = Boolean(
     willReloadGeo || (editingAccount && (pendingRegenOs || clearBrowserData))
@@ -589,9 +602,7 @@ export function AccountModal() {
           <div className="space-y-4 overflow-y-auto px-5 py-4">
             {/* Platform Selector (create) or Locked Badge (edit) */}
             <div>
-              <label className="mb-1.5 block text-[12.5px] font-medium text-ink">
-                目标平台
-              </label>
+              <label className="mb-1.5 block text-[12.5px] font-medium text-ink">目标平台</label>
               {editingAccount ? (
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-sunken/70 px-3 py-2">
                   <div className="flex items-center gap-2">
@@ -682,9 +693,7 @@ export function AccountModal() {
             {/* Manual Role Note */}
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <label className="text-[12.5px] font-medium text-ink">
-                  身份备注 (Role Note)
-                </label>
+                <label className="text-[12.5px] font-medium text-ink">身份备注 (Role Note)</label>
                 <span className="text-[11px] text-ink-muted">
                   {supportsTeamMode
                     ? '协调者选人与 MCP 路由的第一依据'
@@ -773,8 +782,9 @@ export function AccountModal() {
                     </div>
                     <p className="mt-0.5 text-[11.5px] leading-4 text-ink-secondary">
                       {providerSpec.name} 账号复用与 Muse 完全一致的独立分区、专属代理桥接、TUN
-                      绕过与设备指纹（送中拦截仅对 Muse 生效）；不挂载协作预加载与适配器脚本，对协调者、协作群聊、记忆与本地
-                      MCP 完全不可见。
+                      绕过与设备指纹（送中拦截仅对 Muse
+                      生效）；不挂载协作预加载与适配器脚本，对协调者、协作群聊、记忆与本地 MCP
+                      完全不可见。
                     </p>
                   </div>
                 </div>
@@ -827,7 +837,10 @@ export function AccountModal() {
                     {proxyPools.map((pool) => {
                       const st = poolStatsById.get(pool.id) ?? { healthy: 0, clean: 0, failed: 0 }
                       return (
-                        <option key={`${POOL_OPTION_PREFIX}${pool.id}`} value={`${POOL_OPTION_PREFIX}${pool.id}`}>
+                        <option
+                          key={`${POOL_OPTION_PREFIX}${pool.id}`}
+                          value={`${POOL_OPTION_PREFIX}${pool.id}`}
+                        >
                           [代理池] {pool.name}（{st.healthy} 可用
                           {st.clean > 0 ? ` · ${st.clean} 未送中` : ''}
                           {st.failed > 0 ? ` · ${st.failed} 连接失败` : ''}
@@ -871,7 +884,8 @@ export function AccountModal() {
                   当前已有 {selectedSlotOtherCount} 个其他账号使用该 IP（
                   {selectedSlotPeerNames.join('、')}）
                   {maxAccountsPerProxy > 0 ? `，上限 ${maxAccountsPerProxy} 个` : '，已不限号数'}
-                  。各账号 Cookie / 存储与浏览器指纹完全隔离；若该代理被熔断隔离，同代理账号将同步断网保护。
+                  。各账号 Cookie /
+                  存储与浏览器指纹完全隔离；若该代理被熔断隔离，同代理账号将同步断网保护。
                 </div>
               )}
 
@@ -923,7 +937,8 @@ export function AccountModal() {
                 <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-status-error/30 bg-status-error/10 px-2.5 py-2 text-[11.5px] text-status-error-ink">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                   <span>
-                    高风险警告：关闭严格防连坐模式后，无代理账号将直连本机网络，多号共用本机 IP 极易触发平台连坐风控！（按代理池绑定的账号除外：池内无可用节点时仍会断网）
+                    高风险警告：关闭严格防连坐模式后，无代理账号将直连本机网络，多号共用本机 IP
+                    极易触发平台连坐风控！（按代理池绑定的账号除外：池内无可用节点时仍会断网）
                   </span>
                 </div>
               )}
@@ -1104,13 +1119,17 @@ export function AccountModal() {
                           : 'macOS (ARM)'
                         : 'Windows (x64)'}
                     </div>
-                    <div className="col-span-2 truncate text-ink-muted" title={editingAccount.fingerprint.userAgent}>
+                    <div
+                      className="col-span-2 truncate text-ink-muted"
+                      title={editingAccount.fingerprint.userAgent}
+                    >
                       UA: {editingAccount.fingerprint.userAgent}
                     </div>
                   </>
                 ) : (
                   <div className="col-span-2 font-sans text-[11px] leading-4 text-ink-muted">
-                    创建时自动冻结 Profile Seed、Chrome {DEFAULT_CHROME_MAJOR} UA、WebGL 显卡、屏幕参数与 Canvas/Audio 微扰，时区与语言按上方地区策略生效。
+                    创建时自动冻结 Profile Seed、Chrome {DEFAULT_CHROME_MAJOR} UA、WebGL
+                    显卡、屏幕参数与 Canvas/Audio 微扰，时区与语言按上方地区策略生效。
                   </div>
                 )}
               </div>
@@ -1120,11 +1139,15 @@ export function AccountModal() {
                 <div className="mt-3 space-y-2 border-t border-line/70 pt-2.5">
                   {editingDeviceSummary.isLegacyWindowsOnMac && (
                     <div className="rounded-lg border border-line bg-surface/80 px-2.5 py-1.5 text-[11px] leading-4 text-ink-secondary">
-                      旧号默认保留原 Windows UA（不断现有登录态），运行时已自动补齐匹配的 Windows ANGLE 显卡、屏幕与 Canvas/Audio 微扰消除冲突。如确需切换为原生 macOS 设备画像，可在下方手动选择后保存。
+                      旧号默认保留原 Windows UA（不断现有登录态），运行时已自动补齐匹配的 Windows
+                      ANGLE 显卡、屏幕与 Canvas/Audio 微扰消除冲突。如确需切换为原生 macOS
+                      设备画像，可在下方手动选择后保存。
                     </div>
                   )}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-medium text-ink-secondary">更换设备画像：</span>
+                    <span className="text-[11px] font-medium text-ink-secondary">
+                      更换设备画像：
+                    </span>
                     <button
                       type="button"
                       onClick={() => handleSelectRegenOs(null)}
@@ -1159,7 +1182,9 @@ export function AccountModal() {
                           : 'border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink'
                       )}
                     >
-                      {editingDeviceSummary.os === 'windows' ? '重抽 Windows 画像' : '切为 Windows 画像'}
+                      {editingDeviceSummary.os === 'windows'
+                        ? '重抽 Windows 画像'
+                        : '切为 Windows 画像'}
                     </button>
                   </div>
 
@@ -1173,7 +1198,9 @@ export function AccountModal() {
                     <span>
                       <span className="font-medium text-ink">同时清空该账号本地 Cookie / 缓存</span>
                       <span className="block text-[10.5px] text-ink-muted">
-                        清除旧系统残留的 Cookie、localStorage 与「一键登录」记录，保留账号名称、备注与代理绑定；Windows ↔ macOS 跨系统切换时默认勾选。
+                        清除旧系统残留的 Cookie、localStorage
+                        与「一键登录」记录，保留账号名称、备注与代理绑定；Windows ↔ macOS
+                        跨系统切换时默认勾选。
                       </span>
                     </span>
                   </label>
@@ -1243,7 +1270,8 @@ export function AccountModal() {
                 </div>
 
                 <p className="mt-1.5 text-[11px] leading-4 text-ink-muted">
-                  仅对 {providerSpec.name} 自身主页面的纯音频申请生效（关闭开关即刻收回权限）；摄像头、屏幕共享、定位、通知与读取剪贴板始终保持拒绝。
+                  仅对 {providerSpec.name}{' '}
+                  自身主页面的纯音频申请生效（关闭开关即刻收回权限）；摄像头、屏幕共享、定位、通知与读取剪贴板始终保持拒绝。
                 </p>
               </div>
             )}

@@ -1,9 +1,5 @@
 import { create } from 'zustand'
-import type {
-  IsolationAlertEvent,
-  McpServerStatus,
-  OrchestratorStreamEvent
-} from '@shared/ipc'
+import type { IsolationAlertEvent, McpServerStatus, OrchestratorStreamEvent } from '@shared/ipc'
 import { getSiteProviderSpec, resolveAccountProvider } from '@shared/siteProviders'
 import type {
   AccountProvider,
@@ -221,7 +217,10 @@ export interface AppStoreState {
   createProxyPool: (input: CreateProxyPoolInput) => Promise<ProxyPool | null>
   updateProxyPool: (poolId: string, patch: UpdateProxyPoolInput) => Promise<ProxyPool | null>
   deleteProxyPool: (poolId: string, opts?: { deleteSlots?: boolean }) => Promise<void>
-  syncProxyPool: (poolId: string, opts?: SyncProxyPoolOptions) => Promise<SyncProxyPoolResult | null>
+  syncProxyPool: (
+    poolId: string,
+    opts?: SyncProxyPoolOptions
+  ) => Promise<SyncProxyPoolResult | null>
   moveSlotsToPool: (slotIds: string[], targetPoolId: string) => Promise<void>
   importProxies: (
     rawText: string,
@@ -229,7 +228,9 @@ export interface AppStoreState {
     poolId?: string,
     newPoolName?: string
   ) => Promise<number>
-  addProxy: (input: ProxyCredentials & { label?: string; poolId?: string }) => Promise<ProxySlot | null>
+  addProxy: (
+    input: ProxyCredentials & { label?: string; poolId?: string }
+  ) => Promise<ProxySlot | null>
   removeProxy: (slotId: string) => Promise<void>
   quarantineProxy: (slotId: string, reason?: string) => Promise<void>
   unquarantineProxy: (slotId: string) => Promise<void>
@@ -256,7 +257,9 @@ export interface AppStoreState {
   }) => Promise<Room | null>
   updateRoom: (
     roomId: string,
-    patch: Partial<Pick<Room, 'name' | 'description' | 'mode' | 'memberAccountIds' | 'orchestratorEnabled'>>
+    patch: Partial<
+      Pick<Room, 'name' | 'description' | 'mode' | 'memberAccountIds' | 'orchestratorEnabled'>
+    >
   ) => Promise<Room | null>
   deleteRoom: (roomId: string) => Promise<void>
   sendRoomMessage: (roomId: string, content: string) => Promise<void>
@@ -350,7 +353,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         api.views.getRuntimeStatus().catch(() => null),
         api.mcp.getStatus().catch(() => DEFAULT_MCP_STATUS),
         api.mcp.listApprovals().catch(() => [] as McpApprovalRequest[]),
-        api.orchestrator.getHistory(ORCHESTRATOR_SESSION_ID).catch(() => [] as OrchestratorMessage[]),
+        api.orchestrator
+          .getHistory(ORCHESTRATOR_SESSION_ID)
+          .catch(() => [] as OrchestratorMessage[]),
         api.orchestrator.listTasks().catch(() => [] as TaskRecord[])
       ])
 
@@ -361,7 +366,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const validSelected =
         currentSelected && accounts.some((a) => a.id === currentSelected)
           ? currentSelected
-          : accounts[0]?.id ?? null
+          : (accounts[0]?.id ?? null)
 
       set({
         initialized: true,
@@ -867,7 +872,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((state) => {
       const nextAccounts = state.accounts.filter((a) => a.id !== accountId)
       const nextSelected =
-        state.selectedAccountId === accountId ? nextAccounts[0]?.id ?? null : state.selectedAccountId
+        state.selectedAccountId === accountId
+          ? (nextAccounts[0]?.id ?? null)
+          : state.selectedAccountId
       const nextSecondary = state.secondaryAccountId === accountId ? null : state.secondaryAccountId
       return {
         accounts: nextAccounts,
@@ -982,7 +989,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const parts = [`新增 ${res.added}`, `更新 ${res.updated}`]
     if (res.removed > 0) parts.push(`清理失效 ${res.removed}`)
     if (res.probed !== undefined) {
-      parts.push(`检测 ${res.probed}（未送中 ${res.cleanCount ?? 0} / 送中 ${res.cnLeakedCount ?? 0}）`)
+      parts.push(
+        `检测 ${res.probed}（未送中 ${res.cleanCount ?? 0} / 送中 ${res.cnLeakedCount ?? 0}）`
+      )
     }
     get().pushToast({
       tone: (res.cnLeakedCount ?? 0) > 0 ? 'warning' : 'success',
@@ -1226,7 +1235,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     await api.rooms.delete(roomId)
     set((state) => {
       const rooms = state.rooms.filter((r) => r.id !== roomId)
-      const nextSelected = state.selectedRoomId === roomId ? rooms[0]?.id ?? null : state.selectedRoomId
+      const nextSelected =
+        state.selectedRoomId === roomId ? (rooms[0]?.id ?? null) : state.selectedRoomId
       return { rooms, selectedRoomId: nextSelected }
     })
   },
@@ -1258,10 +1268,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   refreshMcpStatus: async () => {
     const api = getMuseIsleApi()
     if (!api) return
-    const [mcpStatus, approvals] = await Promise.all([
-      api.mcp.getStatus(),
-      api.mcp.listApprovals()
-    ])
+    const [mcpStatus, approvals] = await Promise.all([api.mcp.getStatus(), api.mcp.listApprovals()])
     set({
       mcpStatus,
       pendingApprovals: approvals.filter((item) => item.decision === 'pending')
@@ -1281,7 +1288,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }))
     get().pushToast({
       tone: status.running ? 'success' : 'info',
-      title: status.running ? `本地 MCP 服务已启动 (127.0.0.1:${status.port})` : '本地 MCP 服务已停止'
+      title: status.running
+        ? `本地 MCP 服务已启动 (127.0.0.1:${status.port})`
+        : '本地 MCP 服务已停止'
     })
   },
 

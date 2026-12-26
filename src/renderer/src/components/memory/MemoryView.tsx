@@ -1,15 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import {
-  BookOpen,
-  Calendar,
-  FileText,
-  Lock,
-  Save,
-  Search,
-  Sparkles,
-  Users,
-  X
-} from 'lucide-react'
+import { BookOpen, Calendar, FileText, Lock, Save, Search, Sparkles, Users, X } from 'lucide-react'
 import type { DiaryEntrySummary, MemorySearchHit } from '@shared/types'
 import { MuseAvatar } from '@/components/common/BrandIcons'
 import { MarkdownBlock } from '@/components/common/MarkdownBlock'
@@ -202,7 +192,9 @@ export function MemoryView() {
               }}
               className={cn(
                 'rounded-md px-2.5 py-1 font-medium transition-colors',
-                activeTab === 'core' ? 'bg-surface text-ink shadow-soft' : 'text-ink-muted hover:text-ink'
+                activeTab === 'core'
+                  ? 'bg-surface text-ink shadow-soft'
+                  : 'text-ink-muted hover:text-ink'
               )}
             >
               长期记忆 (MEMORY.md)

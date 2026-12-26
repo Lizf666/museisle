@@ -146,7 +146,9 @@ export async function resolveSlotForRuntime(params: {
 
   if (slot.coreManaged) {
     if (!coreManager) {
-      throw new Error(`Built-in proxy core manager is unavailable for ${slot.protocol ?? 'core'} slot ${slot.id}`)
+      throw new Error(
+        `Built-in proxy core manager is unavailable for ${slot.protocol ?? 'core'} slot ${slot.id}`
+      )
     }
     const coreNode = await loadSlotCoreNode(slot, secretStore)
     const relayProxyUrl = isolation?.chainCoreThroughRelay

@@ -62,8 +62,8 @@ export function SubscriptionImportCard({
   const customCoreBinaryPath = useAppStore((s) => s.settings.isolation.proxyCoreBinaryPath ?? '')
   const bypassHostTun = useAppStore((s) => s.settings.isolation.bypassHostTun !== false)
   const bypassTunInterface = useAppStore((s) => s.settings.isolation.bypassTunInterface ?? '')
-  const chainCoreThroughRelay = useAppStore(
-    (s) => Boolean(s.settings.isolation.relayProxyEnabled && s.settings.isolation.chainCoreThroughRelay)
+  const chainCoreThroughRelay = useAppStore((s) =>
+    Boolean(s.settings.isolation.relayProxyEnabled && s.settings.isolation.chainCoreThroughRelay)
   )
 
   const [coreStatus, setCoreStatus] = useState<ProxyCoreStatus | null>(null)
@@ -257,7 +257,8 @@ export function SubscriptionImportCard({
       pushToast({
         tone: 'warning',
         title: '请先安装内置代理核心 (mihomo)',
-        detail: '检测到高级协议节点（如 VLESS / Hysteria2 / AnyTLS / OpenVPN），点击上方「一键安装内置核心」即可启用'
+        detail:
+          '检测到高级协议节点（如 VLESS / Hysteria2 / AnyTLS / OpenVPN），点击上方「一键安装内置核心」即可启用'
       })
       return
     }
@@ -437,7 +438,8 @@ export function SubscriptionImportCard({
           </h3>
           <p className="mt-0.5 text-[11.5px] text-ink-muted">
             原生运行 VLESS+REALITY / Hysteria2 / AnyTLS / OpenVPN / SS / VMess / Trojan / TUIC /
-            WireGuard；支持直拉订阅、导入本地 YAML/.ovpn，并基于 Instagram 移动端接口检测节点是否送中（CN）。
+            WireGuard；支持直拉订阅、导入本地 YAML/.ovpn，并基于 Instagram
+            移动端接口检测节点是否送中（CN）。
           </p>
         </div>
 
@@ -624,7 +626,9 @@ export function SubscriptionImportCard({
                   onClick={() => void handleCheckNodes(true)}
                   className="press inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-[11.5px] font-medium text-ink hover:bg-hover disabled:opacity-50"
                 >
-                  <Activity className={cn('size-3.5 text-accent-500', checking && 'animate-pulse')} />
+                  <Activity
+                    className={cn('size-3.5 text-accent-500', checking && 'animate-pulse')}
+                  />
                   仅检测选中 ({selectedIds.size})
                 </button>
               )}
@@ -697,7 +701,9 @@ export function SubscriptionImportCard({
               <button
                 type="button"
                 onClick={() =>
-                  setSelectedIds(new Set(preview.nodes.filter((n) => n.supported).map((n) => n.tempId)))
+                  setSelectedIds(
+                    new Set(preview.nodes.filter((n) => n.supported).map((n) => n.tempId))
+                  )
                 }
                 className="hover:text-ink hover:underline"
               >
@@ -716,7 +722,9 @@ export function SubscriptionImportCard({
           {/* Node List */}
           <div className="max-h-72 divide-y divide-line overflow-y-auto rounded-xl border border-line bg-surface">
             {filteredNodes.length === 0 ? (
-              <div className="py-6 text-center text-[12px] text-ink-faint">当前筛选条件下无节点</div>
+              <div className="py-6 text-center text-[12px] text-ink-faint">
+                当前筛选条件下无节点
+              </div>
             ) : (
               filteredNodes.map((node) => {
                 const probe = probeMap[node.tempId]

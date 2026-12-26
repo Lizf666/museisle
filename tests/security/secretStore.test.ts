@@ -75,10 +75,9 @@ describe('SecretStore with a local key (macOS)', () => {
       safeStorage: makeKeychain().keychain,
       localKey: new LocalKeyCipher(dir)
     })
-    expect(await Promise.all([upgraded.getSecret('proxy.a'), upgraded.getSecret('proxy.b')])).toEqual([
-      'pw-a',
-      'pw-b'
-    ])
+    expect(
+      await Promise.all([upgraded.getSecret('proxy.a'), upgraded.getSecret('proxy.b')])
+    ).toEqual(['pw-a', 'pw-b'])
     expect(Object.values(readRecords(dir)).map((r) => r.scheme)).toEqual(['local', 'local'])
 
     const { keychain, access } = makeKeychain({ denied: true })
@@ -94,7 +93,10 @@ describe('SecretStore with a local key (macOS)', () => {
 
   it('keeps old records when the keychain is denied, and still saves new ones', async () => {
     const dir = makeDir()
-    await new SecretStore({ dataDir: dir, safeStorage: makeKeychain().keychain }).setSecret('proxy.a', 'pw-a')
+    await new SecretStore({ dataDir: dir, safeStorage: makeKeychain().keychain }).setSecret(
+      'proxy.a',
+      'pw-a'
+    )
     const before = readRecords(dir)['proxy.a']
 
     const store = new SecretStore({
@@ -110,7 +112,10 @@ describe('SecretStore with a local key (macOS)', () => {
 
   it('does not lose other records when one old record is damaged', async () => {
     const dir = makeDir()
-    await new SecretStore({ dataDir: dir, safeStorage: makeKeychain().keychain }).setSecret('proxy.a', 'pw-a')
+    await new SecretStore({ dataDir: dir, safeStorage: makeKeychain().keychain }).setSecret(
+      'proxy.a',
+      'pw-a'
+    )
     const records = readRecords(dir)
     const damaged = { enc: Buffer.from('broken').toString('base64'), updatedAt: 1 }
     writeFileSync(
@@ -156,6 +161,8 @@ describe('SecretStore without a local key (Windows / Linux)', () => {
     await store.setSecret('proxy.a', 'pw-a')
     expect(access).toHaveBeenCalled()
     expect(readRecords(dir)['proxy.a']?.scheme).toBeUndefined()
-    expect(await new SecretStore({ dataDir: dir, safeStorage: keychain }).getSecret('proxy.a')).toBe('pw-a')
+    expect(
+      await new SecretStore({ dataDir: dir, safeStorage: keychain }).getSecret('proxy.a')
+    ).toBe('pw-a')
   })
 })

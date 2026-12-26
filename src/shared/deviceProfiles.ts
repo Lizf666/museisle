@@ -544,7 +544,8 @@ export const WINDOWS_DEVICE_PRESETS: readonly DevicePreset[] = [
     devicePixelRatio: 1.25,
     taskbarHeight: 48,
     vendor: 'Google Inc. (NVIDIA)',
-    renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3050 Laptop GPU (0x000025A2) Direct3D11 vs_5_0 ps_5_0, D3D11)'
+    renderer:
+      'ANGLE (NVIDIA, NVIDIA GeForce RTX 3050 Laptop GPU (0x000025A2) Direct3D11 vs_5_0 ps_5_0, D3D11)'
   }),
   makeWinPreset({
     id: 'win-rtx4060m-1600',
@@ -557,7 +558,8 @@ export const WINDOWS_DEVICE_PRESETS: readonly DevicePreset[] = [
     devicePixelRatio: 1.5,
     taskbarHeight: 48,
     vendor: 'Google Inc. (NVIDIA)',
-    renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028A0) Direct3D11 vs_5_0 ps_5_0, D3D11)'
+    renderer:
+      'ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028A0) Direct3D11 vs_5_0 ps_5_0, D3D11)'
   }),
   makeWinPreset({
     id: 'win-gtx1660s-1080',
@@ -570,7 +572,8 @@ export const WINDOWS_DEVICE_PRESETS: readonly DevicePreset[] = [
     devicePixelRatio: 1,
     taskbarHeight: 40,
     vendor: 'Google Inc. (NVIDIA)',
-    renderer: 'ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER (0x000021C4) Direct3D11 vs_5_0 ps_5_0, D3D11)'
+    renderer:
+      'ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER (0x000021C4) Direct3D11 vs_5_0 ps_5_0, D3D11)'
   }),
   makeWinPreset({
     id: 'win-irisxe-1080',
@@ -583,7 +586,8 @@ export const WINDOWS_DEVICE_PRESETS: readonly DevicePreset[] = [
     devicePixelRatio: 1.25,
     taskbarHeight: 48,
     vendor: 'Google Inc. (Intel)',
-    renderer: 'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A6) Direct3D11 vs_5_0 ps_5_0, D3D11)'
+    renderer:
+      'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A6) Direct3D11 vs_5_0 ps_5_0, D3D11)'
   }),
   makeWinPreset({
     id: 'win-irisxe-1536',
@@ -596,7 +600,8 @@ export const WINDOWS_DEVICE_PRESETS: readonly DevicePreset[] = [
     devicePixelRatio: 1.25,
     taskbarHeight: 48,
     vendor: 'Google Inc. (Intel)',
-    renderer: 'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)'
+    renderer:
+      'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)'
   }),
   makeWinPreset({
     id: 'win-uhd770-1080',
@@ -609,7 +614,8 @@ export const WINDOWS_DEVICE_PRESETS: readonly DevicePreset[] = [
     devicePixelRatio: 1,
     taskbarHeight: 48,
     vendor: 'Google Inc. (Intel)',
-    renderer: 'ANGLE (Intel, Intel(R) UHD Graphics 770 (0x00004680) Direct3D11 vs_5_0 ps_5_0, D3D11)'
+    renderer:
+      'ANGLE (Intel, Intel(R) UHD Graphics 770 (0x00004680) Direct3D11 vs_5_0 ps_5_0, D3D11)'
   }),
   makeWinPreset({
     id: 'win-uhd630-1080',
@@ -622,7 +628,8 @@ export const WINDOWS_DEVICE_PRESETS: readonly DevicePreset[] = [
     devicePixelRatio: 1,
     taskbarHeight: 40,
     vendor: 'Google Inc. (Intel)',
-    renderer: 'ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E92) Direct3D11 vs_5_0 ps_5_0, D3D11)'
+    renderer:
+      'ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E92) Direct3D11 vs_5_0 ps_5_0, D3D11)'
   }),
   makeWinPreset({
     id: 'win-uhd-laptop-1366',
@@ -894,20 +901,18 @@ export function resolveEffectiveScreenMetrics(fp: FingerprintProfile): Effective
   const availTop =
     typeof fp.screen?.availTop === 'number'
       ? fp.screen.availTop
-      : preset?.screen.availTop ?? (os === 'macos' ? 25 : 0)
+      : (preset?.screen.availTop ?? (os === 'macos' ? 25 : 0))
   const availLeft =
-    typeof fp.screen?.availLeft === 'number'
-      ? fp.screen.availLeft
-      : preset?.screen.availLeft ?? 0
+    typeof fp.screen?.availLeft === 'number' ? fp.screen.availLeft : (preset?.screen.availLeft ?? 0)
   const defaultChromeReserved = os === 'macos' ? availTop + 55 : 44
   const availWidth =
     typeof fp.screen?.availWidth === 'number' && fp.screen.availWidth > 0
       ? Math.min(width, fp.screen.availWidth)
-      : preset?.screen.availWidth ?? width
+      : (preset?.screen.availWidth ?? width)
   const availHeight =
     typeof fp.screen?.availHeight === 'number' && fp.screen.availHeight > 0
       ? Math.min(height - availTop, fp.screen.availHeight)
-      : preset?.screen.availHeight ?? Math.max(480, height - defaultChromeReserved)
+      : (preset?.screen.availHeight ?? Math.max(480, height - defaultChromeReserved))
   const devicePixelRatio: 1 | 1.25 | 1.5 | 2 =
     fp.screen?.devicePixelRatio ?? preset?.screen.devicePixelRatio ?? (os === 'macos' ? 2 : 1)
 

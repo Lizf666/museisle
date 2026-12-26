@@ -268,14 +268,14 @@ describe('Fingerprint APAC defaults, auto-follow proxy, and locked region mode',
       expect(refreshedAuto.fingerprint.regionCode).toBe('HK')
       expect(refreshedAuto.fingerprint.timezone).toBe('Asia/Hong_Kong')
       expect(refreshedAuto.fingerprint.locale).toBe('zh-HK')
-      expect(updatedEvents.some((a) => a.id === autoAcc.id && a.fingerprint.regionCode === 'HK')).toBe(
-        true
-      )
+      expect(
+        updatedEvents.some((a) => a.id === autoAcc.id && a.fingerprint.regionCode === 'HK')
+      ).toBe(true)
 
       const autoCdp = harness.cdpCommandsByAccount.get(autoAcc.id) ?? []
-      expect(
-        autoCdp.find((c) => c.method === 'Emulation.setTimezoneOverride')?.params
-      ).toEqual({ timezoneId: 'Asia/Hong_Kong' })
+      expect(autoCdp.find((c) => c.method === 'Emulation.setTimezoneOverride')?.params).toEqual({
+        timezoneId: 'Asia/Hong_Kong'
+      })
       expect(autoCdp.find((c) => c.method === 'Emulation.setLocaleOverride')?.params).toEqual({
         locale: 'zh-HK'
       })
@@ -283,12 +283,9 @@ describe('Fingerprint APAC defaults, auto-follow proxy, and locked region mode',
       // Session header guard must emit HK Accept-Language.
       const autoSession = harness.sessions.get(getAccountPartition(autoAcc.id))!
       let capturedHeaders: Record<string, string> | undefined
-      autoSession.headerHandler?.(
-        { url: 'https://muse.ai', requestHeaders: {} },
-        (res) => {
-          capturedHeaders = res.requestHeaders
-        }
-      )
+      autoSession.headerHandler?.({ url: 'https://muse.ai', requestHeaders: {} }, (res) => {
+        capturedHeaders = res.requestHeaders
+      })
       expect(capturedHeaders?.['Accept-Language']).toContain('zh-HK')
 
       // Locked JP account keeps JP timezone & locale despite HK exit probe.
@@ -299,9 +296,9 @@ describe('Fingerprint APAC defaults, auto-follow proxy, and locked region mode',
       expect(refreshedLocked.fingerprint.locale).toBe('ja-JP')
 
       const lockedCdp = harness.cdpCommandsByAccount.get(lockedAcc.id) ?? []
-      expect(
-        lockedCdp.find((c) => c.method === 'Emulation.setTimezoneOverride')?.params
-      ).toEqual({ timezoneId: 'Asia/Tokyo' })
+      expect(lockedCdp.find((c) => c.method === 'Emulation.setTimezoneOverride')?.params).toEqual({
+        timezoneId: 'Asia/Tokyo'
+      })
       expect(lockedCdp.find((c) => c.method === 'Emulation.setLocaleOverride')?.params).toEqual({
         locale: 'ja-JP'
       })

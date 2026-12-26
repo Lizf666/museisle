@@ -25,10 +25,7 @@ import {
   X
 } from 'lucide-react'
 import { getAccountIpUsage } from '@shared/proxyPool'
-import {
-  getSiteProviderSpec,
-  providerSupportsTeamMode
-} from '@shared/siteProviders'
+import { getSiteProviderSpec, providerSupportsTeamMode } from '@shared/siteProviders'
 import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/types'
 import { MuseAvatar, MuseIsleLogo, ProviderIcon } from '@/components/common/BrandIcons'
 import { cn } from '@/lib/cn'
@@ -746,7 +743,10 @@ export function Sidebar() {
                     title={`添加 ${spec.name} 账号`}
                     aria-label={`添加 ${spec.name} 账号`}
                     onClick={() =>
-                      openCreateAccountModal(spec.supportsTeamMode ? 'team' : 'standalone', provider)
+                      openCreateAccountModal(
+                        spec.supportsTeamMode ? 'team' : 'standalone',
+                        provider
+                      )
                     }
                     className="press-icon grid size-5 shrink-0 place-items-center rounded-[5px] text-ink-muted hover:bg-hover hover:text-ink"
                   >

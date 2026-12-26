@@ -30,7 +30,8 @@ const TOOL_LABELS: Record<string, string> = {
 
 function ToolCallCard({ message }: { message: OrchestratorMessage }) {
   const [expanded, setExpanded] = useState(false)
-  const label = (message.toolName && TOOL_LABELS[message.toolName]) || message.toolName || '工具调用'
+  const label =
+    (message.toolName && TOOL_LABELS[message.toolName]) || message.toolName || '工具调用'
 
   return (
     <div className="rounded-xl border border-line bg-surface/80 text-[12px]">
@@ -83,7 +84,10 @@ function ToolCallCard({ message }: { message: OrchestratorMessage }) {
 function TaskStatusPill({ task, accountName }: { task: TaskRecord; accountName?: string }) {
   const statusMap: Record<TaskRecord['status'], { label: string; cls: string }> = {
     queued: { label: '排队错峰', cls: 'border-line bg-sunken text-ink-muted' },
-    running: { label: '执行中', cls: 'border-status-busy/30 bg-status-busy/10 text-status-busy-ink' },
+    running: {
+      label: '执行中',
+      cls: 'border-status-busy/30 bg-status-busy/10 text-status-busy-ink'
+    },
     waiting_approval: {
       label: '待审批',
       cls: 'border-status-attention/30 bg-status-attention/10 text-status-attention-ink'
@@ -229,7 +233,8 @@ export function OrchestratorView() {
           <div className="flex items-center gap-2">
             <AlertCircle className="size-4 shrink-0" />
             <span>
-              尚未完成协调者模型（OpenAI 兼容 <code className="font-mono">/chat/completions</code>）与 API Key 配置，请先前往设置并测试连接。
+              尚未完成协调者模型（OpenAI 兼容 <code className="font-mono">/chat/completions</code>
+              ）与 API Key 配置，请先前往设置并测试连接。
             </span>
           </div>
           <button
@@ -254,8 +259,9 @@ export function OrchestratorView() {
                 </div>
                 <h2 className="text-[16px] font-semibold text-ink">向协调者下达目标</h2>
                 <p className="mt-1.5 text-[13px] leading-relaxed text-ink-secondary">
-                  协调者不会亲自替代干活，而是结合 <strong className="text-ink">MEMORY.md</strong>、近期日记与团队 Muse 的
-                  <strong className="text-ink"> 身份备注</strong>，自动拆解并错峰派发给合适的团队 Muse，再汇总最终结果。
+                  协调者不会亲自替代干活，而是结合 <strong className="text-ink">MEMORY.md</strong>
+                  、近期日记与团队 Muse 的<strong className="text-ink"> 身份备注</strong>
+                  ，自动拆解并错峰派发给合适的团队 Muse，再汇总最终结果。
                 </p>
 
                 <div className="mt-5 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -403,9 +409,7 @@ export function OrchestratorView() {
             </p>
             <div className="space-y-2 overflow-y-auto">
               {teamAccounts.length === 0 ? (
-                <div className="py-6 text-center text-[12px] text-ink-faint">
-                  暂无协作团队 Muse
-                </div>
+                <div className="py-6 text-center text-[12px] text-ink-faint">暂无协作团队 Muse</div>
               ) : (
                 teamAccounts.map((acc) => {
                   const live = getLiveStateMeta(

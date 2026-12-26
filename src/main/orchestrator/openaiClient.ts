@@ -262,9 +262,7 @@ export function parseJsonFallbackToolCalls(content: string): {
         const item = rawCalls[i]!
         if (typeof item.name !== 'string' || !item.name.trim()) continue
         const argsStr =
-          typeof item.arguments === 'string'
-            ? item.arguments
-            : JSON.stringify(item.arguments ?? {})
+          typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments ?? {})
         validCalls.push({
           id: `json_call_${Date.now()}_${i}`,
           type: 'function',
@@ -466,7 +464,10 @@ export class OpenAiCompatClient {
     return Buffer.concat(chunks).toString('utf8')
   }
 
-  private buildCompletionPayload(request: ChatCompletionRequest, stream: boolean): {
+  private buildCompletionPayload(
+    request: ChatCompletionRequest,
+    stream: boolean
+  ): {
     body: Record<string, unknown>
     effectiveToolMode: OrchestratorToolCallMode
   } {
@@ -508,7 +509,9 @@ export class OpenAiCompatClient {
 
     const text = await this.readFullBody(res.stream)
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw new Error(`OpenAI /chat/completions failed (HTTP ${res.statusCode}): ${text.slice(0, 400)}`)
+      throw new Error(
+        `OpenAI /chat/completions failed (HTTP ${res.statusCode}): ${text.slice(0, 400)}`
+      )
     }
 
     let parsed: Record<string, unknown>
@@ -536,9 +539,7 @@ export class OpenAiCompatClient {
             function: {
               name: fn.name.trim(),
               arguments:
-                typeof fn.arguments === 'string'
-                  ? fn.arguments
-                  : JSON.stringify(fn.arguments ?? {})
+                typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments ?? {})
             }
           })
         }
@@ -825,7 +826,9 @@ export class OpenAiCompatClient {
     const parsed = JSON.parse(bodyText) as Record<string, unknown>
     const list = Array.isArray(parsed.data) ? parsed.data : []
     const ids = list
-      .map((item) => (item && typeof item === 'object' ? (item as Record<string, unknown>).id : null))
+      .map((item) =>
+        item && typeof item === 'object' ? (item as Record<string, unknown>).id : null
+      )
       .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
     return Array.from(new Set(ids)).sort()
   }

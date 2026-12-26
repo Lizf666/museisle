@@ -108,8 +108,7 @@ function withSlotAssignedAccounts<T extends PoolSlotLike>(
     seen.add(id)
     unique.push(id)
   }
-  const status: ProxySlotStatus =
-    statusOverride ?? (unique.length > 0 ? 'assigned' : 'available')
+  const status: ProxySlotStatus = statusOverride ?? (unique.length > 0 ? 'assigned' : 'available')
   return {
     ...slot,
     poolId: normalizeSlotPoolId(slot.poolId),
@@ -159,7 +158,10 @@ export function pickBestSlotInPool<T extends PoolSlotLike>(
   }
 ): T | undefined {
   const targetPoolId = normalizeSlotPoolId(poolId)
-  const limit = clampMaxAccountsPerProxy(options?.maxAccountsPerProxy, DEFAULT_MAX_ACCOUNTS_PER_PROXY)
+  const limit = clampMaxAccountsPerProxy(
+    options?.maxAccountsPerProxy,
+    DEFAULT_MAX_ACCOUNTS_PER_PROXY
+  )
   const isUnlimited = limit === UNLIMITED_ACCOUNTS_PER_PROXY
   const excludeCnLeaked = options?.excludeCnLeaked !== false
   const excludeIds = options?.excludeSlotIds
@@ -193,8 +195,14 @@ export function pickBestSlotInPool<T extends PoolSlotLike>(
     if (cnDiff !== 0) return cnDiff
     const loadDiff = getSlotAssignedAccountIds(a).length - getSlotAssignedAccountIds(b).length
     if (loadDiff !== 0) return loadDiff
-    const latA = typeof a.lastLatencyMs === 'number' && a.lastLatencyMs > 0 ? a.lastLatencyMs : Number.POSITIVE_INFINITY
-    const latB = typeof b.lastLatencyMs === 'number' && b.lastLatencyMs > 0 ? b.lastLatencyMs : Number.POSITIVE_INFINITY
+    const latA =
+      typeof a.lastLatencyMs === 'number' && a.lastLatencyMs > 0
+        ? a.lastLatencyMs
+        : Number.POSITIVE_INFINITY
+    const latB =
+      typeof b.lastLatencyMs === 'number' && b.lastLatencyMs > 0
+        ? b.lastLatencyMs
+        : Number.POSITIVE_INFINITY
     if (latA !== latB) return latA - latB
     return (a.createdAt ?? 0) - (b.createdAt ?? 0)
   })
@@ -224,7 +232,10 @@ export function planPoolAssignment<T extends PoolSlotLike>(
   keep: (accountId: string) => boolean = () => false,
   options?: PoolAssignmentOptions
 ): PoolAssignmentPlan<T> {
-  const limit = clampMaxAccountsPerProxy(options?.maxAccountsPerProxy, DEFAULT_MAX_ACCOUNTS_PER_PROXY)
+  const limit = clampMaxAccountsPerProxy(
+    options?.maxAccountsPerProxy,
+    DEFAULT_MAX_ACCOUNTS_PER_PROXY
+  )
   const isUnlimited = limit === UNLIMITED_ACCOUNTS_PER_PROXY
   const excludeCnLeaked = Boolean(options?.excludeCnLeaked)
   const targetPoolId = options?.poolId ? normalizeSlotPoolId(options.poolId) : undefined
@@ -333,7 +344,10 @@ export function assignSpecificPoolSlot<T extends PoolSlotLike>(
   accountId: string,
   options?: PoolAssignmentOptions
 ): { pool: T[]; slot: T } {
-  const limit = clampMaxAccountsPerProxy(options?.maxAccountsPerProxy, DEFAULT_MAX_ACCOUNTS_PER_PROXY)
+  const limit = clampMaxAccountsPerProxy(
+    options?.maxAccountsPerProxy,
+    DEFAULT_MAX_ACCOUNTS_PER_PROXY
+  )
   const target = pool.find((s) => s.id === slotId)
   if (!target) {
     throw new Error(`Proxy slot not found: ${slotId}`)

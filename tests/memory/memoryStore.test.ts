@@ -2,7 +2,12 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { MemorySettings, MuseAccount, MuseBridgeActivityEvent, TaskRecord } from '@shared/types'
+import type {
+  MemorySettings,
+  MuseAccount,
+  MuseBridgeActivityEvent,
+  TaskRecord
+} from '@shared/types'
 import { createDeterministicFingerprint } from '../../src/main/store/appStore'
 import { MemoryStore } from '../../src/main/memory/memoryStore'
 import { DiarySummarizer } from '../../src/main/memory/diarySummarizer'
@@ -166,11 +171,23 @@ describe('MemoryStore & DiarySummarizer', () => {
     const ts = new Date(2026, 11, 22, 11, 0, 0).getTime()
 
     store.recordDispatchedTask(
-      makeTask({ id: 't1', accountId: alpha.id, title: 'Alpha confidential work', completedAt: ts, updatedAt: ts }),
+      makeTask({
+        id: 't1',
+        accountId: alpha.id,
+        title: 'Alpha confidential work',
+        completedAt: ts,
+        updatedAt: ts
+      }),
       alpha
     )
     store.recordDispatchedTask(
-      makeTask({ id: 't2', accountId: beta.id, title: 'Beta public work', completedAt: ts, updatedAt: ts }),
+      makeTask({
+        id: 't2',
+        accountId: beta.id,
+        title: 'Beta public work',
+        completedAt: ts,
+        updatedAt: ts
+      }),
       beta
     )
     store.appendCoreMemory('Alpha prefers concise bullet points', { account: alpha })

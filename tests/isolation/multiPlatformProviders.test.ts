@@ -10,10 +10,7 @@ import {
 import type { MuseAccount } from '@shared/types'
 import { AccountAvatarService } from '../../src/main/isolation/accountAvatarService'
 import { LocalProxyBridgeManager } from '../../src/main/isolation/localProxyBridge'
-import {
-  evaluatePopupOpenRequest,
-  isConfinedPopupUrl
-} from '../../src/main/isolation/oauthGuard'
+import { evaluatePopupOpenRequest, isConfinedPopupUrl } from '../../src/main/isolation/oauthGuard'
 import type {
   BrowserWindowLike,
   WebContentsLike,
@@ -513,11 +510,24 @@ describe('CN-leak interception scoped strictly to Muse (Hark & Hey Momo exempt)'
       lastIgCountryCode: 'CN'
     })
 
-    const muse = await store.createAccount({ provider: 'muse', name: 'Muse CN', proxySlotId: cnSlotId })
-    const hark = await store.createAccount({ provider: 'hark', name: 'Hark CN', proxySlotId: cnSlotId })
-    const momo = await store.createAccount({ provider: 'heymomo', name: 'Momo CN', proxySlotId: cnSlotId })
+    const muse = await store.createAccount({
+      provider: 'muse',
+      name: 'Muse CN',
+      proxySlotId: cnSlotId
+    })
+    const hark = await store.createAccount({
+      provider: 'hark',
+      name: 'Hark CN',
+      proxySlotId: cnSlotId
+    })
+    const momo = await store.createAccount({
+      provider: 'heymomo',
+      name: 'Momo CN',
+      proxySlotId: cnSlotId
+    })
 
-    const calls: Array<{ accountId: string; checkCnLeak?: boolean; blockCnLeakedProxy?: boolean }> = []
+    const calls: Array<{ accountId: string; checkCnLeak?: boolean; blockCnLeakedProxy?: boolean }> =
+      []
     const { runtime, createdViews } = createMockRuntime(store, async (params) => {
       calls.push({
         accountId: params.account.id,
@@ -689,8 +699,16 @@ describe('CN-leak interception scoped strictly to Muse (Hark & Hey Momo exempt)'
       { creds: { scheme: 'http', host: '203.0.113.70', port: 8080 } }
     ])
     const deadSlotId = added[0]!.id
-    const hark = await store.createAccount({ provider: 'hark', name: 'Hark Dead', proxySlotId: deadSlotId })
-    const momo = await store.createAccount({ provider: 'heymomo', name: 'Momo Dead', proxySlotId: deadSlotId })
+    const hark = await store.createAccount({
+      provider: 'hark',
+      name: 'Hark Dead',
+      proxySlotId: deadSlotId
+    })
+    const momo = await store.createAccount({
+      provider: 'heymomo',
+      name: 'Momo Dead',
+      proxySlotId: deadSlotId
+    })
 
     const { runtime, createdViews } = createMockRuntime(store, async () => ({
       ok: false,
@@ -730,8 +748,16 @@ describe('CN-leak interception scoped strictly to Muse (Hark & Hey Momo exempt)'
       lastIgCountryCode: 'CN'
     })
 
-    const muse = await store.createAccount({ provider: 'muse', name: 'Muse Auto', proxySlotId: null })
-    const hark = await store.createAccount({ provider: 'hark', name: 'Hark Auto', proxySlotId: null })
+    const muse = await store.createAccount({
+      provider: 'muse',
+      name: 'Muse Auto',
+      proxySlotId: null
+    })
+    const hark = await store.createAccount({
+      provider: 'hark',
+      name: 'Hark Auto',
+      proxySlotId: null
+    })
 
     const result = await store.autoAssignProxyPool()
     expect(result.assignedCount).toBe(1)
@@ -749,7 +775,11 @@ describe('CN-leak interception scoped strictly to Muse (Hark & Hey Momo exempt)'
       lastCnLeakStatus: 'clean',
       lastIgCountryCode: 'JP'
     })
-    const momo = await store.createAccount({ provider: 'heymomo', name: 'Momo Prefer Clean', proxySlotId: null })
+    const momo = await store.createAccount({
+      provider: 'heymomo',
+      name: 'Momo Prefer Clean',
+      proxySlotId: null
+    })
     await store.releaseAccountProxy(hark.id)
     await store.autoAssignProxyPool()
 

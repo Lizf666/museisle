@@ -4,8 +4,14 @@ const NODE_ERROR_RULES: ReadonlyArray<[RegExp, string]> = [
     /x509|certificate|reality|tls: |handshake fail/i,
     '与节点握手失败（密钥、SNI 或证书对不上，订阅可能已更新）'
   ],
-  [/need auth|\b407\b|auth(?:entication)?\b.*(?:fail|reject)|(?:invalid|wrong) password/i, '节点账号或密码不正确'],
-  [/dns resolve failed|couldn't find ip|no such host|resolve proxy hostname|ENOTFOUND|EAI_AGAIN/i, '节点域名解析失败'],
+  [
+    /need auth|\b407\b|auth(?:entication)?\b.*(?:fail|reject)|(?:invalid|wrong) password/i,
+    '节点账号或密码不正确'
+  ],
+  [
+    /dns resolve failed|couldn't find ip|no such host|resolve proxy hostname|ENOTFOUND|EAI_AGAIN/i,
+    '节点域名解析失败'
+  ],
   [
     /network is unreachable|no route to host|ENETUNREACH|EHOSTUNREACH|no such (?:network )?(?:device|interface)|interface not found/i,
     '本机网络不通，或绑定的网卡不可用'

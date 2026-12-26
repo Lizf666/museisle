@@ -107,9 +107,9 @@ describe('AppStore theme defaults & one-time light theme migration', () => {
     // When user explicitly configures a cap (3), further bindings on that slot are blocked
     const cur = store.getSettings()
     await store.updateSettings({ isolation: { ...cur.isolation, maxAccountsPerProxy: 3 } })
-    await expect(
-      store.createAccount({ name: 'Muse 5', proxySlotId: slot!.id })
-    ).rejects.toThrow(/account limit \(4\/3\)/i)
+    await expect(store.createAccount({ name: 'Muse 5', proxySlotId: slot!.id })).rejects.toThrow(
+      /account limit \(4\/3\)/i
+    )
 
     // Quarantining Muse 1 quarantines the shared slot and detaches all peer accounts
     const q = await store.quarantineAccount(a1.id, 'Checkpoint')

@@ -23,7 +23,8 @@ export function trackCoreDialErrors(localUrls: readonly string[]): {
       for (const line of lines) {
         const match = TCP_DIAL_ERROR_RE.exec(line)
         const url = match ? localUrls[Number(match[1])] : undefined
-        if (url) lastDialError.set(url, { message: match![2]!.replaceAll('\\"', '"'), at: Date.now() })
+        if (url)
+          lastDialError.set(url, { message: match![2]!.replaceAll('\\"', '"'), at: Date.now() })
       }
     },
     dispose: () => {

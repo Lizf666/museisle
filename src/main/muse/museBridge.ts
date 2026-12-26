@@ -13,11 +13,7 @@
 import { randomUUID } from 'node:crypto'
 import { ipcMain } from 'electron'
 import { MUSE_TEAM_BRIDGE_CHANNELS, type IsolationAlertEvent } from '@shared/ipc'
-import type {
-  AccountLiveState,
-  ManualObserverMode,
-  MuseBridgeActivityEvent
-} from '@shared/types'
+import type { AccountLiveState, ManualObserverMode, MuseBridgeActivityEvent } from '@shared/types'
 import type {
   MuseTeamBridgeCommand,
   MuseTeamBridgeCommandResult
@@ -89,9 +85,11 @@ export class MuseBridge {
     this.registerIpc(MUSE_TEAM_BRIDGE_CHANNELS.reportState, (event, rawPayload) => {
       const accountId = this.resolveVerifiedTeamAccountId(event.sender.id)
       if (!accountId) return
-      const payload = (rawPayload && typeof rawPayload === 'object'
-        ? rawPayload
-        : {}) as { liveState?: AccountLiveState; sessionTitle?: string; url?: string }
+      const payload = (rawPayload && typeof rawPayload === 'object' ? rawPayload : {}) as {
+        liveState?: AccountLiveState
+        sessionTitle?: string
+        url?: string
+      }
 
       this.runtime.updateLiveState(accountId, {
         liveState: payload.liveState,
@@ -120,9 +118,11 @@ export class MuseBridge {
         return
       }
 
-      const payload = (rawPayload && typeof rawPayload === 'object'
-        ? rawPayload
-        : {}) as { sessionTitle?: string; summaryText?: string; timestamp?: number }
+      const payload = (rawPayload && typeof rawPayload === 'object' ? rawPayload : {}) as {
+        sessionTitle?: string
+        summaryText?: string
+        timestamp?: number
+      }
 
       this.onActivity?.({
         accountId,
@@ -138,9 +138,10 @@ export class MuseBridge {
       const accountId = this.resolveVerifiedTeamAccountId(event.sender.id)
       if (!accountId) return
 
-      const payload = (rawPayload && typeof rawPayload === 'object'
-        ? rawPayload
-        : {}) as { healthy?: boolean; warning?: string }
+      const payload = (rawPayload && typeof rawPayload === 'object' ? rawPayload : {}) as {
+        healthy?: boolean
+        warning?: string
+      }
       const healthy = payload.healthy !== false
 
       this.runtime.updateLiveState(accountId, {
@@ -263,21 +264,15 @@ export class MuseBridge {
     return parseMuseReplyResult({ ok: true, ...(res.data as Record<string, unknown>) })
   }
 
-  async updateObserverSettings(
-    mode: ManualObserverMode,
-    debounceMs: number
-  ): Promise<void> {
+  async updateObserverSettings(mode: ManualObserverMode, debounceMs: number): Promise<void> {
     const accounts = this.store.listAccounts()
     for (const account of accounts) {
       if (!canInjectMuseBridge(account)) continue
       const wc = this.runtime.getAccountWebContents(account.id)
       if (!wc || wc.isDestroyed()) continue
-      await this.sendCommand(
-        account.id,
-        'configure_observer',
-        { mode, debounceMs },
-        5_000
-      ).catch(() => undefined)
+      await this.sendCommand(account.id, 'configure_observer', { mode, debounceMs }, 5_000).catch(
+        () => undefined
+      )
     }
   }
 
@@ -293,7 +288,10 @@ export class MuseBridge {
     let wc = this.runtime.getAccountWebContents(accountId)
     if (!wc) {
       const snapshot = await this.runtime.ensureTeamAccountReady(accountId)
-      if (snapshot.liveState === 'blocked' || snapshot.network.proxyStatus === 'blocked_fail_closed') {
+      if (
+        snapshot.liveState === 'blocked' ||
+        snapshot.network.proxyStatus === 'blocked_fail_closed'
+      ) {
         throw new Error(
           snapshot.network.lastError ?? 'Muse account is blocked by Fail-Closed proxy guard'
         )

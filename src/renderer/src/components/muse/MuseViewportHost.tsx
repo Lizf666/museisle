@@ -72,7 +72,9 @@ function BlockingBanner({
             当前节点：{proxySlot.label || `${proxySlot.host}:${proxySlot.port}`}
           </p>
         )}
-        <p className="mt-2 text-[12.5px] leading-relaxed break-words text-ink-secondary">{reason}</p>
+        <p className="mt-2 text-[12.5px] leading-relaxed break-words text-ink-secondary">
+          {reason}
+        </p>
 
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
           {isQuarantined ? (
@@ -206,7 +208,7 @@ export function MuseViewportHost() {
   const secondaryAccount = useMemo(
     () =>
       splitViewEnabled && secondaryAccountId
-        ? accounts.find((a) => a.id === secondaryAccountId) ?? null
+        ? (accounts.find((a) => a.id === secondaryAccountId) ?? null)
         : null,
     [accounts, splitViewEnabled, secondaryAccountId]
   )
@@ -282,7 +284,9 @@ export function MuseViewportHost() {
           if (run !== layoutRunRef.current) return
         }
         if (splitActive && secondaryId && bounds.secondary && !secondaryBlocked) {
-          await api.views.activate(secondaryId, bounds.secondary, 'secondary').catch(() => undefined)
+          await api.views
+            .activate(secondaryId, bounds.secondary, 'secondary')
+            .catch(() => undefined)
         }
       } else {
         api.views.setBounds({
@@ -456,7 +460,8 @@ export function MuseViewportHost() {
             <div className="flex items-center gap-1.5">
               <AlertTriangle className="size-3.5 shrink-0" />
               <span>
-                站点适配层降级提示：{primaryRuntime.adapterWarning}（手动使用与防连坐隔离 100% 不受影响）
+                站点适配层降级提示：{primaryRuntime.adapterWarning}（手动使用与防连坐隔离 100%
+                不受影响）
               </span>
             </div>
           </div>
@@ -474,7 +479,11 @@ export function MuseViewportHost() {
               account={account}
               proxySlot={account.proxySlotId ? proxyMap.get(account.proxySlotId) : undefined}
               runtime={runtime}
-              onReload={() => void getMuseIsleApi()?.views.reload(account.id).catch(() => undefined)}
+              onReload={() =>
+                void getMuseIsleApi()
+                  ?.views.reload(account.id)
+                  .catch(() => undefined)
+              }
               onChangeProxy={() => openEditAccountModal(account.id)}
             />
           )
@@ -500,13 +509,19 @@ export function MuseViewportHost() {
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center bg-main text-center text-ink-faint">
               {hideNative ? (
-                <p className="text-[12.5px] text-ink-muted">弹窗或浮层打开中，原生视图已临时暂停展示…</p>
+                <p className="text-[12.5px] text-ink-muted">
+                  弹窗或浮层打开中，原生视图已临时暂停展示…
+                </p>
               ) : (
                 <div className="space-y-2">
                   {primarySpec.id === 'muse' ? (
                     <MuseIsleLogo size={40} className="mx-auto opacity-85" />
                   ) : (
-                    <ProviderIcon provider={primarySpec.id} size={40} className="mx-auto opacity-90" />
+                    <ProviderIcon
+                      provider={primarySpec.id}
+                      size={40}
+                      className="mx-auto opacity-90"
+                    />
                   )}
                   <p className="text-[13px] font-medium text-ink-secondary">
                     正在隔离容器中渲染 {primaryEntryUrl}

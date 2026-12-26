@@ -59,11 +59,7 @@ export interface MuseTaskDispatcher {
 }
 
 export interface TaskExecutorLike {
-  sendPromptAndWait(
-    accountId: string,
-    prompt: string,
-    timeoutMs?: number
-  ): Promise<MuseReplyResult>
+  sendPromptAndWait(accountId: string, prompt: string, timeoutMs?: number): Promise<MuseReplyResult>
 }
 
 export interface StaggeredTaskSchedulerOptions {
@@ -127,7 +123,10 @@ export class StaggeredTaskScheduler implements MuseTaskDispatcher {
   private readonly sleepFn: (ms: number, signal?: AbortSignal) => Promise<void>
   private readonly nowFn: () => number
   private readonly onTaskUpdated?: (task: TaskRecord) => void
-  private readonly onTaskCompleted?: (task: TaskRecord, account: MuseAccount) => void | Promise<void>
+  private readonly onTaskCompleted?: (
+    task: TaskRecord,
+    account: MuseAccount
+  ) => void | Promise<void>
 
   private readonly accountQueues = new Map<string, QueuedEntry[]>()
   private readonly activeAccounts = new Set<string>()
@@ -427,7 +426,11 @@ export class StaggeredTaskScheduler implements MuseTaskDispatcher {
     })
 
     try {
-      const result = await this.bridge.sendPromptAndWait(accountId, entry.task.prompt, entry.timeoutMs)
+      const result = await this.bridge.sendPromptAndWait(
+        accountId,
+        entry.task.prompt,
+        entry.timeoutMs
+      )
 
       if (entry.abortController.signal.aborted) {
         return

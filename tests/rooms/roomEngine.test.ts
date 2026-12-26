@@ -9,7 +9,10 @@ import type {
   MuseDispatchInput,
   MuseLiveStateView
 } from '../../src/main/orchestrator/dispatcherPort'
-import type { OrchestratorEngine, RunDelegatedGoalResult } from '../../src/main/orchestrator/orchestratorEngine'
+import type {
+  OrchestratorEngine,
+  RunDelegatedGoalResult
+} from '../../src/main/orchestrator/orchestratorEngine'
 import { parseRoomMentions, RoomEngine } from '../../src/main/rooms/roomEngine'
 import { AppStore } from '../../src/main/store/appStore'
 

@@ -84,10 +84,9 @@ describe('visibilityGuard (5-layer standalone airgap)', () => {
   })
 
   it('sanitizes room membership and strips standalone accounts from existing rooms', () => {
-    expect(sanitizeRoomMembers(['team-a', 'solo-1', 'team-a', 'unknown', 'team-b'], allAccounts)).toEqual([
-      'team-a',
-      'team-b'
-    ])
+    expect(
+      sanitizeRoomMembers(['team-a', 'solo-1', 'team-a', 'unknown', 'team-b'], allAccounts)
+    ).toEqual(['team-a', 'team-b'])
 
     const room: Room = {
       id: 'room-1',

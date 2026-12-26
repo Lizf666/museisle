@@ -202,9 +202,9 @@ describe('MuseIsleMcpServer & ApprovalGate', () => {
     // 2. Default `both` routing policy exposes all 6 tools
     const listBoth = await mcpRpc(endpoint, token, 'tools/list')
     expect(listBoth.status).toBe(200)
-    const namesBoth = (
-      (listBoth.body.result as { tools: Array<{ name: string }> }).tools
-    ).map((t) => t.name)
+    const namesBoth = (listBoth.body.result as { tools: Array<{ name: string }> }).tools.map(
+      (t) => t.name
+    )
     expect(namesBoth).toEqual(
       expect.arrayContaining([
         'list_muses',
@@ -219,18 +219,18 @@ describe('MuseIsleMcpServer & ApprovalGate', () => {
     // 3. `orchestrator_only` hides `send_to_muse`
     await appStore.updateMcpSettings({ routingPolicy: 'orchestrator_only' })
     const listOrch = await mcpRpc(endpoint, token, 'tools/list')
-    const namesOrch = (
-      (listOrch.body.result as { tools: Array<{ name: string }> }).tools
-    ).map((t) => t.name)
+    const namesOrch = (listOrch.body.result as { tools: Array<{ name: string }> }).tools.map(
+      (t) => t.name
+    )
     expect(namesOrch).toContain('delegate_task')
     expect(namesOrch).not.toContain('send_to_muse')
 
     // 4. `direct_only` hides `delegate_task`
     await appStore.updateMcpSettings({ routingPolicy: 'direct_only' })
     const listDirect = await mcpRpc(endpoint, token, 'tools/list')
-    const namesDirect = (
-      (listDirect.body.result as { tools: Array<{ name: string }> }).tools
-    ).map((t) => t.name)
+    const namesDirect = (listDirect.body.result as { tools: Array<{ name: string }> }).tools.map(
+      (t) => t.name
+    )
     expect(namesDirect).toContain('send_to_muse')
     expect(namesDirect).not.toContain('delegate_task')
 
@@ -282,7 +282,9 @@ describe('MuseIsleMcpServer & ApprovalGate', () => {
     const delegateParsed = parseToolText(delegateRes.body)
     expect(delegateParsed.isError).toBe(false)
     expect(delegateParsed.payload.status).toBe('completed')
-    expect(delegateParsed.payload.resultText).toBe('Orchestrated answer for: Summarize recent releases')
+    expect(delegateParsed.payload.resultText).toBe(
+      'Orchestrated answer for: Summarize recent releases'
+    )
 
     const queryResult = await mcpRpc(endpoint, token, 'tools/call', {
       name: 'get_task_result',

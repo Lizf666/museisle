@@ -113,7 +113,8 @@ export const ORCHESTRATOR_TOOLS: OpenAiToolDefinition[] = [
     type: 'function',
     function: {
       name: 'wait_for_task',
-      description: 'Wait for a dispatched Muse task to reach a terminal state (completed/failed/cancelled).',
+      description:
+        'Wait for a dispatched Muse task to reach a terminal state (completed/failed/cancelled).',
       parameters: {
         type: 'object',
         properties: {
@@ -153,7 +154,8 @@ export const ORCHESTRATOR_TOOLS: OpenAiToolDefinition[] = [
     type: 'function',
     function: {
       name: 'read_memory',
-      description: 'Read long-term MEMORY.md or a specific team Muse archive (muses/<account_id>.md).',
+      description:
+        'Read long-term MEMORY.md or a specific team Muse archive (muses/<account_id>.md).',
       parameters: {
         type: 'object',
         properties: {
@@ -206,7 +208,8 @@ export const ORCHESTRATOR_TOOLS: OpenAiToolDefinition[] = [
     type: 'function',
     function: {
       name: 'update_memory',
-      description: 'Append a concise durable preference, project context, or team Muse capability note to MEMORY.md.',
+      description:
+        'Append a concise durable preference, project context, or team Muse capability note to MEMORY.md.',
       parameters: {
         type: 'object',
         properties: {
@@ -231,7 +234,7 @@ const PURE_DISPATCHER_SYSTEM_PROMPT = [
   '',
   '## Non-Negotiable Operating Rules',
   '1. NEVER perform heavy research, long writing, coding, or deep analysis yourself.',
-  '2. ALWAYS inspect the visible team Muses (`list_team_muses`) and pay close attention to each Muse\'s manual `roleNote`, live status, health, and recent memory/diary context.',
+  "2. ALWAYS inspect the visible team Muses (`list_team_muses`) and pay close attention to each Muse's manual `roleNote`, live status, health, and recent memory/diary context.",
   '3. Decompose non-trivial user requests into clear, self-contained subtasks and delegate them to the best-suited team Muse(s) via `dispatch_to_muse`.',
   '4. Track delegated subtasks via `wait_for_task` or `get_task_status`. If a Muse requires manual approval (`waiting_approval`), report clearly so the user can intervene.',
   '5. Once delegated subtasks finish, synthesize their findings into a crisp, well-structured final deliverable citing which Muse produced what.',
@@ -239,12 +242,12 @@ const PURE_DISPATCHER_SYSTEM_PROMPT = [
   '7. Use `read_memory`, `search_diary`, and `update_memory` to maintain durable team continuity.',
   '',
   '## Critical: User-Perspective Rule for `dispatch_to_muse`',
-  '1. `dispatch_to_muse` types your `prompt` **verbatim** into the target Muse web chat input box and submits it as a normal user message. From that Muse\'s perspective, it is talking directly with the user — it has no awareness of any orchestrator or relay layer.',
+  "1. `dispatch_to_muse` types your `prompt` **verbatim** into the target Muse web chat input box and submits it as a normal user message. From that Muse's perspective, it is talking directly with the user — it has no awareness of any orchestrator or relay layer.",
   '2. ALWAYS write `prompt` in the **user\'s own direct first-person voice**. NEVER refer to the user in the third person (e.g., NEVER write "用户让我给你发个消息", "The user asked me to...", or "Coordinator task:").',
   '3. NEVER wrap messages in relay or delivery-confirmation meta-instructions (e.g., NEVER write "Please send a brief greeting: \'...\' Then report whether you were able to deliver it.").',
   '   - If the user asks you to say hello or send a specific message to a Muse, put that exact natural message in `prompt` directly (e.g., "你好！" instead of asking Muse to send a greeting).',
   '   - For complex delegated subtasks, phrase them as direct, natural requests from the user with the needed context (e.g., "请帮我分析一下……"), not as an internal dispatch ticket.',
-  '4. Match the user\'s language by default when writing `prompt`, unless the user explicitly asks to write in another language.'
+  "4. Match the user's language by default when writing `prompt`, unless the user explicitly asks to write in another language."
 ].join('\n')
 
 function safeParseJsonObject(raw: string): Record<string, unknown> {
@@ -279,8 +282,7 @@ export class OrchestratorEngine {
     this.memoryStore = deps.memoryStore
     this.dispatcher = deps.dispatcher
     this.clientFactory =
-      deps.clientFactory ??
-      ((config, apiKey) => new OpenAiCompatClient({ config, apiKey }))
+      deps.clientFactory ?? ((config, apiKey) => new OpenAiCompatClient({ config, apiKey }))
     this.onStreamEvent = deps.onStreamEvent
     this.defaultMaxIterations = Math.max(1, deps.maxIterations ?? 10)
   }
@@ -420,13 +422,16 @@ export class OrchestratorEngine {
       const liveStates = this.dispatcher.getLiveStates()
       const memorySettings = this.appStore.getMemorySettings()
 
-      const contextBlock = this.memoryStore.buildOrchestratorContext(
-        visibleAccounts,
-        liveStates,
-        { tokenBudget: memorySettings.contextTokenBudget }
-      )
+      const contextBlock = this.memoryStore.buildOrchestratorContext(visibleAccounts, liveStates, {
+        tokenBudget: memorySettings.contextTokenBudget
+      })
 
-      const systemParts = [PURE_DISPATCHER_SYSTEM_PROMPT, '', '## Current Workspace Context', contextBlock]
+      const systemParts = [
+        PURE_DISPATCHER_SYSTEM_PROMPT,
+        '',
+        '## Current Workspace Context',
+        contextBlock
+      ]
       if (options?.extraContext?.trim()) {
         systemParts.push('', '## Additional Scope Context', options.extraContext.trim())
       }
@@ -636,7 +641,8 @@ export class OrchestratorEngine {
         }
 
         case 'dispatch_to_muse': {
-          const accountId = typeof toolArgs.account_id === 'string' ? toolArgs.account_id.trim() : ''
+          const accountId =
+            typeof toolArgs.account_id === 'string' ? toolArgs.account_id.trim() : ''
           const prompt = typeof toolArgs.prompt === 'string' ? toolArgs.prompt.trim() : ''
           const title = typeof toolArgs.title === 'string' ? toolArgs.title.trim() : undefined
           if (!prompt) {
@@ -718,7 +724,8 @@ export class OrchestratorEngine {
               content: this.memoryStore.readCoreMemory()
             })
           }
-          const accountId = typeof toolArgs.account_id === 'string' ? toolArgs.account_id.trim() : ''
+          const accountId =
+            typeof toolArgs.account_id === 'string' ? toolArgs.account_id.trim() : ''
           const account = assertTeamAccount(latestVisible, accountId)
           return JSON.stringify({
             ok: true,

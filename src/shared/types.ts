@@ -10,13 +10,7 @@ export type AccountVisibility = 'team' | 'standalone'
 export type AccountHealth = 'active' | 'checkpoint' | 'banned' | 'quarantined'
 
 export type AccountLiveState =
-  | 'offline'
-  | 'connecting'
-  | 'idle'
-  | 'streaming'
-  | 'waiting_approval'
-  | 'blocked'
-  | 'error'
+  'offline' | 'connecting' | 'idle' | 'streaming' | 'waiting_approval' | 'blocked' | 'error'
 
 export type ProxyScheme = 'http' | 'https' | 'socks5' | 'socks5h'
 
@@ -537,8 +531,9 @@ export interface OrchestratorConfig {
   customProxyUrl?: string
 }
 
-export interface OrchestratorConfigUpdateInput
-  extends Partial<Omit<OrchestratorConfig, 'apiKeyRef' | 'hasApiKey'>> {
+export interface OrchestratorConfigUpdateInput extends Partial<
+  Omit<OrchestratorConfig, 'apiKeyRef' | 'hasApiKey'>
+> {
   /** Optional new plaintext API key; encrypted via `safeStorage` into `SecretStore`. */
   apiKey?: string
   /** Explicitly clear the stored API key. */
@@ -558,12 +553,7 @@ export interface OrchestratorTestResult {
 export type TaskSource = 'orchestrator' | 'room' | 'mcp_delegate' | 'mcp_direct' | 'manual'
 
 export type TaskStatus =
-  | 'queued'
-  | 'running'
-  | 'waiting_approval'
-  | 'completed'
-  | 'failed'
-  | 'cancelled'
+  'queued' | 'running' | 'waiting_approval' | 'completed' | 'failed' | 'cancelled'
 
 export interface TaskRecord {
   id: string

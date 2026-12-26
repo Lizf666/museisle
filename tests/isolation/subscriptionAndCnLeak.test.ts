@@ -32,7 +32,10 @@ import {
   probeProxyUrl,
   verifyAccountEgress
 } from '../../src/main/isolation/proxyHealthCheck'
-import { directFetchWithDoH, resolveIpv4ViaDirectDoH } from '../../src/main/isolation/proxyTransport'
+import {
+  directFetchWithDoH,
+  resolveIpv4ViaDirectDoH
+} from '../../src/main/isolation/proxyTransport'
 import {
   computeCoreNodeFingerprint,
   INTERNAL_DIALER_CHAIN_KEY,
@@ -326,7 +329,13 @@ describe('proxyCoreManager helpers: Mihomo YAML generation & ZIP extraction', ()
         {
           key: 'k1',
           port: 18101,
-          node: { name: 'ovpn-tcp', type: 'openvpn', server: '203.0.113.10', port: 443, proto: 'tcp' }
+          node: {
+            name: 'ovpn-tcp',
+            type: 'openvpn',
+            server: '203.0.113.10',
+            port: 443,
+            proto: 'tcp'
+          }
         },
         {
           key: 'k2',
@@ -495,10 +504,9 @@ proxies:
       fetchImpl: async (proxyUrl, url) => {
         const isFirstNode = proxyUrl?.endsWith(':29100')
         if (url.includes('instagram.com')) {
-          return new Response(
-            isFirstNode ? '{"country_code":"JP"}' : '{"country_code":"CN"}',
-            { status: 200 }
-          )
+          return new Response(isFirstNode ? '{"country_code":"JP"}' : '{"country_code":"CN"}', {
+            status: 200
+          })
         }
         return new Response(
           isFirstNode ? 'ip=203.0.113.101\nloc=JP\n' : 'ip=203.0.113.102\nloc=HK\n',
@@ -628,9 +636,7 @@ proxies:
     })
     expect(preview.supportedCount).toBe(1)
 
-    await expect(service.importSelected({ sessionId: preview.sessionId })).rejects.toThrow(
-      /回滚/
-    )
+    await expect(service.importSelected({ sessionId: preview.sessionId })).rejects.toThrow(/回滚/)
     // No secretless zombie coreManaged slot may remain in proxy-pool.json.
     expect(appStore.listProxySlots()).toHaveLength(0)
   })
@@ -834,14 +840,20 @@ proxy-groups:
       kill: () => true
     } as unknown as import('node:child_process').ChildProcess
 
-    ;(coreManager as unknown as {
-      spawnMihomoAndWait: (
-        bin: string,
-        yaml: string,
-        ports: readonly number[],
-        label: string
-      ) => Promise<{ child: import('node:child_process').ChildProcess; configPath: string; stderrRef: { text: string } }>
-    }).spawnMihomoAndWait = async (_bin, yaml, _ports, label) => {
+    ;(
+      coreManager as unknown as {
+        spawnMihomoAndWait: (
+          bin: string,
+          yaml: string,
+          ports: readonly number[],
+          label: string
+        ) => Promise<{
+          child: import('node:child_process').ChildProcess
+          configPath: string
+          stderrRef: { text: string }
+        }>
+      }
+    ).spawnMihomoAndWait = async (_bin, yaml, _ports, label) => {
       if (yaml.includes('bad.invalid')) {
         throw new Error('mihomo 提前退出 (code=1): invalid openvpn field')
       }
@@ -849,7 +861,10 @@ proxy-groups:
     }
 
     const items = [
-      { key: 'good-1', node: { type: 'anytls', server: 'good1.example', port: 443, password: 'p' } },
+      {
+        key: 'good-1',
+        node: { type: 'anytls', server: 'good1.example', port: 443, password: 'p' }
+      },
       { key: 'bad-1', node: { type: 'openvpn', server: 'bad.invalid', port: 1194 } },
       { key: 'good-2', node: { type: 'anytls', server: 'good2.example', port: 443, password: 'p' } }
     ]
@@ -886,7 +901,10 @@ proxy-groups:
     // 2. After forceDownload writes userData + current version -> resolves userData immediately
     writeFileSync(userDataPath, 'downloaded', 'utf8')
     writeFileSync(`${userDataPath}.version`, `${DEFAULT_MIHOMO_VERSION}\n`, 'utf8')
-    expect(coreManager.resolveCoreBinary()).toEqual({ binaryPath: userDataPath, source: 'userData' })
+    expect(coreManager.resolveCoreBinary()).toEqual({
+      binaryPath: userDataPath,
+      source: 'userData'
+    })
 
     // 3. Stale older userData binary (< DEFAULT_MIHOMO_VERSION) yields to newer bundled binary
     writeFileSync(`${userDataPath}.version`, 'v1.18.0\n', 'utf8')
@@ -977,7 +995,10 @@ Network Destination        Netmask          Gateway       Interface  Metric
           0.0.0.0          0.0.0.0     192.168.1.1    192.168.1.88      35
           0.0.0.0          0.0.0.0     192.168.2.1    192.168.2.10      50
 `
-    expect(parseWindowsDefaultRouteLocalIps(winRoutePrint)).toEqual(['192.168.1.88', '192.168.2.10'])
+    expect(parseWindowsDefaultRouteLocalIps(winRoutePrint)).toEqual([
+      '192.168.1.88',
+      '192.168.2.10'
+    ])
 
     // resolveOutboundBypassInterface respects disabled flag, relay override, and manual override.
     expect(
@@ -1046,7 +1067,9 @@ Network Destination        Netmask          Gateway       Interface  Metric
     expect(mixedDoc.proxies.find((p) => p.server === 'jp.example.test')?.['interface-name']).toBe(
       'en0'
     )
-    expect(mixedDoc.proxies.find((p) => p.server === '127.0.0.1')?.['interface-name']).toBeUndefined()
+    expect(
+      mixedDoc.proxies.find((p) => p.server === '127.0.0.1')?.['interface-name']
+    ).toBeUndefined()
   })
 
   it('rejects subscription URLs in URI-list parser and auto-fetches single subscription URL pasted into rawContent', async () => {
@@ -1196,17 +1219,20 @@ proxies:
 
   it('resolveIpv4ViaDirectDoH filters Fake-IP 198.18.x.x and directFetchWithDoH preserves original Host header', async () => {
     // Reject Fake-IP answers from poisoned/TUN DNS and keep only clean public IPv4.
-    const ips = await resolveIpv4ViaDirectDoH('sub.example.test', 2_000, async () =>
-      new Response(
-        JSON.stringify({
-          Status: 0,
-          Answer: [
-            { type: 1, data: '198.18.0.42' },
-            { type: 1, data: '203.0.113.77' }
-          ]
-        }),
-        { status: 200 }
-      )
+    const ips = await resolveIpv4ViaDirectDoH(
+      'sub.example.test',
+      2_000,
+      async () =>
+        new Response(
+          JSON.stringify({
+            Status: 0,
+            Answer: [
+              { type: 1, data: '198.18.0.42' },
+              { type: 1, data: '203.0.113.77' }
+            ]
+          }),
+          { status: 200 }
+        )
     )
     expect(ips).toEqual(['203.0.113.77'])
 
@@ -1281,6 +1307,3 @@ proxies:
     expect(blocked.collision.reason).toBe('matches_direct_ip')
   })
 })
-
-
-

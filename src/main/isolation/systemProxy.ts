@@ -118,7 +118,8 @@ export async function detectSystemProxy(
     detected: false,
     raw: rawElectron,
     source: 'none',
-    message: '未检测到系统代理（如使用 Clash / v2rayN，请开启系统代理或手动填写本地端口如 http://127.0.0.1:7890）'
+    message:
+      '未检测到系统代理（如使用 Clash / v2rayN，请开启系统代理或手动填写本地端口如 http://127.0.0.1:7890）'
   }
 }
 

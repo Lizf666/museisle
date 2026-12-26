@@ -206,35 +206,127 @@ export const GEO_REGION_PRESETS: readonly GeoRegionPreset[] = [
 
 const COUNTRY_GEO_MAP: Record<string, GeoProfileSuggestion> = {
   US: { timezone: 'America/Los_Angeles', locale: 'en-US', acceptLanguage: 'en-US,en;q=0.9' },
-  CA: { timezone: 'America/Toronto', locale: 'en-CA', acceptLanguage: 'en-CA,en-US;q=0.8,en;q=0.7' },
+  CA: {
+    timezone: 'America/Toronto',
+    locale: 'en-CA',
+    acceptLanguage: 'en-CA,en-US;q=0.8,en;q=0.7'
+  },
   GB: { timezone: 'Europe/London', locale: 'en-GB', acceptLanguage: 'en-GB,en-US;q=0.8,en;q=0.7' },
   UK: { timezone: 'Europe/London', locale: 'en-GB', acceptLanguage: 'en-GB,en-US;q=0.8,en;q=0.7' },
   IE: { timezone: 'Europe/Dublin', locale: 'en-IE', acceptLanguage: 'en-IE,en-GB;q=0.8,en;q=0.7' },
-  JP: { timezone: 'Asia/Tokyo', locale: 'ja-JP', acceptLanguage: 'ja-JP,ja;q=0.9,en-US;q=0.7,en;q=0.6' },
+  JP: {
+    timezone: 'Asia/Tokyo',
+    locale: 'ja-JP',
+    acceptLanguage: 'ja-JP,ja;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
   SG: { timezone: 'Asia/Singapore', locale: 'en-SG', acceptLanguage: 'en-SG,en-US;q=0.8,en;q=0.7' },
-  HK: { timezone: 'Asia/Hong_Kong', locale: 'zh-HK', acceptLanguage: 'zh-HK,zh;q=0.9,en-US;q=0.7,en;q=0.6' },
-  TW: { timezone: 'Asia/Taipei', locale: 'zh-TW', acceptLanguage: 'zh-TW,zh;q=0.9,en-US;q=0.7,en;q=0.6' },
-  KR: { timezone: 'Asia/Seoul', locale: 'ko-KR', acceptLanguage: 'ko-KR,ko;q=0.9,en-US;q=0.7,en;q=0.6' },
-  MY: { timezone: 'Asia/Kuala_Lumpur', locale: 'en-MY', acceptLanguage: 'en-MY,en-US;q=0.8,en;q=0.7' },
-  TH: { timezone: 'Asia/Bangkok', locale: 'th-TH', acceptLanguage: 'th-TH,th;q=0.9,en-US;q=0.7,en;q=0.6' },
-  VN: { timezone: 'Asia/Ho_Chi_Minh', locale: 'vi-VN', acceptLanguage: 'vi-VN,vi;q=0.9,en-US;q=0.7,en;q=0.6' },
+  HK: {
+    timezone: 'Asia/Hong_Kong',
+    locale: 'zh-HK',
+    acceptLanguage: 'zh-HK,zh;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  TW: {
+    timezone: 'Asia/Taipei',
+    locale: 'zh-TW',
+    acceptLanguage: 'zh-TW,zh;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  KR: {
+    timezone: 'Asia/Seoul',
+    locale: 'ko-KR',
+    acceptLanguage: 'ko-KR,ko;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  MY: {
+    timezone: 'Asia/Kuala_Lumpur',
+    locale: 'en-MY',
+    acceptLanguage: 'en-MY,en-US;q=0.8,en;q=0.7'
+  },
+  TH: {
+    timezone: 'Asia/Bangkok',
+    locale: 'th-TH',
+    acceptLanguage: 'th-TH,th;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  VN: {
+    timezone: 'Asia/Ho_Chi_Minh',
+    locale: 'vi-VN',
+    acceptLanguage: 'vi-VN,vi;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
   PH: { timezone: 'Asia/Manila', locale: 'en-PH', acceptLanguage: 'en-PH,en-US;q=0.8,en;q=0.7' },
-  ID: { timezone: 'Asia/Jakarta', locale: 'id-ID', acceptLanguage: 'id-ID,id;q=0.9,en-US;q=0.7,en;q=0.6' },
-  DE: { timezone: 'Europe/Berlin', locale: 'de-DE', acceptLanguage: 'de-DE,de;q=0.9,en-US;q=0.7,en;q=0.6' },
-  NL: { timezone: 'Europe/Amsterdam', locale: 'nl-NL', acceptLanguage: 'nl-NL,nl;q=0.9,en-US;q=0.7,en;q=0.6' },
-  FR: { timezone: 'Europe/Paris', locale: 'fr-FR', acceptLanguage: 'fr-FR,fr;q=0.9,en-US;q=0.7,en;q=0.6' },
-  CH: { timezone: 'Europe/Zurich', locale: 'de-CH', acceptLanguage: 'de-CH,de;q=0.9,en-US;q=0.7,en;q=0.6' },
-  SE: { timezone: 'Europe/Stockholm', locale: 'sv-SE', acceptLanguage: 'sv-SE,sv;q=0.9,en-US;q=0.7,en;q=0.6' },
-  NO: { timezone: 'Europe/Oslo', locale: 'nb-NO', acceptLanguage: 'nb-NO,nb;q=0.9,en-US;q=0.7,en;q=0.6' },
-  FI: { timezone: 'Europe/Helsinki', locale: 'fi-FI', acceptLanguage: 'fi-FI,fi;q=0.9,en-US;q=0.7,en;q=0.6' },
-  IT: { timezone: 'Europe/Rome', locale: 'it-IT', acceptLanguage: 'it-IT,it;q=0.9,en-US;q=0.7,en;q=0.6' },
-  ES: { timezone: 'Europe/Madrid', locale: 'es-ES', acceptLanguage: 'es-ES,es;q=0.9,en-US;q=0.7,en;q=0.6' },
-  PL: { timezone: 'Europe/Warsaw', locale: 'pl-PL', acceptLanguage: 'pl-PL,pl;q=0.9,en-US;q=0.7,en;q=0.6' },
-  AU: { timezone: 'Australia/Sydney', locale: 'en-AU', acceptLanguage: 'en-AU,en-US;q=0.8,en;q=0.7' },
-  NZ: { timezone: 'Pacific/Auckland', locale: 'en-NZ', acceptLanguage: 'en-NZ,en-US;q=0.8,en;q=0.7' },
+  ID: {
+    timezone: 'Asia/Jakarta',
+    locale: 'id-ID',
+    acceptLanguage: 'id-ID,id;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  DE: {
+    timezone: 'Europe/Berlin',
+    locale: 'de-DE',
+    acceptLanguage: 'de-DE,de;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  NL: {
+    timezone: 'Europe/Amsterdam',
+    locale: 'nl-NL',
+    acceptLanguage: 'nl-NL,nl;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  FR: {
+    timezone: 'Europe/Paris',
+    locale: 'fr-FR',
+    acceptLanguage: 'fr-FR,fr;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  CH: {
+    timezone: 'Europe/Zurich',
+    locale: 'de-CH',
+    acceptLanguage: 'de-CH,de;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  SE: {
+    timezone: 'Europe/Stockholm',
+    locale: 'sv-SE',
+    acceptLanguage: 'sv-SE,sv;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  NO: {
+    timezone: 'Europe/Oslo',
+    locale: 'nb-NO',
+    acceptLanguage: 'nb-NO,nb;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  FI: {
+    timezone: 'Europe/Helsinki',
+    locale: 'fi-FI',
+    acceptLanguage: 'fi-FI,fi;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  IT: {
+    timezone: 'Europe/Rome',
+    locale: 'it-IT',
+    acceptLanguage: 'it-IT,it;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  ES: {
+    timezone: 'Europe/Madrid',
+    locale: 'es-ES',
+    acceptLanguage: 'es-ES,es;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  PL: {
+    timezone: 'Europe/Warsaw',
+    locale: 'pl-PL',
+    acceptLanguage: 'pl-PL,pl;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  AU: {
+    timezone: 'Australia/Sydney',
+    locale: 'en-AU',
+    acceptLanguage: 'en-AU,en-US;q=0.8,en;q=0.7'
+  },
+  NZ: {
+    timezone: 'Pacific/Auckland',
+    locale: 'en-NZ',
+    acceptLanguage: 'en-NZ,en-US;q=0.8,en;q=0.7'
+  },
   IN: { timezone: 'Asia/Kolkata', locale: 'en-IN', acceptLanguage: 'en-IN,en-US;q=0.8,en;q=0.7' },
-  BR: { timezone: 'America/Sao_Paulo', locale: 'pt-BR', acceptLanguage: 'pt-BR,pt;q=0.9,en-US;q=0.7,en;q=0.6' },
-  CN: { timezone: 'Asia/Shanghai', locale: 'zh-CN', acceptLanguage: 'zh-CN,zh;q=0.9,en-US;q=0.7,en;q=0.6' }
+  BR: {
+    timezone: 'America/Sao_Paulo',
+    locale: 'pt-BR',
+    acceptLanguage: 'pt-BR,pt;q=0.9,en-US;q=0.7,en;q=0.6'
+  },
+  CN: {
+    timezone: 'Asia/Shanghai',
+    locale: 'zh-CN',
+    acceptLanguage: 'zh-CN,zh;q=0.9,en-US;q=0.7,en;q=0.6'
+  }
 }
 
 /** Default fallback geo profile when no proxy exit country has been detected yet (Asia-Pacific / Singapore). */

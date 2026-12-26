@@ -44,11 +44,7 @@ interface MockSessionHarness {
     requestingOrigin: string,
     details?: Record<string, unknown>
   ) => boolean
-  request: (
-    wc: unknown,
-    permission: string,
-    details?: Record<string, unknown>
-  ) => Promise<boolean>
+  request: (wc: unknown, permission: string, details?: Record<string, unknown>) => Promise<boolean>
   checkDevice: (details?: unknown) => boolean
   requestDisplayMedia: () => Promise<Record<string, never>>
 }
@@ -67,8 +63,7 @@ function createMockSessionHarness(): MockSessionHarness {
     | null = null
   let deviceHandler: ((details: unknown) => boolean) | null = null
   let displayMediaHandler:
-    | ((request: unknown, callback: (streams: Record<string, never>) => void) => void)
-    | null = null
+    ((request: unknown, callback: (streams: Record<string, never>) => void) => void) | null = null
 
   const ses: SessionHeaderGuardTarget = {
     webRequest: {
@@ -164,7 +159,9 @@ describe('Per-account microphone permission guard', () => {
       expect(harness.check(wc, perm, 'https://hey-momo.com', { isMainFrame: true })).toBe(false)
       await expect(harness.request(wc, perm, { isMainFrame: true })).resolves.toBe(false)
     }
-    expect(harness.check(wc, 'fullscreen', 'https://hey-momo.com', { isMainFrame: true })).toBe(true)
+    expect(harness.check(wc, 'fullscreen', 'https://hey-momo.com', { isMainFrame: true })).toBe(
+      true
+    )
     expect(harness.checkDevice({})).toBe(false)
     await expect(harness.requestDisplayMedia()).resolves.toEqual({})
   })
@@ -254,7 +251,9 @@ describe('Per-account microphone permission guard', () => {
       })
     ).resolves.toBe(false)
     for (const denied of ['geolocation', 'notifications', 'clipboard-read', 'display-capture']) {
-      expect(harness.check(mainWc, denied, 'https://hey-momo.com', { isMainFrame: true })).toBe(false)
+      expect(harness.check(mainWc, denied, 'https://hey-momo.com', { isMainFrame: true })).toBe(
+        false
+      )
       await expect(harness.request(mainWc, denied, { isMainFrame: true })).resolves.toBe(false)
     }
 

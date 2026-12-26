@@ -67,7 +67,10 @@ describe('MuseBridge airgap & manual observer gating', () => {
   it('never injects adapter into standalone accounts and rejects inbound IPC from non-team WebContents', async () => {
     const store = makeStore()
     const teamAcc = await store.createAccount({ name: 'Team One', visibility: 'team' })
-    const standaloneAcc = await store.createAccount({ name: 'Private One', visibility: 'standalone' })
+    const standaloneAcc = await store.createAccount({
+      name: 'Private One',
+      visibility: 'standalone'
+    })
 
     const executedScripts: string[] = []
     const makeWc = (id: number): WebContentsLike => ({
@@ -167,7 +170,10 @@ describe('MuseBridge airgap & manual observer gating', () => {
 describe('StaggeredTaskScheduler: visibility airgap, serial queueing & anti-correlation stagger', () => {
   it('throws the exact uniform "Account not found" error for standalone and nonexistent IDs', async () => {
     const store = makeStore()
-    const standalone = await store.createAccount({ name: 'Private Vault', visibility: 'standalone' })
+    const standalone = await store.createAccount({
+      name: 'Private Vault',
+      visibility: 'standalone'
+    })
 
     const executor: TaskExecutorLike = {
       sendPromptAndWait: async () => ({ ok: true, replyText: 'ok', liveState: 'idle' })

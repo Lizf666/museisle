@@ -437,7 +437,10 @@ function mergeSettings(raw: unknown): AppSettings {
       enabled: typeof mcp.enabled === 'boolean' ? mcp.enabled : defaults.mcp.enabled,
       host: '127.0.0.1',
       port:
-        typeof mcp.port === 'number' && Number.isInteger(mcp.port) && mcp.port >= 1024 && mcp.port <= 65535
+        typeof mcp.port === 'number' &&
+        Number.isInteger(mcp.port) &&
+        mcp.port >= 1024 &&
+        mcp.port <= 65535
           ? mcp.port
           : defaults.mcp.port,
       routingPolicy:
@@ -491,7 +494,8 @@ function mergeSettings(raw: unknown): AppSettings {
           ? Math.round(orchestrator.requestTimeoutMs)
           : defaults.orchestrator.requestTimeoutMs,
       toolCallMode:
-        orchestrator.toolCallMode === 'native_tools' || orchestrator.toolCallMode === 'json_fallback'
+        orchestrator.toolCallMode === 'native_tools' ||
+        orchestrator.toolCallMode === 'json_fallback'
           ? orchestrator.toolCallMode
           : defaults.orchestrator.toolCallMode,
       customUserAgent:
@@ -588,9 +592,7 @@ export class AppStore {
     return this.getSettings().orchestrator
   }
 
-  async updateOrchestratorConfig(
-    patch: Partial<OrchestratorConfig>
-  ): Promise<OrchestratorConfig> {
+  async updateOrchestratorConfig(patch: Partial<OrchestratorConfig>): Promise<OrchestratorConfig> {
     const next = await this.updateSettings({
       orchestrator: {
         ...this.getOrchestratorConfig(),
@@ -770,7 +772,8 @@ export class AppStore {
       const isolation = this.getSettings().isolation
 
       let nextProxyPoolId: string | null | undefined = prev.proxyPoolId ?? null
-      const proxyPoolChanged = patch.proxyPoolId !== undefined && patch.proxyPoolId !== nextProxyPoolId
+      const proxyPoolChanged =
+        patch.proxyPoolId !== undefined && patch.proxyPoolId !== nextProxyPoolId
       if (patch.proxyPoolId !== undefined) {
         const trimmedPoolId = patch.proxyPoolId?.trim() || null
         if (trimmedPoolId && !this.getProxyPool(trimmedPoolId)) {
@@ -851,7 +854,10 @@ export class AppStore {
             prev.fingerprint.profileSeed || prev.fingerprint.userAgent,
             inferDeviceOsFromFingerprint(prev.fingerprint)
           ).id
-        usedPresetCounts.set(prevEffectivePresetId, (usedPresetCounts.get(prevEffectivePresetId) ?? 0) + 2)
+        usedPresetCounts.set(
+          prevEffectivePresetId,
+          (usedPresetCounts.get(prevEffectivePresetId) ?? 0) + 2
+        )
         baseFingerprint = createDeterministicFingerprint(
           randomUUID(),
           {
@@ -1025,7 +1031,8 @@ export class AppStore {
     const pools: ProxyPool[] = []
 
     for (const item of raw) {
-      if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim()) continue
+      if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim())
+        continue
       const id = item.id.trim()
       if (seen.has(id)) continue
       seen.add(id)
@@ -1145,7 +1152,8 @@ export class AppStore {
         ...prev,
         name: nextName,
         note: patch.note !== undefined ? patch.note.trim() || undefined : prev.note,
-        autoFailover: patch.autoFailover !== undefined ? Boolean(patch.autoFailover) : prev.autoFailover,
+        autoFailover:
+          patch.autoFailover !== undefined ? Boolean(patch.autoFailover) : prev.autoFailover,
         subscriptionUrl: nextSubUrl,
         subscriptionFetchProxy:
           patch.subscriptionFetchProxy !== undefined
@@ -1153,7 +1161,9 @@ export class AppStore {
             : prev.subscriptionFetchProxy,
         lastSyncedAt: patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : prev.lastSyncedAt,
         lastSyncSummary:
-          patch.lastSyncSummary !== undefined ? patch.lastSyncSummary || undefined : prev.lastSyncSummary,
+          patch.lastSyncSummary !== undefined
+            ? patch.lastSyncSummary || undefined
+            : prev.lastSyncSummary,
         lastSyncError:
           patch.lastSyncError !== undefined ? patch.lastSyncError || undefined : prev.lastSyncError,
         updatedAt: Date.now()
@@ -1262,7 +1272,10 @@ export class AppStore {
     return this.listProxySlots().find((s) => s.id === slotId)
   }
 
-  async moveProxySlotsToPool(slotIds: readonly string[], targetPoolId: string): Promise<ProxySlot[]> {
+  async moveProxySlotsToPool(
+    slotIds: readonly string[],
+    targetPoolId: string
+  ): Promise<ProxySlot[]> {
     return this.withLock(() => {
       const normTarget = normalizeSlotPoolId(targetPoolId)
       if (!this.getProxyPool(normTarget)) {
@@ -1446,11 +1459,11 @@ export class AppStore {
   async quarantineProxySlot(slotId: string, reason?: string): Promise<ProxySlot> {
     return this.withLock(() => {
       const pool = this.listProxySlots()
-      const { pool: nextPool, quarantinedSlot, detachedAccountIds } = quarantinePoolSlot(
-        pool,
-        slotId,
-        reason
-      )
+      const {
+        pool: nextPool,
+        quarantinedSlot,
+        detachedAccountIds
+      } = quarantinePoolSlot(pool, slotId, reason)
       if (!quarantinedSlot) throw new Error(`Proxy slot not found: ${slotId}`)
       writeJsonAtomic(this.proxyPoolPath, nextPool)
 
@@ -1601,7 +1614,9 @@ export class AppStore {
       const updatedAccount: MuseAccount = {
         ...prevAccount,
         proxySlotId: slot.id,
-        ...(opts?.preservePoolBinding !== false ? { proxyPoolId: prevAccount.proxyPoolId ?? normPoolId } : {}),
+        ...(opts?.preservePoolBinding !== false
+          ? { proxyPoolId: prevAccount.proxyPoolId ?? normPoolId }
+          : {}),
         fingerprint: aligned.fingerprint,
         updatedAt: Date.now()
       }
@@ -1655,7 +1670,9 @@ export class AppStore {
         cnLeakExemptAccountIds,
         poolId: targetPoolId,
         accountPoolIds: new Map(
-          accounts.flatMap((a): Array<[string, string]> => (a.proxyPoolId ? [[a.id, a.proxyPoolId]] : []))
+          accounts.flatMap((a): Array<[string, string]> =>
+            a.proxyPoolId ? [[a.id, a.proxyPoolId]] : []
+          )
         )
       })
       writeJsonAtomic(this.proxyPoolPath, plan.pool)
@@ -1732,7 +1749,9 @@ export class AppStore {
 
   async updateRoom(
     roomId: string,
-    patch: Partial<Pick<Room, 'name' | 'description' | 'mode' | 'memberAccountIds' | 'orchestratorEnabled'>>
+    patch: Partial<
+      Pick<Room, 'name' | 'description' | 'mode' | 'memberAccountIds' | 'orchestratorEnabled'>
+    >
   ): Promise<Room> {
     return this.withLock(() => {
       const rooms = readJsonFile<Room[]>(this.roomsPath, [], Array.isArray)
@@ -1779,11 +1798,7 @@ export class AppStore {
   }
 
   listRoomMessages(roomId: string): RoomMessage[] {
-    const msgMap = readJsonFile<Record<string, RoomMessage[]>>(
-      this.roomMessagesPath,
-      {},
-      isRecord
-    )
+    const msgMap = readJsonFile<Record<string, RoomMessage[]>>(this.roomMessagesPath, {}, isRecord)
     return Array.isArray(msgMap[roomId]) ? msgMap[roomId]! : []
   }
 

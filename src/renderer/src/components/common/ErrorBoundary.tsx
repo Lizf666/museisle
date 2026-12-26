@@ -36,7 +36,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: Error 
 
 export function CrashNotice({ error }: { error: Error }) {
   return (
-    <div role="alert" className="flex h-full min-h-0 flex-1 items-center justify-center bg-main p-8">
+    <div
+      role="alert"
+      className="flex h-full min-h-0 flex-1 items-center justify-center bg-main p-8"
+    >
       <div className="max-w-md space-y-3 rounded-2xl border border-line bg-surface p-6 text-center shadow-card">
         <AlertTriangle className="mx-auto size-7 text-status-attention" />
         <h2 className="text-[15px] font-semibold text-ink">界面出错了</h2>
@@ -70,7 +73,9 @@ export function AppErrorBoundary({ children }: { children: ReactNode }) {
       )}
       onError={() => {
         // The native Muse page is drawn above the DOM and would cover this notice.
-        void getMuseIsleApi()?.views.hideAll().catch(() => undefined)
+        void getMuseIsleApi()
+          ?.views.hideAll()
+          .catch(() => undefined)
       }}
     >
       {children}

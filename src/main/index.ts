@@ -465,8 +465,11 @@ if (!hasSingleInstanceLock) {
     }
   })
 
-  void app.whenReady().then(bootstrap).catch((err) => {
-    console.error('[MuseIsle] Fatal startup error:', err)
-    app.quit()
-  })
+  void app
+    .whenReady()
+    .then(bootstrap)
+    .catch((err) => {
+      console.error('[MuseIsle] Fatal startup error:', err)
+      app.quit()
+    })
 }

@@ -1474,9 +1474,12 @@ export async function applyFingerprintViaCdp(
 
     // Pipeline all CDP commands in strict FIFO order within a single IPC turn so newly created
     // OAuth popups receive timezone, locale, screen/DPR, UA, and init script before navigation completes.
-    const pageEnableTask = sendCdpCommandWithTimeout(dbg, 'Page.enable', undefined, timeoutMs).catch(
-      () => undefined
-    )
+    const pageEnableTask = sendCdpCommandWithTimeout(
+      dbg,
+      'Page.enable',
+      undefined,
+      timeoutMs
+    ).catch(() => undefined)
     const tzTask = sendCdpCommandWithTimeout(
       dbg,
       'Emulation.setTimezoneOverride',

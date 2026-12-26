@@ -92,10 +92,19 @@ function makeElectron() {
 }
 
 /** Runtime over HTTP nodes `N1..Nn`; a node answers only while its host is in `alive`. */
-async function makeRuntime(opts: { nodes: number; failover?: boolean; alive?: number[]; leaked?: number[] }) {
+async function makeRuntime(opts: {
+  nodes: number
+  failover?: boolean
+  alive?: number[]
+  leaked?: number[]
+}) {
   const { store, secretStore } = makeStores()
   await store.updateSettings({
-    isolation: { ...store.getSettings().isolation, preLaunchProxyCheck: true, blockCnLeakedProxy: true }
+    isolation: {
+      ...store.getSettings().isolation,
+      preLaunchProxyCheck: true,
+      blockCnLeakedProxy: true
+    }
   })
   const pool = await store.createProxyPool({ name: '主力池', autoFailover: Boolean(opts.failover) })
   const { added } = await store.addProxySlots(
@@ -119,7 +128,8 @@ async function makeRuntime(opts: { nodes: number; failover?: boolean; alive?: nu
     secretStore,
     bridgeManager,
     electronDeps: electron.deps,
-    resolveProxyUrl: async (_account, slot) => (slot ? `http://${slot.host}:${slot.port}` : undefined),
+    resolveProxyUrl: async (_account, slot) =>
+      slot ? `http://${slot.host}:${slot.port}` : undefined,
     checkNodeReachable: async ({ proxyUrl }) =>
       alive.has(new URL(proxyUrl).hostname) ? { ok: true } : { ok: false, error: 'timed out' },
     verifyEgress: async ({ proxyUrl }) => {
@@ -135,9 +145,22 @@ async function makeRuntime(opts: { nodes: number; failover?: boolean; alive?: nu
         }
       }
       const cnLeakStatus = leaked.has(host) ? ('cn_leaked' as const) : ('clean' as const)
-      const probe = { ok: true, exitIp: host, country: 'JP', cnLeakStatus, latencyMs: 40, checkedAt }
+      const probe = {
+        ok: true,
+        exitIp: host,
+        country: 'JP',
+        cnLeakStatus,
+        latencyMs: 40,
+        checkedAt
+      }
       return leaked.has(host)
-        ? { ok: false, cnLeakBlocked: true, probe, collision: { ok: false, reason: 'probe_failed' }, error: '送中' }
+        ? {
+            ok: false,
+            cnLeakBlocked: true,
+            probe,
+            collision: { ok: false, reason: 'probe_failed' },
+            error: '送中'
+          }
         : { ok: true, probe, collision: { ok: true } }
     },
     onIsolationAlert: (alert) => alerts.push(alert)
@@ -162,7 +185,18 @@ async function makeRuntime(opts: { nodes: number; failover?: boolean; alive?: nu
     }
     clock.mockRestore()
   }
-  return { store, runtime, pool, slots: added, electron, alerts, verified, boundLabel, setAlive, healthTicks }
+  return {
+    store,
+    runtime,
+    pool,
+    slots: added,
+    electron,
+    alerts,
+    verified,
+    boundLabel,
+    setAlive,
+    healthTicks
+  }
 }
 
 afterEach(() => {
@@ -173,7 +207,11 @@ afterEach(() => {
 describe('pool-bound accounts never fall back to the host network', () => {
   it('blocks a non-strict account whose pool is empty', async () => {
     const t = await makeRuntime({ nodes: 0 })
-    const acc = await t.store.createAccount({ name: 'A', proxyPoolId: t.pool.id, strictProxyOnly: false })
+    const acc = await t.store.createAccount({
+      name: 'A',
+      proxyPoolId: t.pool.id,
+      strictProxyOnly: false
+    })
     expect(t.runtime.getAccountRuntimeSnapshot(acc.id).network.proxyStatus).toBe('standby')
 
     const snap = await t.runtime.activateAccount(acc.id, BOUNDS)
@@ -184,7 +222,11 @@ describe('pool-bound accounts never fall back to the host network', () => {
 
   it('blocks a non-strict account after its only node is quarantined', async () => {
     const t = await makeRuntime({ nodes: 1, alive: [1] })
-    const acc = await t.store.createAccount({ name: 'A', proxyPoolId: t.pool.id, strictProxyOnly: false })
+    const acc = await t.store.createAccount({
+      name: 'A',
+      proxyPoolId: t.pool.id,
+      strictProxyOnly: false
+    })
     expect((await t.runtime.activateAccount(acc.id, BOUNDS)).network.proxyStatus).toBe('connected')
 
     await t.store.quarantineProxySlot(t.slots[0]!.id, 'flagged')
@@ -231,7 +273,9 @@ describe('a node dying while the account is open', () => {
     t.setAlive()
     await t.healthTicks(4)
     expect(t.boundLabel(acc.id)).toBe('N1')
-    expect(t.runtime.getAccountRuntimeSnapshot(acc.id).network.nodeUnreachable?.message).toContain('超时')
+    expect(t.runtime.getAccountRuntimeSnapshot(acc.id).network.nodeUnreachable?.message).toContain(
+      '超时'
+    )
     expect(t.alerts.map((a) => a.code)).toEqual(['proxy_node_unreachable']) // reported once
     expect(t.store.listProxySlots().every((s) => !s.lastError)).toBe(true)
     expect(t.electron.proxyRules).toHaveLength(rulesBefore)
@@ -255,7 +299,9 @@ describe('a node dying while the account is open', () => {
     expect(t.alerts.map((a) => a.code)).toEqual(['proxy_node_unreachable'])
 
     await t.runtime.reloadAccount(acc.id)
-    expect(t.runtime.getAccountRuntimeSnapshot(acc.id).network.proxyStatus).toBe('blocked_fail_closed')
+    expect(t.runtime.getAccountRuntimeSnapshot(acc.id).network.proxyStatus).toBe(
+      'blocked_fail_closed'
+    )
     expect(t.boundLabel(acc.id)).toBe('N1')
   })
 
@@ -266,7 +312,9 @@ describe('a node dying while the account is open', () => {
 
     t.setAlive(2, 3)
     await t.healthTicks(2)
-    expect(t.runtime.getAccountRuntimeSnapshot(acc.id).network.proxyStatus).toBe('blocked_fail_closed')
+    expect(t.runtime.getAccountRuntimeSnapshot(acc.id).network.proxyStatus).toBe(
+      'blocked_fail_closed'
+    )
     expect(t.boundLabel(acc.id)).toBe('N1')
     expect(t.electron.proxyRules.at(-1)).toBe(BLOCKING_PROXY_RULE)
   })
@@ -298,7 +346,10 @@ describe('failures are visible while an account is open', () => {
     failPage(t)
     await t.runtime.checkNodeHealth()
     const snapshot = () => t.runtime.getAccountRuntimeSnapshot(acc.id)
-    expect(snapshot().network.pageLoadError).toEqual({ message: 'ERR_CONNECTION_CLOSED', nodeOk: true })
+    expect(snapshot().network.pageLoadError).toEqual({
+      message: 'ERR_CONNECTION_CLOSED',
+      nodeOk: true
+    })
     expect(snapshot().network.nodeUnreachable).toBeUndefined()
     expect(snapshot().liveState).toBe('error')
 
@@ -338,7 +389,9 @@ describe('failures are visible while an account is open', () => {
     expect((await t.runtime.getNetworkAudit(acc.id)).nodeUnreachable).toBeUndefined()
 
     t.setAlive()
-    expect((await t.runtime.getNetworkAudit(acc.id)).nodeUnreachable?.message).toContain('连接节点超时')
+    expect((await t.runtime.getNetworkAudit(acc.id)).nodeUnreachable?.message).toContain(
+      '连接节点超时'
+    )
     t.setAlive(1)
     expect((await t.runtime.getNetworkAudit(acc.id)).nodeUnreachable).toBeUndefined()
   })
@@ -349,10 +402,16 @@ describe('failures are visible while an account is open', () => {
     await t.runtime.activateAccount(acc.id, BOUNDS)
     await t.store.assignProxySlot(acc.id, t.slots[1]!.id)
     const pending = t.runtime.activateAccount(acc.id, BOUNDS)
-    await vi.waitFor(() => {
-      const snapshot = t.runtime.getAccountRuntimeSnapshot(acc.id)
-      expect([snapshot.liveState, snapshot.network.proxyStatus]).toEqual(['connecting', 'standby'])
-    }, { interval: 0 })
+    await vi.waitFor(
+      () => {
+        const snapshot = t.runtime.getAccountRuntimeSnapshot(acc.id)
+        expect([snapshot.liveState, snapshot.network.proxyStatus]).toEqual([
+          'connecting',
+          'standby'
+        ])
+      },
+      { interval: 0 }
+    )
     expect((await pending).network.proxyStatus).toBe('connected')
   })
 
@@ -362,7 +421,9 @@ describe('failures are visible while an account is open', () => {
     const snapshot = await t.runtime.activateAccount(acc.id, BOUNDS)
     expect(snapshot.network.lastError).toBe('连接节点超时，服务器没有响应')
     expect(t.store.getProxySlot(t.slots[0]!.id)?.lastError).toBe('timed out')
-    expect((await t.runtime.checkAccountCollision(acc.id)).message).toBe('连接节点超时，服务器没有响应')
+    expect((await t.runtime.checkAccountCollision(acc.id)).message).toBe(
+      '连接节点超时，服务器没有响应'
+    )
   })
 })
 
@@ -384,7 +445,9 @@ describe('failure cause from the core log', () => {
     expect(await readCoreDialError('http://203.0.113.9:80', since)).toBeUndefined()
 
     const reset = async (): Promise<Response> => {
-      tracker.append(line(0, '203.0.113.9:443 connect error: x509: certificate is valid for a.example'))
+      tracker.append(
+        line(0, '203.0.113.9:443 connect error: x509: certificate is valid for a.example')
+      )
       throw new Error('ECONNRESET')
     }
     expect((await checkProxyReachable(urls[0]!, { fetchImpl: reset })).error).toContain('x509')
@@ -395,28 +458,33 @@ describe('failure cause from the core log', () => {
 })
 
 describe('launch failover', () => {
-  it.each([false, true])('restores the original binding when no node works (pool-bound: %s)', async (bindPool) => {
-    const t = await makeRuntime({ nodes: 4, failover: true })
-    const acc = await t.store.createAccount({
-      name: 'A',
-      ...(bindPool ? { proxyPoolId: t.pool.id } : { proxySlotId: t.slots[0]!.id })
-    })
-    const snap = await t.runtime.activateAccount(acc.id, BOUNDS)
-    expect(snap.network.proxyStatus).toBe('blocked_fail_closed')
-    expect(t.verified).toHaveLength(4)
+  it.each([false, true])(
+    'restores the original binding when no node works (pool-bound: %s)',
+    async (bindPool) => {
+      const t = await makeRuntime({ nodes: 4, failover: true })
+      const acc = await t.store.createAccount({
+        name: 'A',
+        ...(bindPool ? { proxyPoolId: t.pool.id } : { proxySlotId: t.slots[0]!.id })
+      })
+      const snap = await t.runtime.activateAccount(acc.id, BOUNDS)
+      expect(snap.network.proxyStatus).toBe('blocked_fail_closed')
+      expect(t.verified).toHaveLength(4)
 
-    const after = t.store.getAccount(acc.id)!
-    expect(after.proxySlotId).toBe(acc.proxySlotId)
-    expect(after.proxyPoolId ?? null).toBe(acc.proxyPoolId ?? null)
-    expect(after.fingerprint).toEqual(acc.fingerprint)
-    const holders = t.store.listProxySlots().filter((s) => s.assignedAccountIds?.includes(acc.id))
-    expect(holders.map((s) => s.id)).toEqual([acc.proxySlotId])
-  })
+      const after = t.store.getAccount(acc.id)!
+      expect(after.proxySlotId).toBe(acc.proxySlotId)
+      expect(after.proxyPoolId ?? null).toBe(acc.proxyPoolId ?? null)
+      expect(after.fingerprint).toEqual(acc.fingerprint)
+      const holders = t.store.listProxySlots().filter((s) => s.assignedAccountIds?.includes(acc.id))
+      expect(holders.map((s) => s.id)).toEqual([acc.proxySlotId])
+    }
+  )
 
   it('remembers failed nodes, so repeated launches reach the only working one', async () => {
     const t = await makeRuntime({ nodes: 10, failover: true, alive: [10] })
     const acc = await t.store.createAccount({ name: 'A', proxyPoolId: t.pool.id })
-    expect((await t.runtime.activateAccount(acc.id, BOUNDS)).network.proxyStatus).toBe('blocked_fail_closed')
+    expect((await t.runtime.activateAccount(acc.id, BOUNDS)).network.proxyStatus).toBe(
+      'blocked_fail_closed'
+    )
     expect((await t.runtime.activateAccount(acc.id, BOUNDS)).network.proxyStatus).toBe('connected')
     expect(t.boundLabel(acc.id)).toBe('N10')
     expect(t.store.getProxySlot(t.slots[9]!.id)?.lastError).toBeUndefined()
@@ -453,7 +521,11 @@ describe('node ranking and assignment', () => {
     const boundToA = await store.createAccount({ name: 'X', proxyPoolId: a.id })
     const loose = await store.createAccount({ name: 'Y' })
     const add = async (poolId: string, n: number): Promise<ProxySlot> =>
-      (await store.addProxySlots([{ poolId, creds: { scheme: 'http', host: `192.0.2.${n}`, port: 80 } }])).added[0]!
+      (
+        await store.addProxySlots([
+          { poolId, creds: { scheme: 'http', host: `192.0.2.${n}`, port: 80 } }
+        ])
+      ).added[0]!
     const slotB = await add(b.id, 1)
 
     await store.autoAssignProxyPool()
@@ -480,52 +552,68 @@ describe('subscription refresh', () => {
     })
     return { store, secretStore, feed, service }
   }
-  const yaml = (...nodes: string[]): string => `proxies:\n${nodes.map((n) => `  - {${n}}`).join('\n')}\n`
+  const yaml = (...nodes: string[]): string =>
+    `proxies:\n${nodes.map((n) => `  - {${n}}`).join('\n')}\n`
 
   it.each([
-    ['ss', (v: string) => `type: ss, server: 203.0.113.50, port: 8388, cipher: aes-256-gcm, password: ${v}`],
+    [
+      'ss',
+      (v: string) =>
+        `type: ss, server: 203.0.113.50, port: 8388, cipher: aes-256-gcm, password: ${v}`
+    ],
     ['trojan', (v: string) => `type: trojan, server: 203.0.113.50, port: 443, password: ${v}`],
     [
       'vless',
       (v: string) =>
         `type: vless, server: 203.0.113.50, port: 443, network: tcp, tls: true, uuid: ${v === 'old' ? '1' : '2'}1111111-1111-4111-8111-111111111111`
     ],
-    ['http', (v: string) => `type: http, server: 203.0.113.50, port: 8080, username: ${v}, password: ${v}`]
-  ])('replaces rotated %s credentials in place and keeps the account bound', async (_type, node) => {
-    const { store, secretStore, feed, service } = makeService(yaml(`name: X, ${node('old')}`))
-    const pool = await store.createProxyPool({ name: 'S', subscriptionUrl: SUB_URL })
-    await service.syncPoolSubscription(pool.id)
-    const slot = store.listProxySlots()[0]!
-    const acc = await store.createAccount({ name: 'A', proxySlotId: slot.id })
-    await store.updateProxySlot(slot.id, { lastError: 'auth failed' })
-    const oldSecret = await secretStore.getSecret(slot.secretRef!)
+    [
+      'http',
+      (v: string) => `type: http, server: 203.0.113.50, port: 8080, username: ${v}, password: ${v}`
+    ]
+  ])(
+    'replaces rotated %s credentials in place and keeps the account bound',
+    async (_type, node) => {
+      const { store, secretStore, feed, service } = makeService(yaml(`name: X, ${node('old')}`))
+      const pool = await store.createProxyPool({ name: 'S', subscriptionUrl: SUB_URL })
+      await service.syncPoolSubscription(pool.id)
+      const slot = store.listProxySlots()[0]!
+      const acc = await store.createAccount({ name: 'A', proxySlotId: slot.id })
+      await store.updateProxySlot(slot.id, { lastError: 'auth failed' })
+      const oldSecret = await secretStore.getSecret(slot.secretRef!)
 
-    feed.body = yaml(`name: X renamed, ${node('new')}`)
-    const res = await service.syncPoolSubscription(pool.id, { pruneUnboundRemoved: true })
-    expect(res).toMatchObject({ added: 0, updated: 1, removed: 0, totalInPool: 1 })
-    expect(res.credentialChangedSlotIds).toEqual([slot.id])
-    const updated = store.getProxySlot(store.getAccount(acc.id)!.proxySlotId!)!
-    expect(updated.id).toBe(slot.id)
-    expect(updated.label).toBe('X renamed')
-    expect(updated.lastError).toBeUndefined()
-    expect(await secretStore.getSecret(updated.secretRef!)).not.toBe(oldSecret)
+      feed.body = yaml(`name: X renamed, ${node('new')}`)
+      const res = await service.syncPoolSubscription(pool.id, { pruneUnboundRemoved: true })
+      expect(res).toMatchObject({ added: 0, updated: 1, removed: 0, totalInPool: 1 })
+      expect(res.credentialChangedSlotIds).toEqual([slot.id])
+      const updated = store.getProxySlot(store.getAccount(acc.id)!.proxySlotId!)!
+      expect(updated.id).toBe(slot.id)
+      expect(updated.label).toBe('X renamed')
+      expect(updated.lastError).toBeUndefined()
+      expect(await secretStore.getSecret(updated.secretRef!)).not.toBe(oldSecret)
 
-    // A plain rename must not make open accounts reconnect.
-    feed.body = yaml(`name: X again, ${node('new')}`)
-    expect((await service.syncPoolSubscription(pool.id)).credentialChangedSlotIds).toEqual([])
-  })
+      // A plain rename must not make open accounts reconnect.
+      feed.body = yaml(`name: X again, ${node('new')}`)
+      expect((await service.syncPoolSubscription(pool.id)).credentialChangedSlotIds).toEqual([])
+    }
+  )
 
   it('pairs nodes sharing one server and port by name', async () => {
     const node = (name: string, pw: string): string =>
       `name: ${name}, type: trojan, server: 203.0.113.50, port: 443, password: ${pw}`
-    const { store, secretStore, feed, service } = makeService(yaml(node('JP', 'jp1'), node('US', 'us1')))
+    const { store, secretStore, feed, service } = makeService(
+      yaml(node('JP', 'jp1'), node('US', 'us1'))
+    )
     const pool = await store.createProxyPool({ name: 'S', subscriptionUrl: SUB_URL })
     await service.syncPoolSubscription(pool.id)
     const before = new Map(store.listProxySlots().map((s) => [s.label, s.id]))
 
     feed.body = yaml(node('US', 'us2'), node('JP', 'jp2'))
     expect(await service.syncPoolSubscription(pool.id)).toMatchObject({ added: 0, updated: 2 })
-    for (const [label, password] of [['JP', 'jp2'], ['US', 'us2']] as const) {
+    for (const [label, password] of [
+      ['JP', 'jp2'],
+      ['US', 'us2']
+    ] as const) {
       const slot = store.listProxySlots().find((s) => s.label === label)!
       expect(slot.id).toBe(before.get(label))
       expect(await secretStore.getSecret(slot.secretRef!)).toContain(password)
@@ -537,7 +625,11 @@ describe('subscription refresh', () => {
     const { store, feed, service } = makeService(yaml(http(1), http(2)))
     await store.addProxySlots([
       { creds: { scheme: 'http', host: '192.0.2.1', port: 1 }, label: 'manual' },
-      { creds: { scheme: 'http', host: '192.0.2.2', port: 1 }, label: 'other', sourceLabel: 'other.example' },
+      {
+        creds: { scheme: 'http', host: '192.0.2.2', port: 1 },
+        label: 'other',
+        sourceLabel: 'other.example'
+      },
       // Added by hand, and also listed by the subscription at first.
       { creds: { scheme: 'http', host: '203.0.113.2', port: 80 }, label: 'mine' }
     ])
@@ -547,12 +639,12 @@ describe('subscription refresh', () => {
     feed.body = yaml(http(3))
     const res = await service.syncPoolSubscription('pool_default', { pruneUnboundRemoved: true })
     expect(res.removed).toBe(1) // S1 only
-    expect(store.listProxySlots().map((s) => s.host).sort()).toEqual([
-      '192.0.2.1',
-      '192.0.2.2',
-      '203.0.113.2',
-      '203.0.113.3'
-    ])
+    expect(
+      store
+        .listProxySlots()
+        .map((s) => s.host)
+        .sort()
+    ).toEqual(['192.0.2.1', '192.0.2.2', '203.0.113.2', '203.0.113.3'])
   })
 
   it('does not overwrite a hand-added node that shares the server with a subscription node', async () => {
@@ -560,20 +652,33 @@ describe('subscription refresh', () => {
       yaml('name: Sub, type: http, server: 203.0.113.9, port: 80, username: sub, password: sub')
     )
     const { added } = await store.addProxySlots([
-      { creds: { scheme: 'http', host: '203.0.113.9', port: 80, username: 'me' }, label: 'mine', secretRef: 'k' }
+      {
+        creds: { scheme: 'http', host: '203.0.113.9', port: 80, username: 'me' },
+        label: 'mine',
+        secretRef: 'k'
+      }
     ])
     await secretStore.setSecret('k', 'my-password')
     await store.updateProxyPool('pool_default', { subscriptionUrl: SUB_URL })
-    expect(await service.syncPoolSubscription('pool_default')).toMatchObject({ added: 1, updated: 0 })
+    expect(await service.syncPoolSubscription('pool_default')).toMatchObject({
+      added: 1,
+      updated: 0
+    })
     expect(store.getProxySlot(added[0]!.id)?.username).toBe('me')
     expect(await secretStore.getSecret('k')).toBe('my-password')
   })
 
   it('does not leave an empty pool behind when nothing is imported', async () => {
-    const { store, service } = makeService(yaml('name: X, type: http, server: 203.0.113.50, port: 80'))
+    const { store, service } = makeService(
+      yaml('name: X, type: http, server: 203.0.113.50, port: 80')
+    )
     const preview = await service.preview({ url: SUB_URL })
     await expect(
-      service.importSelected({ sessionId: preview.sessionId, newPoolName: 'NEW', onlyReachable: true })
+      service.importSelected({
+        sessionId: preview.sessionId,
+        newPoolName: 'NEW',
+        onlyReachable: true
+      })
     ).rejects.toThrow('未新建代理池')
     expect(store.listProxyPools().map((p) => p.id)).toEqual(['pool_default'])
   })
@@ -594,7 +699,9 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
       }))
     )
     const secretFor = (i: number, uuid: string): string =>
-      JSON.stringify({ coreNode: { name: `c${i}`, type: 'vless', server: `203.0.113.8${i}`, port: 443, uuid } })
+      JSON.stringify({
+        coreNode: { name: `c${i}`, type: 'vless', server: `203.0.113.8${i}`, port: 443, uuid }
+      })
     for (const i of [1, 2]) await secretStore.setSecret(`proxy.c${i}`, secretFor(i, 'old'))
     const accounts = []
     for (let i = 0; i < accountCount; i += 1) {
@@ -604,7 +711,10 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
     const startedWith: Array<{ slotId: string; uuid: unknown }> = []
     const stoppedSlotIds: string[] = []
     let customCheckNodeReachable:
-      | ((params: { proxyUrl: string; relayProxyUrl?: string }) => Promise<{ ok: boolean; error?: string }>)
+      | ((params: {
+          proxyUrl: string
+          relayProxyUrl?: string
+        }) => Promise<{ ok: boolean; error?: string }>)
       | undefined
     const electron = makeElectron()
     const bridgeManager = new LocalProxyBridgeManager()
@@ -636,7 +746,13 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
       } as unknown as ProxyCoreManager,
       verifyEgress: async () => ({
         ok: true,
-        probe: { ok: true, exitIp: '203.0.113.82', country: 'JP', cnLeakStatus: 'clean', checkedAt: Date.now() },
+        probe: {
+          ok: true,
+          exitIp: '203.0.113.82',
+          country: 'JP',
+          cnLeakStatus: 'clean',
+          checkedAt: Date.now()
+        },
         collision: { ok: true }
       })
     })
@@ -651,7 +767,10 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
       startedWith,
       stoppedSlotIds,
       setCheckNodeReachable: (
-        fn: (params: { proxyUrl: string; relayProxyUrl?: string }) => Promise<{ ok: boolean; error?: string }>
+        fn: (params: {
+          proxyUrl: string
+          relayProxyUrl?: string
+        }) => Promise<{ ok: boolean; error?: string }>
       ) => {
         customCheckNodeReachable = fn
       },
@@ -685,7 +804,9 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
       { slotId: t.slots[0]!.id, uuid: 'new' }
     ])
     expect(t.electron.counters.views).toBe(1)
-    expect(t.runtime.getAccountRuntimeSnapshot(t.accounts[0]!.id).network.proxyStatus).toBe('connected')
+    expect(t.runtime.getAccountRuntimeSnapshot(t.accounts[0]!.id).network.proxyStatus).toBe(
+      'connected'
+    )
   })
 
   it('stops the dead core tunnel after the last open account fails over to a healthy node', async () => {
@@ -705,8 +826,12 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
     await t.runtime.checkNodeHealth()
     clock.mockRestore()
 
-    expect(t.runtime.getAccountRuntimeSnapshot(t.accounts[0]!.id).network.proxySlotId).toBe(t.slots[1]!.id)
-    expect(t.runtime.getAccountRuntimeSnapshot(t.accounts[1]!.id).network.proxySlotId).toBe(t.slots[1]!.id)
+    expect(t.runtime.getAccountRuntimeSnapshot(t.accounts[0]!.id).network.proxySlotId).toBe(
+      t.slots[1]!.id
+    )
+    expect(t.runtime.getAccountRuntimeSnapshot(t.accounts[1]!.id).network.proxySlotId).toBe(
+      t.slots[1]!.id
+    )
     expect(t.stoppedSlotIds).toContain(t.slots[0]!.id)
     expect(t.stoppedSlotIds).not.toContain(t.slots[1]!.id)
   })
@@ -782,13 +907,17 @@ describe('checkProxyReachable', () => {
       return new Response(null, { status: 204 })
     }
     const opts = { urls: [urls[0]!], slowFailureMs: 20, timeoutMs: 2_000 }
-    expect(await checkProxyReachable('http://n:1', { ...opts, fetchImpl: handshaking })).toEqual({ ok: true })
+    expect(await checkProxyReachable('http://n:1', { ...opts, fetchImpl: handshaking })).toEqual({
+      ok: true
+    })
     expect(calls).toBeGreaterThan(1)
 
     const refused = vi.fn(async (): Promise<Response> => {
       throw new Error('ECONNREFUSED')
     })
-    expect((await checkProxyReachable('http://n:1', { ...opts, fetchImpl: refused })).ok).toBe(false)
+    expect((await checkProxyReachable('http://n:1', { ...opts, fetchImpl: refused })).ok).toBe(
+      false
+    )
     expect(refused).toHaveBeenCalledTimes(1)
   })
 
@@ -810,7 +939,9 @@ describe('checkProxyReachable', () => {
 
   it('fails on rejected credentials and lets a fail-fast probe stop early', async () => {
     const fetchImpl = vi.fn(async () => new Response(null, { status: 407 }))
-    expect(await checkProxyReachable('http://n:1', { urls, fallbackDelayMs: 1, fetchImpl })).toMatchObject({
+    expect(
+      await checkProxyReachable('http://n:1', { urls, fallbackDelayMs: 1, fetchImpl })
+    ).toMatchObject({
       ok: false,
       error: expect.stringContaining('407')
     })
@@ -868,31 +999,48 @@ describe('launch check of a node that tests as usable', () => {
 
   it('still blocks it when a sharing limit or the host-IP rule cannot be checked, or it is CN-leaked', async () => {
     const limited = await verify({ maxAccountsPerProxy: 1 })
-    expect(limited).toMatchObject({ ok: false, error: expect.stringContaining('每个 IP 的账号上限') })
+    expect(limited).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('每个 IP 的账号上限')
+    })
     const hostIp = await verify({ blockDirectIpMatch: true, directExitIp: '203.0.113.98' })
-    expect(hostIp).toMatchObject({ ok: false, error: expect.stringContaining('与本机当前出口 IP 相同') })
+    expect(hostIp).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('与本机当前出口 IP 相同')
+    })
     const leaked = await verify({ probeOptions: { fetchImpl: lookupBlocked('CN') } })
     expect(leaked).toMatchObject({ ok: false, cnLeakBlocked: true })
   })
 
-  it.each([false, true])('waits as long as the settings page does (auto-failover: %s)', async (failFast) => {
-    const timeout = vi.spyOn(AbortSignal, 'timeout')
-    await verify({
-      checkCnLeak: false,
-      blockCnLeakedProxy: false,
-      probeOptions: { failFast, fetchImpl: lookupBlocked() }
-    })
-    expect(timeout.mock.calls.length).toBeGreaterThan(0)
-    expect(new Set(timeout.mock.calls.map(([ms]) => ms))).toEqual(new Set([NODE_CONNECT_TIMEOUT_MS]))
-  })
+  it.each([false, true])(
+    'waits as long as the settings page does (auto-failover: %s)',
+    async (failFast) => {
+      const timeout = vi.spyOn(AbortSignal, 'timeout')
+      await verify({
+        checkCnLeak: false,
+        blockCnLeakedProxy: false,
+        probeOptions: { failFast, fetchImpl: lookupBlocked() }
+      })
+      expect(timeout.mock.calls.length).toBeGreaterThan(0)
+      expect(new Set(timeout.mock.calls.map(([ms]) => ms))).toEqual(
+        new Set([NODE_CONNECT_TIMEOUT_MS])
+      )
+    }
+  )
 
   it('does not keep showing the exit IP of the previous node', async () => {
     const { store } = makeStores()
     const acc = await store.createAccount({ name: 'A' })
-    await store.updateAccount(acc.id, { lastVerifiedExitIp: '203.0.113.7', lastVerifiedCountry: 'JP' })
+    await store.updateAccount(acc.id, {
+      lastVerifiedExitIp: '203.0.113.7',
+      lastVerifiedCountry: 'JP'
+    })
     const kept = await store.updateAccount(acc.id, { name: 'B' })
     expect(kept.lastVerifiedExitIp).toBe('203.0.113.7')
-    const cleared = await store.updateAccount(acc.id, { lastVerifiedExitIp: null, lastVerifiedCountry: null })
+    const cleared = await store.updateAccount(acc.id, {
+      lastVerifiedExitIp: null,
+      lastVerifiedCountry: null
+    })
     expect(cleared.lastVerifiedExitIp).toBeUndefined()
     expect(cleared.lastVerifiedCountry).toBeUndefined()
     expect(cleared.fingerprint).toEqual(kept.fingerprint)

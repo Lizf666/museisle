@@ -94,7 +94,11 @@ async function createRuntime(opts?: {
   })
   vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
 
-  const views: Array<{ loaded: string[]; reloads: number; emit: (e: string, ...a: unknown[]) => void }> = []
+  const views: Array<{
+    loaded: string[]
+    reloads: number
+    emit: (e: string, ...a: unknown[]) => void
+  }> = []
   const proxyRules: string[] = []
   const egress = { ok: true, checks: 0 }
   const alerts: IsolationAlertEvent[] = []
@@ -159,7 +163,19 @@ async function createRuntime(opts?: {
     },
     onIsolationAlert: (alert) => alerts.push(alert)
   })
-  return { runtime, store, slotId, accountIds, host, tunnels, upstreams, views, proxyRules, egress, alerts }
+  return {
+    runtime,
+    store,
+    slotId,
+    accountIds,
+    host,
+    tunnels,
+    upstreams,
+    views,
+    proxyRules,
+    egress,
+    alerts
+  }
 }
 
 beforeEach(() => {
@@ -173,9 +189,15 @@ afterEach(() => {
 describe('host TUN detection', () => {
   it('reports proxy-client TUN adapters and ignores physical, container, and generic VPN adapters', () => {
     const { detectHostTunInterface } = networkInterface
-    expect(detectHostTunInterface({ en0: ipv4('192.168.1.8'), utun1024: ipv4('198.18.0.1') })).toBe('utun1024')
-    expect(detectHostTunInterface({ WLAN: ipv4('192.168.1.8'), Mihomo: ipv4('28.0.0.1') })).toBe('Mihomo')
-    expect(detectHostTunInterface({ eth0: ipv4('10.0.0.2'), tun0: ipv4('172.19.0.1') })).toBe('tun0')
+    expect(detectHostTunInterface({ en0: ipv4('192.168.1.8'), utun1024: ipv4('198.18.0.1') })).toBe(
+      'utun1024'
+    )
+    expect(detectHostTunInterface({ WLAN: ipv4('192.168.1.8'), Mihomo: ipv4('28.0.0.1') })).toBe(
+      'Mihomo'
+    )
+    expect(detectHostTunInterface({ eth0: ipv4('10.0.0.2'), tun0: ipv4('172.19.0.1') })).toBe(
+      'tun0'
+    )
     expect(
       detectHostTunInterface({
         eth0: ipv4('192.168.1.8'),
@@ -189,7 +211,11 @@ describe('host TUN detection', () => {
 })
 
 describe('resolveSlotForRuntime TUN bypass reporting', () => {
-  const resolve = async (coreAvailable: boolean, isolation: Partial<IsolationSettings>, host = '203.0.113.10') =>
+  const resolve = async (
+    coreAvailable: boolean,
+    isolation: Partial<IsolationSettings>,
+    host = '203.0.113.10'
+  ) =>
     resolveSlotForRuntime({
       slot: { id: 'px_1', scheme: 'http', host, port: 8080, hasPassword: false } as never,
       coreManager: createFakeCore(coreAvailable).core,
@@ -197,7 +223,10 @@ describe('resolveSlotForRuntime TUN bypass reporting', () => {
     })
 
   it('returns the bound NIC, or the reason bypass could not be applied', async () => {
-    expect(await resolve(true, {})).toMatchObject({ isManagedCoreTunnel: true, outboundInterface: 'eth0' })
+    expect(await resolve(true, {})).toMatchObject({
+      isManagedCoreTunnel: true,
+      outboundInterface: 'eth0'
+    })
     expect((await resolve(false, {})).tunBypassUnavailable).toBe('core_missing')
     nic.detected = undefined
     expect((await resolve(true, {})).tunBypassUnavailable).toBe('interface_not_found')
@@ -238,7 +267,9 @@ describe('recovery when the outbound NIC changes', () => {
     }
     // Pages are kept: no view was recreated and muse.ai was not loaded a second time.
     expect(t.views).toHaveLength(2)
-    expect(t.views.every((v) => v.loaded.filter((u) => u.includes('muse.ai')).length === 1)).toBe(true)
+    expect(t.views.every((v) => v.loaded.filter((u) => u.includes('muse.ai')).length === 1)).toBe(
+      true
+    )
     expect(t.views.every((v) => v.reloads === 0)).toBe(true)
     await t.runtime.dispose()
   })
@@ -246,7 +277,14 @@ describe('recovery when the outbound NIC changes', () => {
   it('reloads the page only when it had already failed to load', async () => {
     const t = await createRuntime()
     await t.runtime.activateAccount(t.accountIds[0]!, BOUNDS)
-    t.views[0]!.emit('did-fail-load', {}, -130, 'ERR_PROXY_CONNECTION_FAILED', 'https://muse.ai/', true)
+    t.views[0]!.emit(
+      'did-fail-load',
+      {},
+      -130,
+      'ERR_PROXY_CONNECTION_FAILED',
+      'https://muse.ai/',
+      true
+    )
     t.host.nics = ['wlan0']
     nic.detected = 'wlan0'
     await t.runtime.checkNetworkRoutes()

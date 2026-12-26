@@ -561,7 +561,12 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
       onIsolationAlert: (a) => alerts.push(a)
     })
 
-    const blockedSnap = await runtime.activateAccount(acc2.id, { x: 0, y: 0, width: 800, height: 600 })
+    const blockedSnap = await runtime.activateAccount(acc2.id, {
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 600
+    })
     expect(blockedSnap.liveState).toBe('blocked')
     expect(blockedSnap.network.proxyStatus).toBe('blocked_fail_closed')
     expect(harness.createdViews.length).toBe(0)
@@ -571,7 +576,12 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
     await store.updateSettings({
       isolation: { ...store.getSettings().isolation, maxAccountsPerProxy: 0 }
     })
-    const allowedSnap = await runtime.activateAccount(acc2.id, { x: 0, y: 0, width: 800, height: 600 })
+    const allowedSnap = await runtime.activateAccount(acc2.id, {
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 600
+    })
     expect(allowedSnap.liveState).toBe('idle')
     expect(allowedSnap.network.proxyStatus).toBe('connected')
     expect(allowedSnap.network.ipSharedAccountCount).toBe(2)
@@ -653,7 +663,12 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
     })
 
     // Start activating acc1; pause right in the middle of Step 3 (proxyReady is still false!)
-    const activatePromise = runtime.activateAccount(acc1.id, { x: 0, y: 0, width: 800, height: 600 })
+    const activatePromise = runtime.activateAccount(acc1.id, {
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 600
+    })
     await prepEnteredPromise
 
     // Concurrently run checkAccountCollision on acc2 sharing the same core slot and finish it
@@ -712,7 +727,12 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
     })
     runtime.attachWindow(harness.window)
 
-    const teamSnap = await runtime.activateAccount(teamAcc.id, { x: 0, y: 0, width: 800, height: 600 })
+    const teamSnap = await runtime.activateAccount(teamAcc.id, {
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 600
+    })
     expect(teamSnap.network.bridgeInjected).toBe(true)
     expect(harness.createdViews[0]!.params.preloadPath).toBe('/mock/museTeamPreload.js')
     expect(harness.createdViews[0]!.webrtcPolicies).toEqual(['disable_non_proxied_udp'])
@@ -867,7 +887,12 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
     expect(initialSnap.network.proxyStatus).toBe('standby')
 
     // Failing verification transitions to blocked_fail_closed.
-    const blockedSnap = await runtime.activateAccount(acc.id, { x: 0, y: 0, width: 800, height: 600 })
+    const blockedSnap = await runtime.activateAccount(acc.id, {
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 600
+    })
     expect(blockedSnap.liveState).toBe('blocked')
     expect(blockedSnap.network.proxyStatus).toBe('blocked_fail_closed')
 
@@ -880,17 +905,31 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
     expect(recoveredSnap.network.proxyStatus).toBe('standby')
 
     // Activation bootstraps about:blank BEFORE CDP attach, then loads MUSE_ENTRY_URL.
-    const activeSnap = await runtime.activateAccount(acc.id, { x: 0, y: 0, width: 800, height: 600 })
+    const activeSnap = await runtime.activateAccount(acc.id, {
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 600
+    })
     expect(activeSnap.liveState).toBe('idle')
     expect(activeSnap.network.proxyStatus).toBe('connected')
     expect(timeline.indexOf('load:about:blank')).toBeGreaterThanOrEqual(0)
     expect(timeline.indexOf('cdp:attach')).toBeGreaterThan(timeline.indexOf('load:about:blank'))
-    expect(timeline.indexOf(`load:${MUSE_ENTRY_URL}`)).toBeGreaterThan(timeline.indexOf('cdp:attach'))
+    expect(timeline.indexOf(`load:${MUSE_ENTRY_URL}`)).toBeGreaterThan(
+      timeline.indexOf('cdp:attach')
+    )
     // `about:blank` must NOT fire `onTeamViewLoaded`; only `MUSE_ENTRY_URL` does.
     expect(teamLoadedEvents).toEqual([acc.id])
 
     // Subframe did-fail-load MUST NOT mark account as error.
-    harness.createdViews[0]!.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'https://ad.test', false)
+    harness.createdViews[0]!.emit(
+      'did-fail-load',
+      {},
+      -105,
+      'ERR_NAME_NOT_RESOLVED',
+      'https://ad.test',
+      false
+    )
     expect(runtime.getAccountRuntimeSnapshot(acc.id).liveState).toBe('idle')
 
     await runtime.dispose()
@@ -1171,9 +1210,9 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
     expect(
       alerts.some((a) => a.accountId === acc2.id && a.code === 'shared_proxy_quarantined')
     ).toBe(true)
-    expect(
-      alerts.some((a) => a.accountId === acc1.id && a.code === 'account_quarantined')
-    ).toBe(true)
+    expect(alerts.some((a) => a.accountId === acc1.id && a.code === 'account_quarantined')).toBe(
+      true
+    )
 
     await runtime.dispose()
   })
@@ -1313,7 +1352,9 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
 
       const responseText = await new Promise<string>((resolve, reject) => {
         const sock = net.connect(bridgePort, '127.0.0.1', () => {
-          sock.write(`CONNECT 127.0.0.1:${targetPort} HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\n\r\n`)
+          sock.write(
+            `CONNECT 127.0.0.1:${targetPort} HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\n\r\n`
+          )
         })
         let headerDone = false
         let buf = ''

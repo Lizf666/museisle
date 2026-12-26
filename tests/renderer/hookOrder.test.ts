@@ -26,10 +26,21 @@ function some(node: ts.Node, test: (n: ts.Node) => boolean): boolean {
 
 /** Hooks that run after a possible early return: React crashes once that return stops being taken. */
 function findHooksAfterReturn(source: string, fileName = 'file.tsx'): string[] {
-  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const file = ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX
+  )
   const found: string[] = []
   const visit = (node: ts.Node): void => {
-    if (ts.isFunctionLike(node) && 'body' in node && node.body && ts.isBlock(node.body as ts.Node)) {
+    if (
+      ts.isFunctionLike(node) &&
+      'body' in node &&
+      node.body &&
+      ts.isBlock(node.body as ts.Node)
+    ) {
       let mayHaveReturned = false
       for (const statement of (node.body as ts.Block).statements) {
         if (mayHaveReturned && some(statement, isHookCall)) {
@@ -62,7 +73,9 @@ describe('React hook order', () => {
       /\.tsx?$/.test(f)
     )
     expect(files.length).toBeGreaterThan(10)
-    const found = files.flatMap((f) => findHooksAfterReturn(readFileSync(join(RENDERER_DIR, f), 'utf8'), f))
+    const found = files.flatMap((f) =>
+      findHooksAfterReturn(readFileSync(join(RENDERER_DIR, f), 'utf8'), f)
+    )
     expect(found).toEqual([])
   })
 })

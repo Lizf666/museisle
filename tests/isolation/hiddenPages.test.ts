@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LocalProxyBridgeManager } from '../../src/main/isolation/localProxyBridge'
-import type { BrowserWindowLike, WebContentsViewLike } from '../../src/main/isolation/runtimeProvider'
+import type {
+  BrowserWindowLike,
+  WebContentsViewLike
+} from '../../src/main/isolation/runtimeProvider'
 import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
 import { AppStore } from '../../src/main/store/appStore'
 
@@ -20,7 +23,9 @@ async function createRuntime(accountCount = 1) {
   ])
   const accountIds: string[] = []
   for (let i = 0; i < accountCount; i += 1) {
-    accountIds.push((await store.createAccount({ name: `Muse ${i}`, proxySlotId: added[0]!.id })).id)
+    accountIds.push(
+      (await store.createAccount({ name: `Muse ${i}`, proxySlotId: added[0]!.id })).id
+    )
   }
 
   const bridgeManager = new LocalProxyBridgeManager()

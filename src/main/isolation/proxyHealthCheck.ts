@@ -6,10 +6,7 @@
  * multi-endpoint probe fallbacks, and controlled same-slot multi-account IP sharing (1..3).
  */
 
-import {
-  suggestGeoProfileForCountry,
-  type GeoProfileSuggestion
-} from '@shared/geoProfiles'
+import { suggestGeoProfileForCountry, type GeoProfileSuggestion } from '@shared/geoProfiles'
 import { isIP } from 'node:net'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -116,7 +113,8 @@ export function parseCloudflareTrace(body: string): { exitIp?: string; country?:
 export function parseJsonIpResponse(body: string): { exitIp?: string; country?: string } {
   try {
     const parsed = JSON.parse(body) as { ip?: unknown; country?: unknown; country_code?: unknown }
-    const ip = typeof parsed.ip === 'string' && isIP(parsed.ip.trim()) !== 0 ? parsed.ip.trim() : undefined
+    const ip =
+      typeof parsed.ip === 'string' && isIP(parsed.ip.trim()) !== 0 ? parsed.ip.trim() : undefined
     const rawCountry =
       typeof parsed.country === 'string'
         ? parsed.country.trim().toUpperCase()
@@ -236,7 +234,9 @@ export async function probeProxyUrl(
 ): Promise<ProxyProbeResult> {
   const targets = opts?.probeUrls?.length ? opts.probeUrls : DEFAULT_PROBE_URLS
   const timeoutMs = Math.max(500, Math.min(30_000, opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS))
-  const effectiveRelay = proxyUrl ? resolveChainedRelayUrl(proxyUrl, opts?.relayProxyUrl) : undefined
+  const effectiveRelay = proxyUrl
+    ? resolveChainedRelayUrl(proxyUrl, opts?.relayProxyUrl)
+    : undefined
   const relayActive = Boolean(effectiveRelay)
   const fetcher =
     opts?.fetchImpl ??
@@ -392,7 +392,9 @@ export async function checkProxyReachable(
 
   try {
     await Promise.any(
-      (opts?.urls ?? REACHABILITY_URLS).map((url, index) => attempt(url, index === 0 ? 0 : fallbackDelayMs))
+      (opts?.urls ?? REACHABILITY_URLS).map((url, index) =>
+        attempt(url, index === 0 ? 0 : fallbackDelayMs)
+      )
     )
     return { ok: true }
   } catch (err) {
@@ -473,7 +475,9 @@ export async function probeInstagramCnLeak(
 ): Promise<CnLeakCheckResult> {
   const targetUrl = opts?.cnLeakUrl || INSTAGRAM_CN_LEAK_URL
   const timeoutMs = Math.max(1_000, Math.min(30_000, opts?.timeoutMs ?? DEFAULT_CN_LEAK_TIMEOUT_MS))
-  const effectiveRelay = proxyUrl ? resolveChainedRelayUrl(proxyUrl, opts?.relayProxyUrl) : undefined
+  const effectiveRelay = proxyUrl
+    ? resolveChainedRelayUrl(proxyUrl, opts?.relayProxyUrl)
+    : undefined
   const relayActive = Boolean(effectiveRelay)
   const fetcher =
     opts?.fetchImpl ??
@@ -680,7 +684,12 @@ export async function verifyAccountEgress(
     }
     const rule = hasSharingLimit ? '每个 IP 的账号上限' : '拦截与本机当前出口 IP 相同'
     const message = `节点可以连通，但查不到它的出口 IP，无法核对「${rule}」，已拦截启动。请更换节点，或在设置中关闭该限制`
-    return { ok: false, probe, collision: { ok: false, reason: 'probe_failed', message }, error: message }
+    return {
+      ok: false,
+      probe,
+      collision: { ok: false, reason: 'probe_failed', message },
+      error: message
+    }
   }
 
   let directExitIp = shouldEnforceDirectIpMatch ? params.directExitIp : undefined

@@ -22,9 +22,7 @@ export function ApprovalToast() {
                   <ShieldAlert className="size-4" />
                 </div>
                 <div>
-                  <div className="text-[13px] font-semibold text-ink">
-                    外部 MCP 请求派发审批
-                  </div>
+                  <div className="text-[13px] font-semibold text-ink">外部 MCP 请求派发审批</div>
                   <div className="text-[11px] text-ink-muted">
                     来源：{req.clientName || '外部客户端 (Claude Code / Codex)'}
                   </div>

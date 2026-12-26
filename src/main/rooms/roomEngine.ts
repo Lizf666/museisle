@@ -15,13 +15,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import type {
-  AccountVisibility,
-  MuseAccount,
-  Room,
-  RoomMessage,
-  RoomMode
-} from '@shared/types'
+import type { AccountVisibility, MuseAccount, Room, RoomMessage, RoomMode } from '@shared/types'
 import type { MemoryStore } from '../memory/memoryStore'
 import type { MuseDispatcherPort } from '../orchestrator/dispatcherPort'
 import type { OrchestratorEngine } from '../orchestrator/orchestratorEngine'
@@ -250,7 +244,12 @@ export class RoomEngine {
     })
 
     if (room.mode === 'orchestrator_led' && room.orchestratorEnabled) {
-      return await this.handleOrchestratorLedMessage(room, teamMembers, userMessage, options?.signal)
+      return await this.handleOrchestratorLedMessage(
+        room,
+        teamMembers,
+        userMessage,
+        options?.signal
+      )
     }
     return await this.handleManualMentionMessage(room, teamMembers, mentioned, userMessage)
   }

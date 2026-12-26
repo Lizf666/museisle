@@ -109,7 +109,9 @@ export function VisibilityToggleModal() {
                     <p className="font-semibold">切换后将立即在主进程执行五重硬隔离：</p>
                     <ul className="list-disc space-y-0.5 pl-4">
                       <li>从所有协作群聊成员列表中自动移出，群内 @ 无法触达；</li>
-                      <li>内置协调者与本地 MCP 对该账号彻底隐身（直调统一返回 Account not found）；</li>
+                      <li>
+                        内置协调者与本地 MCP 对该账号彻底隐身（直调统一返回 Account not found）；
+                      </li>
                       <li>移除页面内的 MuseBridge 协作脚本（不挂载协作预加载与适配器）；</li>
                       <li>停止写入每日日记与 Muse 档案。</li>
                     </ul>
@@ -182,7 +184,9 @@ export function VisibilityToggleModal() {
               <div className="flex items-start gap-2">
                 <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent-500" />
                 <div>
-                  转为协作团队后，该账号将继续保持独立的 Cookie 分区、1:1 代理与冻结指纹，但会被纳入内置协调者、协作群聊与本地 MCP 的可见名录，并按需加载轻量桥接器。
+                  转为协作团队后，该账号将继续保持独立的 Cookie 分区、1:1
+                  代理与冻结指纹，但会被纳入内置协调者、协作群聊与本地 MCP
+                  的可见名录，并按需加载轻量桥接器。
                 </div>
               </div>
             </div>
@@ -209,11 +213,7 @@ export function VisibilityToggleModal() {
                 : 'bg-accent-600 text-accent-fg hover:bg-accent-700'
             )}
           >
-            {submitting
-              ? '正在切换…'
-              : toStandalone
-                ? '确认切换为独立空间'
-                : '确认加入协作团队'}
+            {submitting ? '正在切换…' : toStandalone ? '确认切换为独立空间' : '确认加入协作团队'}
           </button>
         </div>
       </div>

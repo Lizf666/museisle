@@ -132,7 +132,9 @@ function RoomEditorModal({ open, editingRoom, teamAccounts, onClose }: RoomModal
           </div>
 
           <div>
-            <label className="mb-1 block text-[12.5px] font-medium text-ink">群聊简介（可选）</label>
+            <label className="mb-1 block text-[12.5px] font-medium text-ink">
+              群聊简介（可选）
+            </label>
             <input
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -155,9 +157,7 @@ function RoomEditorModal({ open, editingRoom, teamAccounts, onClose }: RoomModal
                 )}
               >
                 <div className="text-[12.5px] font-semibold text-ink">🧭 协调者领衔</div>
-                <div className="mt-0.5 text-[11px] text-ink-muted">
-                  协调者拆解需求并 @ 分派汇总
-                </div>
+                <div className="mt-0.5 text-[11px] text-ink-muted">协调者拆解需求并 @ 分派汇总</div>
               </button>
               <button
                 type="button"
@@ -276,7 +276,7 @@ export function RoomsView() {
     return teamAccounts.filter((acc) => set.has(acc.id))
   }, [activeRoom, teamAccounts])
 
-  const messages = activeRoom ? roomMessages[activeRoom.id] ?? [] : []
+  const messages = activeRoom ? (roomMessages[activeRoom.id] ?? []) : []
 
   useEffect(() => {
     if (activeRoom && activeRoom.id !== selectedRoomId) {
@@ -297,8 +297,7 @@ export function RoomsView() {
     if (!mentionMatch) return []
     const q = mentionMatch.query.toLowerCase()
     return roomMembers.filter(
-      (acc) =>
-        acc.name.toLowerCase().includes(q) || acc.roleNote.toLowerCase().includes(q)
+      (acc) => acc.name.toLowerCase().includes(q) || acc.roleNote.toLowerCase().includes(q)
     )
   }, [mentionMatch, roomMembers])
 
@@ -517,10 +516,7 @@ export function RoomsView() {
 
                   if (msg.role === 'system') {
                     return (
-                      <div
-                        key={msg.id}
-                        className="text-center text-[11.5px] text-ink-muted"
-                      >
+                      <div key={msg.id} className="text-center text-[11.5px] text-ink-muted">
                         {msg.content}
                       </div>
                     )
@@ -591,7 +587,9 @@ export function RoomsView() {
                     <div className="flex min-w-0 items-center gap-2">
                       <MuseAvatar accountId={acc.id} name={acc.name} size={22} />
                       <div className="min-w-0">
-                        <div className="truncate text-[12.5px] font-medium text-ink">@{acc.name}</div>
+                        <div className="truncate text-[12.5px] font-medium text-ink">
+                          @{acc.name}
+                        </div>
                         <div className="truncate text-[11px] text-ink-muted">
                           {acc.roleNote || '未填写身份备注'}
                         </div>
@@ -665,7 +663,8 @@ export function RoomsView() {
           <MessageSquare className="mb-3 size-10 text-ink-faint" />
           <h2 className="text-[15px] font-semibold text-ink">尚未创建协作群聊</h2>
           <p className="mt-1 max-w-sm text-[12.5px] text-ink-secondary">
-            将多个协作团队 Muse 拉入同一群聊，支持「协调者领衔」拆解汇总，或「手动 @ 点名」错峰并行提问。
+            将多个协作团队 Muse 拉入同一群聊，支持「协调者领衔」拆解汇总，或「手动 @
+            点名」错峰并行提问。
           </p>
           <button
             type="button"

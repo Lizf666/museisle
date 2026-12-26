@@ -11,10 +11,7 @@ function renderInline(text: string): ReactNode[] {
   return tokens.map((token, idx) => {
     if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
       return (
-        <code
-          key={idx}
-          className="rounded bg-sunken px-1.5 py-0.5 font-mono text-[12px] text-ink"
-        >
+        <code key={idx} className="rounded bg-sunken px-1.5 py-0.5 font-mono text-[12px] text-ink">
           {token.slice(1, -1)}
         </code>
       )
@@ -49,10 +46,7 @@ export function MarkdownBlock({ content, className }: MarkdownBlockProps) {
           const lang = firstNewline !== -1 ? inner.slice(0, firstNewline).trim() : ''
           const code = firstNewline !== -1 ? inner.slice(firstNewline + 1) : inner
           return (
-            <div
-              key={segIdx}
-              className="overflow-x-auto rounded-lg border border-line bg-sunken"
-            >
+            <div key={segIdx} className="overflow-x-auto rounded-lg border border-line bg-sunken">
               {lang && (
                 <div className="border-b border-line px-3 py-1 font-mono text-[10.5px] text-ink-muted">
                   {lang}

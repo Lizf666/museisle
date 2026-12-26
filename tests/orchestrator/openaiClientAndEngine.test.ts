@@ -5,7 +5,11 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { OrchestratorConfig, TaskRecord } from '@shared/types'
 import { MemoryStore } from '../../src/main/memory/memoryStore'
-import type { MuseDispatcherPort, MuseDispatchInput, MuseLiveStateView } from '../../src/main/orchestrator/dispatcherPort'
+import type {
+  MuseDispatcherPort,
+  MuseDispatchInput,
+  MuseLiveStateView
+} from '../../src/main/orchestrator/dispatcherPort'
 import {
   normalizeChatCompletionsUrl,
   OpenAiCompatClient
@@ -368,7 +372,9 @@ describe('OpenAiCompatClient & OrchestratorEngine', () => {
       name?: string
       content: string
     }>
-    const listToolMsg = secondMessages.find((m) => m.role === 'tool' && m.name === 'list_team_muses')
+    const listToolMsg = secondMessages.find(
+      (m) => m.role === 'tool' && m.name === 'list_team_muses'
+    )
     expect(listToolMsg?.content).toContain(teamMuse.id)
     expect(listToolMsg?.content).not.toContain(standaloneMuse.id)
 

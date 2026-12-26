@@ -158,9 +158,8 @@ export function parseLinuxDefaultRouteInterfaces(stdout: string): string[] {
 export function parseWindowsDefaultRouteLocalIps(stdout: string): string[] {
   const candidates: Array<{ localIp: string; metric: number }> = []
   for (const line of stdout.split(/\r?\n/)) {
-    const match = /^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+)/.exec(
-      line
-    )
+    const match =
+      /^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+)/.exec(line)
     if (!match) continue
     const gateway = match[1]!
     const localIp = match[2]!
@@ -205,7 +204,12 @@ export async function detectPhysicalNetworkInterface(
   const isDefaultCall = !opts?.platform && !opts?.interfaces && !opts?.execRouteCmd
   const now = Date.now()
   const physical = listPhysicalNetworkInterfaces(opts?.interfaces)
-  if (isDefaultCall && !opts?.forceRefresh && cachedDetection && now - cachedDetection.at < CACHE_TTL_MS) {
+  if (
+    isDefaultCall &&
+    !opts?.forceRefresh &&
+    cachedDetection &&
+    now - cachedDetection.at < CACHE_TTL_MS
+  ) {
     // Never serve a cached NIC that has since gone down (or a cached miss once a NIC came up).
     const cachedName = cachedDetection.result?.name
     if (cachedName ? physical.some((p) => p.name === cachedName) : physical.length === 0) {

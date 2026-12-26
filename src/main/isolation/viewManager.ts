@@ -101,7 +101,10 @@ export interface ElectronIsolatedRuntimeOptions {
   teamPreloadPath?: string
   bridgeManager?: LocalProxyBridgeManager
   /** Optional override for proxy URL resolution (useful in tests). */
-  resolveProxyUrl?: (account: MuseAccount, slot: ProxySlot | undefined) => Promise<string | undefined>
+  resolveProxyUrl?: (
+    account: MuseAccount,
+    slot: ProxySlot | undefined
+  ) => Promise<string | undefined>
   /** Optional override for pre-launch egress verification (useful in tests). */
   verifyEgress?: (params: VerifyAccountEgressParams) => Promise<AccountEgressVerification>
   /** Injectable Electron primitives for unit tests. */
@@ -216,12 +219,9 @@ function buildManagedProxyKey(
   const relaySig = isolation?.relayProxyEnabled
     ? `1:${isolation.relayProxyUrl?.trim() ?? ''}:${isolation.chainCoreThroughRelay ? '1' : '0'}`
     : '0'
-  const cnSig =
-    providerEnforcesCnLeakBlock(account) && isolation?.blockCnLeakedProxy ? '1' : '0'
+  const cnSig = providerEnforcesCnLeakBlock(account) && isolation?.blockCnLeakedProxy ? '1' : '0'
   const tunSig =
-    isolation?.bypassHostTun === false
-      ? '0'
-      : `1:${isolation?.bypassTunInterface?.trim() ?? ''}`
+    isolation?.bypassHostTun === false ? '0' : `1:${isolation?.bypassTunInterface?.trim() ?? ''}`
   return `${account.proxySlotId ?? ''}|${account.strictProxyOnly ? '1' : '0'}|${slotSig}|${relaySig}|${cnSig}|${tunSig}`
 }
 
@@ -318,7 +318,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   private readonly teamPreloadPath: string
   private readonly bridgeManager: LocalProxyBridgeManager
   private readonly deps: ElectronRuntimeDependencies
-  private readonly verifyEgressFn: (params: VerifyAccountEgressParams) => Promise<AccountEgressVerification>
+  private readonly verifyEgressFn: (
+    params: VerifyAccountEgressParams
+  ) => Promise<AccountEgressVerification>
   private readonly hostNetwork: HostNetworkProbe
   private readonly checkNodeReachable: NodeReachabilityCheck
   private readonly customResolveProxyUrl?: ElectronIsolatedRuntimeOptions['resolveProxyUrl']
@@ -367,7 +369,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     this.store = options.store
     this.secretStore = options.secretStore
     this.coreManager = options.coreManager
-    this.teamPreloadPath = options.teamPreloadPath ?? join(__dirname, '../preload/museTeamPreload.js')
+    this.teamPreloadPath =
+      options.teamPreloadPath ?? join(__dirname, '../preload/museTeamPreload.js')
     this.bridgeManager = options.bridgeManager ?? new LocalProxyBridgeManager()
     this.deps = options.electronDeps ?? defaultElectronDeps()
     this.verifyEgressFn = options.verifyEgress ?? verifyAccountEgress
@@ -429,7 +432,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       this.splitLayout = {
         enabled: true,
         primaryAccountId:
-          this.splitLayout.primaryAccountId === accountId ? null : this.splitLayout.primaryAccountId,
+          this.splitLayout.primaryAccountId === accountId
+            ? null
+            : this.splitLayout.primaryAccountId,
         secondaryAccountId: accountId
       }
       this.currentBounds = { ...this.currentBounds, secondary: bounds }
@@ -438,7 +443,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         ...this.splitLayout,
         primaryAccountId: accountId,
         secondaryAccountId:
-          this.splitLayout.secondaryAccountId === accountId ? null : this.splitLayout.secondaryAccountId
+          this.splitLayout.secondaryAccountId === accountId
+            ? null
+            : this.splitLayout.secondaryAccountId
       }
       this.currentBounds = { ...this.currentBounds, primary: bounds }
     }
@@ -468,7 +475,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     this.splitLayout = {
       enabled: Boolean(layout.enabled),
       primaryAccountId: layout.primaryAccountId ?? null,
-      secondaryAccountId: layout.enabled ? layout.secondaryAccountId ?? null : null
+      secondaryAccountId: layout.enabled ? (layout.secondaryAccountId ?? null) : null
     }
 
     if (
@@ -666,7 +673,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
    */
   async handleVisibilityChanged(accountId: string): Promise<void> {
     const wasPrimary = this.splitLayout.primaryAccountId === accountId
-    const wasSecondary = this.splitLayout.enabled && this.splitLayout.secondaryAccountId === accountId
+    const wasSecondary =
+      this.splitLayout.enabled && this.splitLayout.secondaryAccountId === accountId
     const wasAttached = this.attachedViews.has(accountId)
 
     await this.destroyAccountView(accountId)
@@ -820,8 +828,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     if (!account) throw new Error(`Account not found: ${accountId}`)
     const proxies = this.store.listProxySlots()
     const slot = account.proxySlotId ? proxies.find((p) => p.id === account.proxySlotId) : undefined
-    const effectivePoolId =
-      account.proxyPoolId || (slot ? normalizeSlotPoolId(slot.poolId) : null)
+    const effectivePoolId = account.proxyPoolId || (slot ? normalizeSlotPoolId(slot.poolId) : null)
     const effectivePoolName = effectivePoolId
       ? this.store.getProxyPool(effectivePoolId)?.name
       : undefined
@@ -924,7 +931,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         isManagedCoreTunnel: resolved.isManagedCoreTunnel,
         checkCnLeak: Boolean(
           enforceCnLeak &&
-            (settings.isolation.checkCnLeakOnProbe ?? settings.isolation.blockCnLeakedProxy)
+          (settings.isolation.checkCnLeakOnProbe ?? settings.isolation.blockCnLeakedProxy)
         ),
         blockCnLeakedProxy: Boolean(enforceCnLeak && settings.isolation.blockCnLeakedProxy),
         otherAccounts: this.store.listAccounts(),
@@ -1033,9 +1040,10 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     const accounts = preloaded?.accounts ?? this.store.listAccounts()
     const proxies = preloaded?.proxies ?? this.store.listProxySlots()
     const account = accounts.find((a) => a.id === accountId)
-    const slot = account?.proxySlotId ? proxies.find((p) => p.id === account.proxySlotId) : undefined
-    const effectivePoolId =
-      account?.proxyPoolId || (slot ? normalizeSlotPoolId(slot.poolId) : null)
+    const slot = account?.proxySlotId
+      ? proxies.find((p) => p.id === account.proxySlotId)
+      : undefined
+    const effectivePoolId = account?.proxyPoolId || (slot ? normalizeSlotPoolId(slot.poolId) : null)
     const effectivePoolName = effectivePoolId
       ? this.store.getProxyPool(effectivePoolId)?.name
       : undefined
@@ -1341,7 +1349,10 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
 
     // Recreate view if missing, destroyed, or if preload injection policy changed (team <-> standalone).
     let managed = this.views.get(account.id)
-    if (managed && (managed.view.webContents.isDestroyed() || managed.bridgeInjected !== wantBridge)) {
+    if (
+      managed &&
+      (managed.view.webContents.isDestroyed() || managed.bridgeInjected !== wantBridge)
+    ) {
       await this.destroyAccountView(account.id)
       managed = undefined
     }
@@ -1523,7 +1534,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       if (!switchedFromLabel) {
         switchedFromLabel =
           failedSlot?.label ||
-          (failedSlot ? `${failedSlot.host}:${failedSlot.port}` : failedSlotId ?? '原节点')
+          (failedSlot ? `${failedSlot.host}:${failedSlot.port}` : (failedSlotId ?? '原节点'))
       }
       if (!failoverReason) {
         failoverReason = failureReason
@@ -1579,7 +1590,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err)
           await this.recordSlotFailure(account.proxySlotId, message)
-          if (await trySwitchToNextPoolSlot(message, currentSlot, Boolean(currentSlot?.coreManaged))) {
+          if (
+            await trySwitchToNextPoolSlot(message, currentSlot, Boolean(currentSlot?.coreManaged))
+          ) {
             continue
           }
           const finalMessage =
@@ -1876,7 +1889,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           partition,
           provider: resolveAccountProvider(account),
           fingerprint: account.fingerprint,
-          getFingerprint: () => this.store.getAccount(account.id)?.fingerprint ?? account.fingerprint,
+          getFingerprint: () =>
+            this.store.getAccount(account.id)?.fingerprint ?? account.fingerprint,
           openExternal: this.deps.openExternal
         })
 
@@ -2174,9 +2188,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
 
   private async handleCoreTunnelCrash(slotId: string, err: Error): Promise<void> {
     const crashedSlot = this.store.getProxySlot(slotId)
-    const affectedAccounts = this.store
-      .listAccounts()
-      .filter((acc) => acc.proxySlotId === slotId)
+    const affectedAccounts = this.store.listAccounts().filter((acc) => acc.proxySlotId === slotId)
     const reason = `内置代理核心隧道异常中断（已触发 Fail-Closed 断网保护）：${err.message}`
     const failoverTargets: MuseAccount[] = []
 
@@ -2230,7 +2242,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
    * - `nic_lost`: the auto-detected NIC went down while another physical NIC is available.
    * A manually specified NIC is never overridden, and with no NIC available the tunnel is left as is.
    */
-  private getStaleCoreRoute(managed: ManagedAccountView): 'tunnel_replaced' | 'nic_lost' | undefined {
+  private getStaleCoreRoute(
+    managed: ManagedAccountView
+  ): 'tunnel_replaced' | 'nic_lost' | undefined {
     if (!managed.proxyReady || !managed.coreTunnelUrl || !managed.proxySlotId) return undefined
     if (this.customResolveProxyUrl || managed.view.webContents.isDestroyed()) return undefined
     if (this.states.get(managed.accountId)?.proxyStatus !== 'connected') return undefined
@@ -2346,7 +2360,10 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     if (policy.enabled && policy.poolId && Date.now() >= managed.nextFailoverAt) {
       if (await this.failoverFromDeadNode(managed, account, policy.poolId, error)) return
       managed.nextFailoverAt = Date.now() + managed.failoverBackoffMs
-      managed.failoverBackoffMs = Math.min(managed.failoverBackoffMs * 2, NODE_FAILOVER_BACKOFF_MAX_MS)
+      managed.failoverBackoffMs = Math.min(
+        managed.failoverBackoffMs * 2,
+        NODE_FAILOVER_BACKOFF_MAX_MS
+      )
     }
     // The failover may have closed or blocked the account, which reports itself.
     if (!firstReport || !this.states.get(account.id)?.nodeUnreachable) return
@@ -2410,7 +2427,8 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       const deadSlot = this.store.getProxySlot(deadSlotId)
       await this.reconnectAccountRoute(managed, {
         excludeSlotIds: excluded,
-        failoverFromLabel: deadSlot?.label || (deadSlot ? `${deadSlot.host}:${deadSlot.port}` : deadSlotId),
+        failoverFromLabel:
+          deadSlot?.label || (deadSlot ? `${deadSlot.host}:${deadSlot.port}` : deadSlotId),
         failoverReason: `使用途中节点无响应：${error}`
       })
       if (this.store.getAccount(account.id)?.proxySlotId !== candidate.id) {
@@ -2429,7 +2447,10 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     const releaseLease = this.acquireSlotLease(slotId)
     let result: { ok: boolean; error?: string }
     try {
-      const target = await this.resolveAccountProxyTarget({ ...account, proxySlotId: slotId }, isolation)
+      const target = await this.resolveAccountProxyTarget(
+        { ...account, proxySlotId: slotId },
+        isolation
+      )
       result = target.proxyUrl
         ? await this.checkNodeReachable({
             proxyUrl: target.proxyUrl,
@@ -2477,7 +2498,10 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     if (!reason && state.proxyStatus === 'connected') this.alertedTunIssues.delete(accountId)
 
     const previous = state.tunBypassIssue
-    if (previous?.reason === reason && previous?.hostTunInterface === (reason ? hostTun : undefined)) {
+    if (
+      previous?.reason === reason &&
+      previous?.hostTunInterface === (reason ? hostTun : undefined)
+    ) {
       return false
     }
     if (!reason || !hostTun) {

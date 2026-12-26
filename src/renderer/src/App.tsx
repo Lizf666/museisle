@@ -142,12 +142,7 @@ export function App() {
 
       <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-main">
         {/* Keep MuseViewportHost mounted so it reliably calls views.hideAll() on route switches */}
-        <div
-          className={cn(
-            'flex min-h-0 flex-1 flex-col',
-            activeRoute !== 'muse' && 'hidden'
-          )}
-        >
+        <div className={cn('flex min-h-0 flex-1 flex-col', activeRoute !== 'muse' && 'hidden')}>
           <MuseViewportHost />
         </div>
 
