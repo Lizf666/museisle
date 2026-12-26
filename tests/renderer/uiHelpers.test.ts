@@ -418,7 +418,6 @@ describe('useAppStore UI state & theme defaults', () => {
       activeRoute: 'muse',
       selectedAccountId: null,
       overlayLockCount: 0,
-      standaloneCollapsed: false,
       commandPaletteOpen: false,
       accountModal: { open: false, mode: 'create' },
       visibilityModal: { open: false, accountId: null, targetVisibility: 'standalone' }
