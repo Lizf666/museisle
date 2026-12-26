@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { getAccountEntryUrl, getSiteProviderSpec } from '@shared/siteProviders'
 import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/types'
-import { MuseIsleLogo, ProviderIcon } from '@/components/common/BrandIcons'
+import { ProviderHeroMark } from '@/components/common/BrandIcons'
 import { getNetworkNotice } from '@/lib/accountStatusText'
 import { cn } from '@/lib/cn'
 
@@ -228,11 +228,7 @@ export function ViewportPaneContent(props: {
             </p>
           ) : (
             <div className="space-y-2">
-              {spec.id === 'muse' ? (
-                <MuseIsleLogo size={iconSize} className="mx-auto opacity-85" />
-              ) : (
-                <ProviderIcon provider={spec.id} size={iconSize} className="mx-auto opacity-90" />
-              )}
+              <ProviderHeroMark provider={spec.id} size={iconSize} />
               <p className="text-[13px] font-medium text-ink-secondary">
                 {slot === 'primary'
                   ? `正在隔离容器中渲染 ${getAccountEntryUrl(account)}`
