@@ -907,6 +907,10 @@ export class AppStore {
         strictProxyOnly: patch.strictProxyOnly ?? prev.strictProxyOnly,
         fingerprint: nextFingerprint,
         avatar: patch.avatar === undefined ? prev.avatar : (patch.avatar ?? undefined),
+        microphoneAccess:
+          patch.microphoneAccess === undefined
+            ? prev.microphoneAccess
+            : (patch.microphoneAccess ?? undefined),
         health: patch.health ?? prev.health,
         lastVerifiedExitIp:
           patch.lastVerifiedExitIp !== undefined

@@ -4,6 +4,7 @@ import {
   Fingerprint,
   Globe,
   Lock,
+  Mic,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -49,6 +50,7 @@ import type {
   DeviceOsFamily,
   DeviceOsPreference,
   FingerprintGeoMode,
+  MicrophoneAccess,
   MuseAccount,
   ProxySlot
 } from '@shared/types'
@@ -244,6 +246,7 @@ export function AccountModal() {
   const [deviceOs, setDeviceOs] = useState<DeviceOsPreference>('auto')
   const [pendingRegenOs, setPendingRegenOs] = useState<DeviceOsFamily | null>(null)
   const [clearBrowserData, setClearBrowserData] = useState(false)
+  const [microphoneAccess, setMicrophoneAccess] = useState<MicrophoneAccess | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -278,6 +281,7 @@ export function AccountModal() {
           DEFAULT_GEO_COUNTRY
       )
       setDeviceOs(inferDeviceOsFromFingerprint(editingAccount.fingerprint))
+      setMicrophoneAccess(editingAccount.microphoneAccess ?? null)
     } else {
       const initialProvider = resolveAccountProvider(accountModal.defaultProvider)
       const spec = SITE_PROVIDERS[initialProvider]
@@ -293,6 +297,7 @@ export function AccountModal() {
       setGeoMode('auto_proxy')
       setRegionCode(DEFAULT_GEO_COUNTRY)
       setDeviceOs('auto')
+      setMicrophoneAccess(null)
     }
     // Fill the form once per opening. Depending on the account object would wipe what the user is typing
     // whenever a background update (IP check, avatar sync, failover) replaces it.
@@ -493,6 +498,9 @@ export function AccountModal() {
           strictProxyOnly,
           pinned,
           fingerprint: fingerprintPatch,
+          ...((editingAccount.microphoneAccess ?? null) !== microphoneAccess
+            ? { microphoneAccess }
+            : {}),
           ...(pendingRegenOs ? { regenerateDeviceFingerprint: pendingRegenOs } : {}),
           ...(clearBrowserData ? { clearBrowserData: true } : {})
         })
@@ -1184,6 +1192,61 @@ export function AccountModal() {
                 </div>
               )}
             </div>
+
+            {/* Per-Account Microphone Permission Control (edit mode) */}
+            {editingAccount && (
+              <div className="rounded-xl border border-line bg-main p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink">
+                    <Mic className="size-4 text-accent-500" />
+                    <span>麦克风语音输入权限</span>
+                  </div>
+                  <span
+                    className={cn(
+                      'rounded-md border px-2 py-0.5 text-[11px] font-medium',
+                      microphoneAccess === 'allowed'
+                        ? 'border-status-online/30 bg-status-online/10 text-status-online-ink'
+                        : microphoneAccess === 'blocked'
+                          ? 'border-status-error/30 bg-status-error/10 text-status-error-ink'
+                          : 'border-line bg-surface text-ink-secondary'
+                    )}
+                  >
+                    {microphoneAccess === 'allowed'
+                      ? '已允许'
+                      : microphoneAccess === 'blocked'
+                        ? '已拒绝'
+                        : '首次申请时询问'}
+                  </span>
+                </div>
+
+                <div className="mt-2.5 flex items-center justify-between gap-3 rounded-lg border border-line bg-surface/80 px-3 py-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-[12px] font-medium text-ink">
+                    <input
+                      type="checkbox"
+                      checked={microphoneAccess === 'allowed'}
+                      onChange={(e) =>
+                        setMicrophoneAccess(e.target.checked ? 'allowed' : 'blocked')
+                      }
+                      className="accent-accent-600"
+                    />
+                    <span>允许该账号主页面使用麦克风</span>
+                  </label>
+                  {microphoneAccess !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setMicrophoneAccess(null)}
+                      className="text-[11px] font-medium text-ink-secondary hover:text-ink hover:underline"
+                    >
+                      重置为下次询问
+                    </button>
+                  )}
+                </div>
+
+                <p className="mt-1.5 text-[11px] leading-4 text-ink-muted">
+                  仅对 {providerSpec.name} 自身主页面的纯音频申请生效（关闭开关即刻收回权限）；摄像头、屏幕共享、定位、通知与读取剪贴板始终保持拒绝。
+                </p>
+              </div>
+            )}
 
             {error && (
               <div className="rounded-lg border border-status-error/30 bg-status-error/10 px-3 py-2 text-[12px] text-status-error-ink">

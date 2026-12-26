@@ -154,6 +154,8 @@ export interface AccountAvatar {
 
 export type AccountProvider = 'muse' | 'hark' | 'heymomo'
 
+export type MicrophoneAccess = 'allowed' | 'blocked'
+
 export interface MuseAccount {
   id: string
   name: string
@@ -181,6 +183,8 @@ export interface MuseAccount {
   fingerprint: FingerprintProfile
   /** Locally cached Muse avatar media synced from this account's isolated view. */
   avatar?: AccountAvatar | null
+  /** Per-account microphone access choice (`undefined` prompts on first own-domain audio request). */
+  microphoneAccess?: MicrophoneAccess
   health: AccountHealth
   lastVerifiedExitIp?: string
   lastVerifiedCountry?: string
@@ -237,6 +241,8 @@ export interface UpdateAccountInput {
   clearBrowserData?: boolean
   /** Update or clear (`null`) the locally cached Muse avatar metadata. */
   avatar?: AccountAvatar | null
+  /** Update per-account microphone access (`null` clears saved choice to prompt next time). */
+  microphoneAccess?: MicrophoneAccess | null
   health?: AccountHealth
   /** Pass `null` when the current node's exit IP / country could not be determined. */
   lastVerifiedExitIp?: string | null

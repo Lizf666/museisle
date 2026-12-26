@@ -23,6 +23,8 @@ export interface SiteProviderSpec {
   readonly enforcesCnLeakBlock: boolean
   readonly tagline: string
   readonly defaultAccountPrefix: string
+  /** First-party domains owned by the platform itself (excludes OAuth/third-party domains). */
+  readonly ownDomainSuffixes: readonly string[]
   /** Domain suffixes allowed to open popups / navigate inside the account's isolated partition. */
   readonly confinedDomainSuffixes: readonly string[]
 }
@@ -40,6 +42,7 @@ export const SITE_PROVIDERS: Readonly<Record<AccountProvider, SiteProviderSpec>>
     enforcesCnLeakBlock: true,
     tagline: 'Meta AI 助手 · 支持协作团队与独立隔离',
     defaultAccountPrefix: 'Muse',
+    ownDomainSuffixes: ['muse.ai'],
     confinedDomainSuffixes: [
       'muse.ai',
       'meta.com',
@@ -65,6 +68,7 @@ export const SITE_PROVIDERS: Readonly<Record<AccountProvider, SiteProviderSpec>>
     enforcesCnLeakBlock: false,
     tagline: 'Hark Pro 云端助手 · 纯强隔离多开（零脚本注入）',
     defaultAccountPrefix: 'Hark',
+    ownDomainSuffixes: ['hark.com', 'hark.ai'],
     confinedDomainSuffixes: [
       'hark.com',
       'hark.ai',
@@ -86,6 +90,7 @@ export const SITE_PROVIDERS: Readonly<Record<AccountProvider, SiteProviderSpec>>
     enforcesCnLeakBlock: false,
     tagline: 'Hey Momo 个人助手 · 纯强隔离多开（零脚本注入）',
     defaultAccountPrefix: 'Momo',
+    ownDomainSuffixes: ['hey-momo.com'],
     confinedDomainSuffixes: ['hey-momo.com']
   }
 }
@@ -129,6 +134,28 @@ export function providerEnforcesCnLeakBlock(
   accountOrProvider?: Pick<MuseAccount, 'provider'> | AccountProvider | null
 ): boolean {
   return getSiteProviderSpec(accountOrProvider).enforcesCnLeakBlock
+}
+
+/**
+ * Determine whether `rawUrl` is an HTTPS URL hosted on the platform's own domain (not OAuth or third-party).
+ */
+export function isPlatformOwnUrl(
+  rawUrl: string,
+  accountOrProvider?: Pick<MuseAccount, 'provider'> | AccountProvider | null
+): boolean {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return false
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'https:') return false
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '')
+  if (!host) return false
+  const { ownDomainSuffixes } = getSiteProviderSpec(accountOrProvider)
+  return ownDomainSuffixes.some((suffix) => host === suffix || host.endsWith(`.${suffix}`))
 }
 
 export function normalizeAccountVisibilityForProvider(

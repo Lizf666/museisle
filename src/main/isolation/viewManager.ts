@@ -54,7 +54,8 @@ import { detectHostTunInterface, listPhysicalNetworkInterfaces } from './network
 import {
   attachOAuthPopupGuard,
   installSessionHeaderGuard,
-  installSessionPermissionGuard
+  installSessionPermissionGuard,
+  type SessionPermissionGuardOptions
 } from './oauthGuard'
 import type { ProxyCoreManager } from './proxyCoreManager'
 import {
@@ -109,6 +110,12 @@ export interface ElectronIsolatedRuntimeOptions {
   hostNetwork?: HostNetworkProbe
   /** Optional override for the lightweight "node still answers" check (useful in tests). */
   checkNodeReachable?: NodeReachabilityCheck
+  /** Injectable microphone confirmation dialog for unit tests. */
+  confirmMicrophoneAccess?: SessionPermissionGuardOptions['confirmMicrophoneAccess']
+  /** Injectable OS-level microphone request for unit tests. */
+  requestOsMicrophoneAccess?: SessionPermissionGuardOptions['requestOsMicrophoneAccess']
+  /** Injectable OS-level microphone status check for unit tests. */
+  checkOsMicrophoneAccess?: SessionPermissionGuardOptions['checkOsMicrophoneAccess']
   onRuntimeUpdated?: (snapshot: RuntimeStatusSnapshot) => void
   onAccountUpdated?: (account: MuseAccount) => void
   onIsolationAlert?: (alert: IsolationAlertEvent) => void
@@ -249,10 +256,14 @@ interface AccountRuntimeState {
 }
 
 function defaultElectronDeps(): ElectronRuntimeDependencies {
+  const initializedSessions = new WeakSet<object>()
   return {
     fromPartition: (partition: string) => {
       const ses = electronSession.fromPartition(partition) as unknown as SessionLike
-      installSessionPermissionGuard(ses)
+      if (ses && typeof ses === 'object' && !initializedSessions.has(ses)) {
+        initializedSessions.add(ses)
+        installSessionPermissionGuard(ses)
+      }
       return ses
     },
     createView: ({ partition, preloadPath }: CreateViewParams) => {
@@ -311,6 +322,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   private readonly hostNetwork: HostNetworkProbe
   private readonly checkNodeReachable: NodeReachabilityCheck
   private readonly customResolveProxyUrl?: ElectronIsolatedRuntimeOptions['resolveProxyUrl']
+  private readonly confirmMicrophoneAccess?: SessionPermissionGuardOptions['confirmMicrophoneAccess']
+  private readonly requestOsMicrophoneAccess?: SessionPermissionGuardOptions['requestOsMicrophoneAccess']
+  private readonly checkOsMicrophoneAccess?: SessionPermissionGuardOptions['checkOsMicrophoneAccess']
   private readonly onRuntimeUpdated?: (snapshot: RuntimeStatusSnapshot) => void
   private readonly onAccountUpdated?: (account: MuseAccount) => void
   private readonly onIsolationAlert?: (alert: IsolationAlertEvent) => void
@@ -362,6 +376,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       options.checkNodeReachable ??
       (({ proxyUrl, relayProxyUrl }) => checkProxyReachable(proxyUrl, { relayProxyUrl }))
     this.customResolveProxyUrl = options.resolveProxyUrl
+    this.confirmMicrophoneAccess = options.confirmMicrophoneAccess
+    this.requestOsMicrophoneAccess = options.requestOsMicrophoneAccess
+    this.checkOsMicrophoneAccess = options.checkOsMicrophoneAccess
     this.onRuntimeUpdated = options.onRuntimeUpdated
     this.onAccountUpdated = options.onAccountUpdated
     this.onIsolationAlert = options.onIsolationAlert
@@ -369,6 +386,24 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     this.onViewLoaded = options.onViewLoaded
     this.onViewNavigated = options.onViewNavigated
     this.onViewDestroyed = options.onViewDestroyed
+  }
+
+  private buildPermissionGuardOptions(accountId: string): SessionPermissionGuardOptions {
+    return {
+      accountId,
+      getAccount: () => this.store.getAccount(accountId),
+      setMicrophoneAccess: async (access) => {
+        const updated = await this.store.updateAccount(accountId, { microphoneAccess: access })
+        this.onAccountUpdated?.(updated)
+      },
+      isMainAccountWebContents: (wc) => {
+        const mainWc = this.views.get(accountId)?.view.webContents
+        return Boolean(mainWc && wc === mainWc)
+      },
+      confirmMicrophoneAccess: this.confirmMicrophoneAccess,
+      requestOsMicrophoneAccess: this.requestOsMicrophoneAccess,
+      checkOsMicrophoneAccess: this.checkOsMicrophoneAccess
+    }
   }
 
   attachWindow(window: BrowserWindowLike | null): void {
@@ -953,7 +988,11 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
               prevFp.acceptLanguage !== updatedAccount.fingerprint.acceptLanguage
             if (geoChanged) {
               const ses = this.deps.fromPartition(getAccountPartition(account.id))
-              installSessionHeaderGuard(ses, updatedAccount.fingerprint)
+              installSessionHeaderGuard(
+                ses,
+                updatedAccount.fingerprint,
+                this.buildPermissionGuardOptions(account.id)
+              )
               await this.destroyAccountView(account.id).catch(() => undefined)
             }
             this.onAccountUpdated?.(updatedAccount)
@@ -1293,8 +1332,12 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       fingerprint: account.fingerprint
     }
 
-    // Ensure session header guard is installed (single unified onBeforeSendHeaders listener).
-    installSessionHeaderGuard(ses, account.fingerprint)
+    // Ensure session header & permission guards are installed for this account.
+    installSessionHeaderGuard(
+      ses,
+      account.fingerprint,
+      this.buildPermissionGuardOptions(account.id)
+    )
 
     // Recreate view if missing, destroyed, or if preload injection policy changed (team <-> standalone).
     let managed = this.views.get(account.id)
@@ -1713,7 +1756,11 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           initialFingerprint.locale !== account.fingerprint.locale ||
           initialFingerprint.acceptLanguage !== account.fingerprint.acceptLanguage
         if (geoChanged) {
-          installSessionHeaderGuard(ses, account.fingerprint)
+          installSessionHeaderGuard(
+            ses,
+            account.fingerprint,
+            this.buildPermissionGuardOptions(account.id)
+          )
           if (managed) {
             await this.destroyAccountView(account.id, { preserveCoreTunnel: true }).catch(
               () => undefined

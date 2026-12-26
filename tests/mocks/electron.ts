@@ -21,6 +21,7 @@ export const protocol = undefined
 export const safeStorage = undefined
 export const session = undefined
 export const shell = undefined
+export const systemPreferences = undefined
 export const WebContentsView = undefined
 
 export default {}

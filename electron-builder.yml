@@ -34,6 +34,8 @@ nsis:
 mac:
   icon: build/icon.png
   category: public.app-category.productivity
+  extendInfo:
+    NSMicrophoneUsageDescription: 当你在已允许麦克风权限的隔离账号页面中使用语音输入时，MuseIsle 需要访问麦克风。
   target:
     - target: dmg
       arch:
