@@ -49,7 +49,7 @@ import { SecretStore } from './store/secretStore'
 // -----------------------------------------------------------------------------
 
 app.commandLine.appendSwitch('disable-quic')
-if (process.env.MUSEISLE_SKIP_HOST_RESOLVER_RULES !== '1') {
+if (app.isPackaged || process.env.MUSEISLE_SKIP_HOST_RESOLVER_RULES !== '1') {
   app.commandLine.appendSwitch(
     'host-resolver-rules',
     'MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1 , EXCLUDE ::1'
@@ -153,7 +153,7 @@ function createMainWindow(theme: ThemeMode): BrowserWindow {
     return { action: 'deny' }
   })
 
-  const devServerUrl = process.env.ELECTRON_RENDERER_URL
+  const devServerUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
   if (devServerUrl) {
     void win.loadURL(devServerUrl)
   } else {

@@ -10,7 +10,10 @@ import {
 import type { MuseAccount } from '@shared/types'
 import { AccountAvatarService } from '../../src/main/isolation/views/accountAvatarService'
 import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
-import { evaluatePopupOpenRequest, isConfinedPopupUrl } from '../../src/main/isolation/views/oauthGuard'
+import {
+  evaluatePopupOpenRequest,
+  isConfinedPopupUrl
+} from '../../src/main/isolation/views/oauthGuard'
 import type {
   BrowserWindowLike,
   WebContentsLike,
@@ -145,6 +148,12 @@ describe('Multi-platform siteProviders & AppStore invariants (Muse / Hark / Hey 
 describe('Per-platform OAuth popup confinement', () => {
   it('confines Hark & Hey Momo origins and OAuth providers while isolating cross-platform URLs', () => {
     // Hark allows its own domains, sandbox helpers, and standard OAuth providers
+    // Loopback addresses reach this machine, so an `auth.` prefix must not let them in.
+    for (const provider of ['muse', 'hark', 'heymomo'] as const) {
+      expect(isConfinedPopupUrl('http://auth.localhost:7890/', provider)).toBe(false)
+      expect(isConfinedPopupUrl('http://login.localhost./', provider)).toBe(false)
+      expect(isConfinedPopupUrl('https://auth.example.com/login', provider)).toBe(true)
+    }
     expect(isConfinedPopupUrl('https://app.hark.com/oauth/callback', 'hark')).toBe(true)
     expect(isConfinedPopupUrl('https://assets.hark.com/preview', 'hark')).toBe(true)
     expect(isConfinedPopupUrl('https://sandbox.e2b.dev/view', 'hark')).toBe(true)

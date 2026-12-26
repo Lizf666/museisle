@@ -172,6 +172,8 @@ export function isConfinedPopupUrl(rawUrl: string, provider: AccountProvider = '
     return false
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+  // `auth.localhost` would match the `auth.` prefix below but points at this machine.
+  if (isLoopbackHostUrl(trimmed)) return false
 
   const host = parsed.hostname.toLowerCase()
   if (GOOGLE_AUTH_EXACT_HOSTS.has(host)) return true
