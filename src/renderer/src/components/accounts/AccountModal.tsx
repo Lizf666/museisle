@@ -40,6 +40,7 @@ import {
   SITE_PROVIDER_IDS,
   SITE_PROVIDERS,
   getSiteProviderSpec,
+  providerEnforcesCnLeakBlock,
   resolveAccountProvider
 } from '@shared/siteProviders'
 import type {
@@ -313,6 +314,7 @@ export function AccountModal() {
     : provider
   const providerSpec = getSiteProviderSpec(effectiveProvider)
   const supportsTeamMode = providerSpec.supportsTeamMode
+  const enforceCnLeak = providerEnforcesCnLeakBlock(effectiveProvider)
   const effectiveVisibility: AccountVisibility = supportsTeamMode ? visibility : 'standalone'
 
   const proxySelection =
@@ -339,7 +341,7 @@ export function AccountModal() {
     ? editingAccount && editingAccount.proxyPoolId === selectedPoolIdForBinding
       ? editingAccount.proxySlotId
       : pickBestSlotInPool(proxies, selectedPoolIdForBinding!, {
-          excludeCnLeaked: Boolean(settings.isolation.blockCnLeakedProxy),
+          excludeCnLeaked: Boolean(enforceCnLeak && settings.isolation.blockCnLeakedProxy),
           maxAccountsPerProxy,
           forAccountId: editingAccount?.id
         })?.id ?? null
@@ -849,7 +851,9 @@ export function AccountModal() {
                   已按代理池「{effectivePoolObj?.name ?? selectedPoolIdForBinding}」绑定
                   {selectedSlot
                     ? `，当前池内选用节点：${selectedSlot.label || `${selectedSlot.host}:${selectedSlot.port}`}`
-                    : '（启动时将自动从池内挑选最优未送中节点）'}
+                    : enforceCnLeak
+                      ? '（启动时将自动从池内挑选最优未送中节点）'
+                      : '（启动时将自动从池内挑选最优可用节点）'}
                   。
                 </div>
               )}
@@ -874,14 +878,16 @@ export function AccountModal() {
                     />
                     <span>
                       <strong className="font-medium text-ink">
-                        节点不可用或送中时，自动切换同池下一个未送中节点（可选）
+                        {enforceCnLeak
+                          ? '节点不可用或送中时，自动切换同池下一个未送中节点（可选）'
+                          : '节点不可用时，自动切换同池下一个可用节点（可选）'}
                       </strong>
                       <span className="block text-[11px] text-ink-muted">
                         {autoFailoverOverride === null
                           ? effectivePoolObj.autoFailover
-                            ? `当前继承自代理池「${effectivePoolObj.name}」（已开启）；池内无可用未送中节点时仍严格 Fail-Closed 断网。`
-                            : `当前继承自代理池「${effectivePoolObj.name}」（默认关闭）；勾选可单独为此账号启用，无备用未送中节点时仍严格断网。`
-                          : `已为此账号单独设为「${autoFailoverOverride ? '开启' : '关闭'}」；仅在代理池「${effectivePoolObj.name}」内切换未送中节点，无可用节点时仍严格断网。`}
+                            ? `当前继承自代理池「${effectivePoolObj.name}」（已开启）；池内无可用${enforceCnLeak ? '未送中' : ''}节点时仍严格 Fail-Closed 断网。`
+                            : `当前继承自代理池「${effectivePoolObj.name}」（默认关闭）；勾选可单独为此账号启用，无备用${enforceCnLeak ? '未送中' : ''}节点时仍严格断网。`
+                          : `已为此账号单独设为「${autoFailoverOverride ? '开启' : '关闭'}」；仅在代理池「${effectivePoolObj.name}」内切换${enforceCnLeak ? '未送中' : '可用'}节点，无可用节点时仍严格断网。`}
                       </span>
                     </span>
                   </label>

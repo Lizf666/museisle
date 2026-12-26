@@ -1292,16 +1292,20 @@ export function registerIpcHandlers(deps: IpcHandlerDependencies): () => void {
       )
     }
 
-    if (
+    const transportSettingsChanged =
       Boolean(prev.isolation.relayProxyEnabled) !== Boolean(next.isolation.relayProxyEnabled) ||
       (prev.isolation.relayProxyUrl ?? '') !== (next.isolation.relayProxyUrl ?? '') ||
       Boolean(prev.isolation.chainCoreThroughRelay) !== Boolean(next.isolation.chainCoreThroughRelay) ||
       Boolean(prev.isolation.bypassHostTun ?? true) !== Boolean(next.isolation.bypassHostTun ?? true) ||
       (prev.isolation.bypassTunInterface ?? '') !== (next.isolation.bypassTunInterface ?? '') ||
-      (prev.isolation.proxyCoreBinaryPath ?? '') !== (next.isolation.proxyCoreBinaryPath ?? '') ||
+      (prev.isolation.proxyCoreBinaryPath ?? '') !== (next.isolation.proxyCoreBinaryPath ?? '')
+    const cnLeakPolicyChanged =
       Boolean(prev.isolation.blockCnLeakedProxy) !== Boolean(next.isolation.blockCnLeakedProxy)
-    ) {
-      await runtime.handleProxySettingsChanged()
+
+    if (transportSettingsChanged || cnLeakPolicyChanged) {
+      await runtime.handleProxySettingsChanged({
+        cnLeakPolicyOnly: !transportSettingsChanged && cnLeakPolicyChanged
+      })
     }
 
     if (patch.mcp !== undefined) {

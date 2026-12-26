@@ -19,6 +19,8 @@ export interface SiteProviderSpec {
   readonly entryUrl: string
   readonly displayHost: string
   readonly supportsTeamMode: boolean
+  /** Whether Instagram CN-leak ("送中") interception applies to accounts of this platform. */
+  readonly enforcesCnLeakBlock: boolean
   readonly tagline: string
   readonly defaultAccountPrefix: string
   /** Domain suffixes allowed to open popups / navigate inside the account's isolated partition. */
@@ -35,6 +37,7 @@ export const SITE_PROVIDERS: Readonly<Record<AccountProvider, SiteProviderSpec>>
     entryUrl: 'https://muse.ai',
     displayHost: 'muse.ai',
     supportsTeamMode: true,
+    enforcesCnLeakBlock: true,
     tagline: 'Meta AI 助手 · 支持协作团队与独立隔离',
     defaultAccountPrefix: 'Muse',
     confinedDomainSuffixes: [
@@ -59,6 +62,7 @@ export const SITE_PROVIDERS: Readonly<Record<AccountProvider, SiteProviderSpec>>
     entryUrl: 'https://app.hark.com/',
     displayHost: 'app.hark.com',
     supportsTeamMode: false,
+    enforcesCnLeakBlock: false,
     tagline: 'Hark Pro 云端助手 · 纯强隔离多开（零脚本注入）',
     defaultAccountPrefix: 'Hark',
     confinedDomainSuffixes: [
@@ -79,6 +83,7 @@ export const SITE_PROVIDERS: Readonly<Record<AccountProvider, SiteProviderSpec>>
     entryUrl: 'https://hey-momo.com/app',
     displayHost: 'hey-momo.com',
     supportsTeamMode: false,
+    enforcesCnLeakBlock: false,
     tagline: 'Hey Momo 个人助手 · 纯强隔离多开（零脚本注入）',
     defaultAccountPrefix: 'Momo',
     confinedDomainSuffixes: ['hey-momo.com']
@@ -118,6 +123,12 @@ export function providerSupportsTeamMode(
   accountOrProvider?: Pick<MuseAccount, 'provider'> | AccountProvider | null
 ): boolean {
   return getSiteProviderSpec(accountOrProvider).supportsTeamMode
+}
+
+export function providerEnforcesCnLeakBlock(
+  accountOrProvider?: Pick<MuseAccount, 'provider'> | AccountProvider | null
+): boolean {
+  return getSiteProviderSpec(accountOrProvider).enforcesCnLeakBlock
 }
 
 export function normalizeAccountVisibilityForProvider(

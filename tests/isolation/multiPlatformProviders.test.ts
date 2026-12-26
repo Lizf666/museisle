@@ -412,3 +412,353 @@ describe('AccountAvatarService & ElectronIsolatedRuntime multi-platform isolatio
     await runtime.dispose()
   })
 })
+
+describe('CN-leak interception scoped strictly to Muse (Hark & Hey Momo exempt)', () => {
+  function createMockRuntime(
+    store: AppStore,
+    verifyEgress: ConstructorParameters<typeof ElectronIsolatedRuntime>[0]['verifyEgress']
+  ) {
+    const bridgeManager = new LocalProxyBridgeManager()
+    vi.spyOn(bridgeManager, 'start').mockImplementation(async (accountId) => {
+      const slotId = store.getAccount(accountId)?.proxySlotId ?? 'none'
+      return `http://127.0.0.1:52000/${slotId}`
+    })
+    vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
+
+    let nextWcId = 1
+    const createdViews = new Map<string, { loadedUrls: string[]; createCount: number }>()
+    const runtime = new ElectronIsolatedRuntime({
+      store,
+      bridgeManager,
+      teamPreloadPath: '/mock/museTeamPreload.js',
+      hostNetwork: { listPhysicalInterfaceNames: () => [], detectHostTun: () => undefined },
+      electronDeps: {
+        fromPartition: () =>
+          ({
+            webRequest: {
+              onBeforeRequest: () => undefined,
+              onBeforeSendHeaders: () => undefined
+            },
+            setUserAgent: () => undefined,
+            setPermissionCheckHandler: () => undefined,
+            setPermissionRequestHandler: () => undefined,
+            setDevicePermissionHandler: () => undefined,
+            setDisplayMediaRequestHandler: () => undefined,
+            setProxy: async () => undefined,
+            closeAllConnections: async () => undefined
+          }) as never,
+        createView: ({ account }) => {
+          const prev = createdViews.get(account.id)
+          const rec = {
+            loadedUrls: prev?.loadedUrls ?? [],
+            createCount: (prev?.createCount ?? 0) + 1
+          }
+          createdViews.set(account.id, rec)
+          const id = nextWcId++
+          return {
+            setBounds: () => undefined,
+            setVisible: () => undefined,
+            webContents: {
+              id,
+              isDestroyed: () => false,
+              close: () => undefined,
+              loadURL: async (url: string) => {
+                rec.loadedUrls.push(url)
+              },
+              reload: () => undefined,
+              getURL: () => rec.loadedUrls[rec.loadedUrls.length - 1] ?? '',
+              getTitle: () => '',
+              setUserAgent: () => undefined,
+              setWebRTCIPHandlingPolicy: () => undefined,
+              openDevTools: () => undefined,
+              executeJavaScript: async () => undefined,
+              send: () => undefined,
+              setWindowOpenHandler: () => undefined,
+              on: () => undefined
+            }
+          } as unknown as WebContentsViewLike
+        }
+      },
+      verifyEgress
+    })
+
+    runtime.attachWindow({
+      isDestroyed: () => false,
+      contentView: {
+        addChildView: () => undefined,
+        removeChildView: () => undefined
+      }
+    } as unknown as BrowserWindowLike)
+
+    return { runtime, createdViews }
+  }
+
+  it('allows Hark and Hey Momo on CN-leaked nodes while blocking Muse when blockCnLeakedProxy is enabled', async () => {
+    const store = new AppStore(makeTempDir('museisle-cn-exempt-launch-'))
+    await store.updateSettings({
+      isolation: {
+        ...store.getSettings().isolation,
+        preLaunchProxyCheck: true,
+        blockCnLeakedProxy: true
+      }
+    })
+    const { added } = await store.addProxySlots([
+      { creds: { scheme: 'http', host: '203.0.113.50', port: 8080 } }
+    ])
+    const cnSlotId = added[0]!.id
+    await store.updateProxySlot(cnSlotId, {
+      lastExitIp: '203.0.113.50',
+      lastCountry: 'JP',
+      lastCnLeakStatus: 'cn_leaked',
+      lastIgCountryCode: 'CN'
+    })
+
+    const muse = await store.createAccount({ provider: 'muse', name: 'Muse CN', proxySlotId: cnSlotId })
+    const hark = await store.createAccount({ provider: 'hark', name: 'Hark CN', proxySlotId: cnSlotId })
+    const momo = await store.createAccount({ provider: 'heymomo', name: 'Momo CN', proxySlotId: cnSlotId })
+
+    const calls: Array<{ accountId: string; checkCnLeak?: boolean; blockCnLeakedProxy?: boolean }> = []
+    const { runtime, createdViews } = createMockRuntime(store, async (params) => {
+      calls.push({
+        accountId: params.account.id,
+        checkCnLeak: params.checkCnLeak,
+        blockCnLeakedProxy: params.blockCnLeakedProxy
+      })
+      if (params.blockCnLeakedProxy) {
+        return {
+          ok: false,
+          cnLeakBlocked: true,
+          error: '节点已送中（Instagram 返回 CN）',
+          collision: { ok: false, reason: 'probe_failed', exitIp: '203.0.113.50' },
+          probe: {
+            ok: true,
+            exitIp: '203.0.113.50',
+            country: 'JP',
+            cnLeakStatus: 'cn_leaked',
+            igCountryCode: 'CN',
+            checkedAt: Date.now()
+          }
+        }
+      }
+      return {
+        ok: true,
+        probe: {
+          ok: true,
+          exitIp: '203.0.113.50',
+          country: 'JP',
+          checkedAt: Date.now()
+        },
+        collision: { ok: true }
+      }
+    })
+
+    const museSnap = await runtime.activateAccount(muse.id, BOUNDS)
+    const harkSnap = await runtime.activateAccount(hark.id, BOUNDS)
+    const momoSnap = await runtime.activateAccount(momo.id, BOUNDS)
+
+    expect(museSnap.network.proxyStatus).toBe('blocked_fail_closed')
+    expect(createdViews.has(muse.id)).toBe(false)
+
+    expect(harkSnap.network.proxyStatus).toBe('connected')
+    expect(createdViews.get(hark.id)?.loadedUrls).toContain('https://app.hark.com/')
+    expect(momoSnap.network.proxyStatus).toBe('connected')
+    expect(createdViews.get(momo.id)?.loadedUrls).toContain('https://hey-momo.com/app')
+
+    const harkCall = calls.find((c) => c.accountId === hark.id)
+    const momoCall = calls.find((c) => c.accountId === momo.id)
+    const museCall = calls.find((c) => c.accountId === muse.id)
+    expect(museCall).toMatchObject({ checkCnLeak: true, blockCnLeakedProxy: true })
+    expect(harkCall).toMatchObject({ checkCnLeak: false, blockCnLeakedProxy: false })
+    expect(momoCall).toMatchObject({ checkCnLeak: false, blockCnLeakedProxy: false })
+
+    // Also verify checkAccountCollision respects platform exemption
+    const harkCollision = await runtime.checkAccountCollision(hark.id)
+    const museCollision = await runtime.checkAccountCollision(muse.id)
+    expect(harkCollision.ok).toBe(true)
+    expect(museCollision.ok).toBe(false)
+
+    // Toggling blockCnLeakedProxy must NOT tear down or recreate Hark / Hey Momo views.
+    await store.updateSettings({
+      isolation: { ...store.getSettings().isolation, blockCnLeakedProxy: false }
+    })
+    await runtime.handleProxySettingsChanged({ cnLeakPolicyOnly: true })
+    await runtime.activateAccount(hark.id, BOUNDS)
+    expect(createdViews.get(hark.id)?.createCount).toBe(1)
+
+    await runtime.dispose()
+  })
+
+  it('allows Hark auto-failover onto a CN-leaked pool backup while Muse still skips it and fails closed', async () => {
+    const store = new AppStore(makeTempDir('museisle-cn-exempt-failover-'))
+    await store.updateSettings({
+      isolation: {
+        ...store.getSettings().isolation,
+        preLaunchProxyCheck: true,
+        blockCnLeakedProxy: true
+      }
+    })
+    const pool = await store.createProxyPool({ name: 'Pool A', autoFailover: true })
+    const { added } = await store.addProxySlots([
+      {
+        creds: { scheme: 'http', host: '203.0.113.61', port: 8080 },
+        label: 'Dead Primary',
+        poolId: pool.id
+      },
+      {
+        creds: { scheme: 'http', host: '203.0.113.62', port: 8080 },
+        label: 'CN Backup',
+        poolId: pool.id
+      }
+    ])
+    const deadSlotId = added[0]!.id
+    const cnBackupSlotId = added[1]!.id
+    await store.updateProxySlot(cnBackupSlotId, {
+      lastExitIp: '203.0.113.62',
+      lastCountry: 'HK',
+      lastCnLeakStatus: 'cn_leaked',
+      lastIgCountryCode: 'CN'
+    })
+
+    const muse = await store.createAccount({
+      provider: 'muse',
+      name: 'Muse Failover',
+      proxyPoolId: pool.id,
+      proxySlotId: deadSlotId,
+      autoFailoverInPool: true
+    })
+    const hark = await store.createAccount({
+      provider: 'hark',
+      name: 'Hark Failover',
+      proxyPoolId: pool.id,
+      proxySlotId: deadSlotId,
+      autoFailoverInPool: true
+    })
+
+    const { runtime } = createMockRuntime(store, async (params) => {
+      if (params.account.proxySlotId === deadSlotId) {
+        return {
+          ok: false,
+          error: 'connect ECONNREFUSED 203.0.113.61:8080',
+          collision: { ok: false, reason: 'probe_failed' },
+          probe: { ok: false, error: 'connect ECONNREFUSED', checkedAt: Date.now() }
+        }
+      }
+      if (params.blockCnLeakedProxy) {
+        return {
+          ok: false,
+          cnLeakBlocked: true,
+          error: '节点已送中',
+          collision: { ok: false, reason: 'probe_failed', exitIp: '203.0.113.62' },
+          probe: {
+            ok: true,
+            exitIp: '203.0.113.62',
+            country: 'HK',
+            cnLeakStatus: 'cn_leaked',
+            igCountryCode: 'CN',
+            checkedAt: Date.now()
+          }
+        }
+      }
+      return {
+        ok: true,
+        probe: { ok: true, exitIp: '203.0.113.62', country: 'HK', checkedAt: Date.now() },
+        collision: { ok: true }
+      }
+    })
+
+    const museSnap = await runtime.activateAccount(muse.id, BOUNDS)
+    const harkSnap = await runtime.activateAccount(hark.id, BOUNDS)
+
+    expect(museSnap.network.proxyStatus).toBe('blocked_fail_closed')
+    expect(harkSnap.network.proxyStatus).toBe('connected')
+    expect(store.getAccount(hark.id)?.proxySlotId).toBe(cnBackupSlotId)
+
+    await runtime.dispose()
+  })
+
+  it('still enforces Fail-Closed when the node is dead for Hark and Hey Momo with blockCnLeakedProxy enabled', async () => {
+    const store = new AppStore(makeTempDir('museisle-cn-exempt-dead-'))
+    await store.updateSettings({
+      isolation: {
+        ...store.getSettings().isolation,
+        preLaunchProxyCheck: true,
+        blockCnLeakedProxy: true
+      }
+    })
+    const { added } = await store.addProxySlots([
+      { creds: { scheme: 'http', host: '203.0.113.70', port: 8080 } }
+    ])
+    const deadSlotId = added[0]!.id
+    const hark = await store.createAccount({ provider: 'hark', name: 'Hark Dead', proxySlotId: deadSlotId })
+    const momo = await store.createAccount({ provider: 'heymomo', name: 'Momo Dead', proxySlotId: deadSlotId })
+
+    const { runtime, createdViews } = createMockRuntime(store, async () => ({
+      ok: false,
+      error: 'connect ETIMEDOUT 203.0.113.70:8080',
+      collision: { ok: false, reason: 'probe_failed' },
+      probe: { ok: false, error: 'connect ETIMEDOUT', checkedAt: Date.now() }
+    }))
+
+    const harkSnap = await runtime.activateAccount(hark.id, BOUNDS)
+    const momoSnap = await runtime.activateAccount(momo.id, BOUNDS)
+
+    expect(harkSnap.network.proxyStatus).toBe('blocked_fail_closed')
+    expect(momoSnap.network.proxyStatus).toBe('blocked_fail_closed')
+    expect(createdViews.has(hark.id)).toBe(false)
+    expect(createdViews.has(momo.id)).toBe(false)
+
+    await runtime.dispose()
+  })
+
+  it('autoAssignProxyPool applies Muse CN-leak exclusion and Hark exemption independently in the same pool', async () => {
+    const store = new AppStore(makeTempDir('museisle-cn-exempt-autoassign-'))
+    await store.updateSettings({
+      isolation: {
+        ...store.getSettings().isolation,
+        maxAccountsPerProxy: 1,
+        blockCnLeakedProxy: true
+      }
+    })
+    const { added } = await store.addProxySlots([
+      { creds: { scheme: 'http', host: '203.0.113.81', port: 8080 }, label: 'CN Only' }
+    ])
+    const cnSlotId = added[0]!.id
+    await store.updateProxySlot(cnSlotId, {
+      lastExitIp: '203.0.113.81',
+      lastCountry: 'SG',
+      lastCnLeakStatus: 'cn_leaked',
+      lastIgCountryCode: 'CN'
+    })
+
+    const muse = await store.createAccount({ provider: 'muse', name: 'Muse Auto', proxySlotId: null })
+    const hark = await store.createAccount({ provider: 'hark', name: 'Hark Auto', proxySlotId: null })
+
+    const result = await store.autoAssignProxyPool()
+    expect(result.assignedCount).toBe(1)
+    expect(store.getAccount(muse.id)?.proxySlotId).toBeNull()
+    expect(store.getAccount(hark.id)?.proxySlotId).toBe(cnSlotId)
+
+    // When a clean slot also exists, Hark still prefers the clean slot over a CN-leaked slot.
+    const { added: addedClean } = await store.addProxySlots([
+      { creds: { scheme: 'http', host: '203.0.113.82', port: 8080 }, label: 'Clean Slot' }
+    ])
+    const cleanSlotId = addedClean[0]!.id
+    await store.updateProxySlot(cleanSlotId, {
+      lastExitIp: '203.0.113.82',
+      lastCountry: 'JP',
+      lastCnLeakStatus: 'clean',
+      lastIgCountryCode: 'JP'
+    })
+    const momo = await store.createAccount({ provider: 'heymomo', name: 'Momo Prefer Clean', proxySlotId: null })
+    await store.releaseAccountProxy(hark.id)
+    await store.autoAssignProxyPool()
+
+    // Muse gets cleanSlotId (since it is the only non-CN slot), Hark/Momo can take CN slot when clean is occupied.
+    expect(store.getAccount(muse.id)?.proxySlotId).toBe(cleanSlotId)
+    expect(
+      [store.getAccount(hark.id)?.proxySlotId, store.getAccount(momo.id)?.proxySlotId].filter(
+        Boolean
+      )
+    ).toContain(cnSlotId)
+  })
+})

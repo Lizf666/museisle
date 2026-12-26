@@ -24,7 +24,11 @@ import {
   resolveChainedRelayUrl,
   sanitizeProxyEndpoint
 } from '@shared/proxyUrl'
-import { getAccountEntryUrl, resolveAccountProvider } from '@shared/siteProviders'
+import {
+  getAccountEntryUrl,
+  providerEnforcesCnLeakBlock,
+  resolveAccountProvider
+} from '@shared/siteProviders'
 import type {
   AccountLiveState,
   AccountRuntimeSnapshot,
@@ -205,7 +209,8 @@ function buildManagedProxyKey(
   const relaySig = isolation?.relayProxyEnabled
     ? `1:${isolation.relayProxyUrl?.trim() ?? ''}:${isolation.chainCoreThroughRelay ? '1' : '0'}`
     : '0'
-  const cnSig = isolation?.blockCnLeakedProxy ? '1' : '0'
+  const cnSig =
+    providerEnforcesCnLeakBlock(account) && isolation?.blockCnLeakedProxy ? '1' : '0'
   const tunSig =
     isolation?.bypassHostTun === false
       ? '0'
@@ -587,18 +592,31 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
    * Tear down all warm views and reset non-quarantined blocked states when global relay
    * or built-in core proxy settings change so subsequent navigations rebuild tunnels cleanly.
    */
-  async handleProxySettingsChanged(): Promise<void> {
+  async handleProxySettingsChanged(opts?: { cnLeakPolicyOnly?: boolean }): Promise<void> {
+    const cnLeakPolicyOnly = Boolean(opts?.cnLeakPolicyOnly)
+    const shouldAffectAccount = (account: MuseAccount | undefined): boolean =>
+      !cnLeakPolicyOnly || Boolean(account && providerEnforcesCnLeakBlock(account))
+
     const attachedIds = Array.from(this.attachedViews)
     for (const accountId of Array.from(this.views.keys())) {
+      if (!shouldAffectAccount(this.store.getAccount(accountId))) continue
       await this.destroyAccountView(accountId)
     }
-    await this.coreManager?.closeAll().catch(() => undefined)
+    if (!cnLeakPolicyOnly) {
+      await this.coreManager?.closeAll().catch(() => undefined)
+    }
     for (const account of this.store.listAccounts()) {
+      if (!shouldAffectAccount(account)) continue
       this.clearBlockedState(account.id)
     }
     for (const accountId of attachedIds) {
       const account = this.store.getAccount(accountId)
-      if (account && account.health !== 'quarantined' && account.health !== 'banned') {
+      if (
+        account &&
+        shouldAffectAccount(account) &&
+        account.health !== 'quarantined' &&
+        account.health !== 'banned'
+      ) {
         await this.prepareAccountView(account, true)
       }
     }
@@ -832,10 +850,11 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     let account = this.store.getAccount(accountId)
     if (!account) throw new Error(`Account not found: ${accountId}`)
     const settings = this.store.getSettings()
+    const enforceCnLeak = providerEnforcesCnLeakBlock(account)
     if (!account.proxySlotId && account.proxyPoolId) {
       const picked = await this.store
         .assignBestSlotFromPool(account.id, account.proxyPoolId, {
-          excludeCnLeaked: Boolean(settings.isolation.blockCnLeakedProxy),
+          excludeCnLeaked: Boolean(enforceCnLeak && settings.isolation.blockCnLeakedProxy),
           preservePoolBinding: true
         })
         .catch(() => null)
@@ -869,9 +888,10 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         relayProxyUrl: resolved.relayProxyUrl,
         isManagedCoreTunnel: resolved.isManagedCoreTunnel,
         checkCnLeak: Boolean(
-          settings.isolation.checkCnLeakOnProbe ?? settings.isolation.blockCnLeakedProxy
+          enforceCnLeak &&
+            (settings.isolation.checkCnLeakOnProbe ?? settings.isolation.blockCnLeakedProxy)
         ),
-        blockCnLeakedProxy: Boolean(settings.isolation.blockCnLeakedProxy),
+        blockCnLeakedProxy: Boolean(enforceCnLeak && settings.isolation.blockCnLeakedProxy),
         otherAccounts: this.store.listAccounts(),
         enforceExitIpCheck: settings.isolation.enforceExitIpCheck,
         blockDirectIpMatch: Boolean(settings.isolation.blockDirectIpMatch),
@@ -1298,6 +1318,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     }
 
     const settings = this.store.getSettings()
+    const enforceCnLeak = providerEnforcesCnLeakBlock(account)
     const triedSlotIds = new Set<string>(failoverCtx?.excludeSlotIds ?? [])
     let switchedFromLabel = failoverCtx?.failoverFromLabel
     let failoverReason = failoverCtx?.failoverReason
@@ -1312,7 +1333,9 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       const picked = await this.store
         .assignBestSlotFromPool(account.id, account.proxyPoolId, {
           excludeSlotIds: triedSlotIds,
-          excludeCnLeaked: Boolean(settings.isolation.blockCnLeakedProxy || policy.enabled),
+          excludeCnLeaked: Boolean(
+            enforceCnLeak && (settings.isolation.blockCnLeakedProxy || policy.enabled)
+          ),
           preservePoolBinding: true
         })
         .catch(() => null)
@@ -1327,12 +1350,14 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         const picked = await this.store
           .assignBestSlotFromPool(account.id, policy.poolId, {
             excludeSlotIds: triedSlotIds,
-            excludeCnLeaked: true,
+            excludeCnLeaked: enforceCnLeak,
             preservePoolBinding: Boolean(account.proxyPoolId)
           })
           .catch(() => null)
         if (!picked) {
-          const reason = `同代理池「${policy.poolName ?? policy.poolId}」内暂无可用的未送中备用节点（已维持 Fail-Closed 断网保护）`
+          const reason = enforceCnLeak
+            ? `同代理池「${policy.poolName ?? policy.poolId}」内暂无可用的未送中备用节点（已维持 Fail-Closed 断网保护）`
+            : `同代理池「${policy.poolName ?? policy.poolId}」内暂无可用的备用节点（已维持 Fail-Closed 断网保护）`
           await this.applyFailClosedProxy(ses, account.id, reason)
           return this.getAccountRuntimeSnapshot(account.id)
         }
@@ -1445,7 +1470,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       const next = await this.store
         .assignBestSlotFromPool(account.id, policy.poolId, {
           excludeSlotIds: triedSlotIds,
-          excludeCnLeaked: true,
+          excludeCnLeaked: enforceCnLeak,
           preservePoolBinding: Boolean(account.proxyPoolId)
         })
         .catch(() => null)
@@ -1551,13 +1576,15 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
           Boolean(proxyUrl) &&
           (settings.isolation.preLaunchProxyCheck ||
             settings.isolation.enforceExitIpCheck ||
-            settings.isolation.blockCnLeakedProxy ||
+            (enforceCnLeak && settings.isolation.blockCnLeakedProxy) ||
             isFailoverAttempt)
 
         if (proxyUrl && shouldVerifyEgress) {
-          const checkCnLeak = Boolean(settings.isolation.blockCnLeakedProxy || isFailoverAttempt)
+          const checkCnLeak = Boolean(
+            enforceCnLeak && (settings.isolation.blockCnLeakedProxy || isFailoverAttempt)
+          )
           const blockCnLeakedProxy = Boolean(
-            settings.isolation.blockCnLeakedProxy || isFailoverAttempt
+            enforceCnLeak && (settings.isolation.blockCnLeakedProxy || isFailoverAttempt)
           )
           const verification = await this.verifyEgressFn({
             account,
@@ -2304,7 +2331,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     for (let attempt = 0; attempt < MAX_POOL_FAILOVER_ATTEMPTS; attempt += 1) {
       const candidate = pickBestSlotInPool(this.store.listProxySlots(), poolId, {
         excludeSlotIds: excluded,
-        excludeCnLeaked: true,
+        excludeCnLeaked: providerEnforcesCnLeakBlock(account),
         maxAccountsPerProxy: isolation.maxAccountsPerProxy,
         forAccountId: account.id
       })

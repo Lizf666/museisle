@@ -41,6 +41,8 @@ export interface PoolAssignmentOptions {
   maxAccountsPerProxy?: number
   /** Skip slots already known to be CN-leaked (`lastCnLeakStatus === 'cn_leaked'`) when assigning new accounts. */
   excludeCnLeaked?: boolean
+  /** Account IDs exempt from `excludeCnLeaked` (still prefer clean slots first, but may use CN-leaked slots). */
+  cnLeakExemptAccountIds?: ReadonlySet<string>
   /** Optional pool ID restriction: only newly assign slots belonging to this pool. */
   poolId?: string
   /** Accounts bound to a whole pool (`accountId -> poolId`): they only ever receive slots of that pool. */
@@ -256,17 +258,20 @@ export function planPoolAssignment<T extends PoolSlotLike>(
     (slot) =>
       slot.status !== 'quarantined' &&
       slot.status !== 'error' &&
-      (!targetPoolId || normalizeSlotPoolId(slot.poolId) === targetPoolId) &&
-      (!excludeCnLeaked || slot.lastCnLeakStatus !== 'cn_leaked')
+      (!targetPoolId || normalizeSlotPoolId(slot.poolId) === targetPoolId)
   )
 
-  const pickLeastLoadedSlot = (requiredPoolId?: string): T | undefined => {
+  const pickLeastLoadedSlot = (
+    requiredPoolId: string | undefined,
+    skipCnLeaked: boolean
+  ): T | undefined => {
     let best: T | undefined
     let bestFailed = true
     let bestRank = Number.POSITIVE_INFINITY
     let bestLoad = Number.POSITIVE_INFINITY
     for (const slot of eligibleSlots) {
       if (requiredPoolId && normalizeSlotPoolId(slot.poolId) !== requiredPoolId) continue
+      if (skipCnLeaked && slot.lastCnLeakStatus === 'cn_leaked') continue
       const load = slot.assignedAccountIds?.length ?? 0
       if (!isUnlimited && load >= limit) continue
       const failed = Boolean(slot.lastError)
@@ -297,7 +302,11 @@ export function planPoolAssignment<T extends PoolSlotLike>(
       continue
     }
     const boundPoolId = options?.accountPoolIds?.get(accountId)
-    const candidate = pickLeastLoadedSlot(boundPoolId ? normalizeSlotPoolId(boundPoolId) : undefined)
+    const skipCnLeaked = excludeCnLeaked && !options?.cnLeakExemptAccountIds?.has(accountId)
+    const candidate = pickLeastLoadedSlot(
+      boundPoolId ? normalizeSlotPoolId(boundPoolId) : undefined,
+      skipCnLeaked
+    )
     if (!candidate) {
       unassignedAccountIds.push(accountId)
       continue

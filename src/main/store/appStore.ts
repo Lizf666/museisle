@@ -47,6 +47,7 @@ import { parseProxyLine, proxyEndpointIdentity } from '@shared/proxyUrl'
 import {
   getSiteProviderSpec,
   normalizeAccountVisibilityForProvider,
+  providerEnforcesCnLeakBlock,
   resolveAccountProvider
 } from '@shared/siteProviders'
 import type {
@@ -677,11 +678,15 @@ export class AppStore {
         throw new Error(`Proxy pool not found: ${rawPoolId}`)
       }
 
+      const provider = resolveAccountProvider(input.provider)
+      const providerSpec = getSiteProviderSpec(provider)
+      const enforceCnLeak = providerEnforcesCnLeakBlock(provider)
+
       let proxySlotId = input.proxySlotId ?? null
       const isolation = this.getSettings().isolation
       if (!proxySlotId && rawPoolId) {
         const picked = pickBestSlotInPool(this.listProxySlots(), rawPoolId, {
-          excludeCnLeaked: Boolean(isolation.blockCnLeakedProxy),
+          excludeCnLeaked: Boolean(enforceCnLeak && isolation.blockCnLeakedProxy),
           maxAccountsPerProxy: isolation.maxAccountsPerProxy,
           forAccountId: id
         })
@@ -718,8 +723,6 @@ export class AppStore {
         usedPresetCounts.set(pid, (usedPresetCounts.get(pid) ?? 0) + 1)
       }
 
-      const provider = resolveAccountProvider(input.provider)
-      const providerSpec = getSiteProviderSpec(provider)
       const sameProviderCount = accounts.filter(
         (existing) => resolveAccountProvider(existing) === provider
       ).length
@@ -778,7 +781,7 @@ export class AppStore {
 
       let desiredSlotId = patch.proxySlotId !== undefined ? patch.proxySlotId : prev.proxySlotId
       // When switching an account to a proxy pool without picking a specific slot in that pool,
-      // automatically choose the best healthy non-CN-leaked slot from the target pool.
+      // automatically choose the best healthy slot from the target pool (excluding CN-leaked only for platforms that enforce it).
       if (proxyPoolChanged && nextProxyPoolId && patch.proxySlotId === undefined) {
         const allSlots = this.listProxySlots()
         const currentSlot = desiredSlotId ? allSlots.find((s) => s.id === desiredSlotId) : undefined
@@ -789,7 +792,9 @@ export class AppStore {
           currentSlot.status !== 'error'
         if (!alreadyInTargetPool) {
           const picked = pickBestSlotInPool(allSlots, nextProxyPoolId, {
-            excludeCnLeaked: Boolean(isolation.blockCnLeakedProxy),
+            excludeCnLeaked: Boolean(
+              isolation.blockCnLeakedProxy && providerEnforcesCnLeakBlock(prev)
+            ),
             maxAccountsPerProxy: isolation.maxAccountsPerProxy,
             forAccountId: accountId
           })
@@ -1637,9 +1642,13 @@ export class AppStore {
         .map((a) => a.id)
 
       const isolation = this.getSettings().isolation
+      const cnLeakExemptAccountIds = new Set(
+        accounts.filter((a) => !providerEnforcesCnLeakBlock(a)).map((a) => a.id)
+      )
       const plan = planPoolAssignment(this.listProxySlots(), activeAccountIds, undefined, {
         maxAccountsPerProxy: isolation.maxAccountsPerProxy,
         excludeCnLeaked: Boolean(isolation.blockCnLeakedProxy),
+        cnLeakExemptAccountIds,
         poolId: targetPoolId,
         accountPoolIds: new Map(
           accounts.flatMap((a): Array<[string, string]> => (a.proxyPoolId ? [[a.id, a.proxyPoolId]] : []))

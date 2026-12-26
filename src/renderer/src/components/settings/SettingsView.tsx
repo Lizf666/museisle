@@ -2121,7 +2121,7 @@ export function SettingsView() {
                       onChange={(e) => setBlockCnLeakedProxy(e.target.checked)}
                       className="accent-accent-600"
                     />
-                    启动账号前拦截已送中节点（若 Instagram 返回 CN 则触发 Fail-Closed 断网保护）
+                    启动账号前拦截已送中节点（仅对 Muse 账号生效；若 Instagram 返回 CN 则触发 Fail-Closed 断网保护）
                   </label>
                 </div>
 
