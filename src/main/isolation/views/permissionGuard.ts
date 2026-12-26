@@ -129,7 +129,7 @@ function defaultCheckOsMicrophoneAccess(): boolean {
   }
 }
 
-async function defaultRequestOsMicrophoneAccess(): Promise<boolean> {
+export async function defaultRequestOsMicrophoneAccess(): Promise<boolean> {
   if (process.platform !== 'darwin') return true
   if (!systemPreferences || typeof systemPreferences.askForMediaAccess !== 'function') {
     return false

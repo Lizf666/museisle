@@ -419,7 +419,7 @@ export function AccountMicrophoneCard(props: {
 
       <p className="mt-1.5 text-[11px] leading-4 text-ink-muted">
         仅对 {props.providerName}{' '}
-        自身主页面的纯音频申请生效（关闭开关即刻收回权限）；摄像头、屏幕共享、定位、通知与读取剪贴板始终保持拒绝。
+        自身主页面的纯音频申请生效（关闭开关即刻收回权限，已打开的页面会重新打开）；摄像头、屏幕共享、定位、通知与读取剪贴板始终保持拒绝。
       </p>
     </div>
   )

@@ -9,6 +9,7 @@
 import { IPC_CHANNELS } from '@shared/ipc'
 import type {
   CreateAccountInput,
+  MuseAccount,
   SplitViewLayout,
   UpdateAccountInput,
   ViewBounds
@@ -18,6 +19,17 @@ import {
   didFingerprintGeoChange,
   type IpcRegistrationContext
 } from './ipcContext'
+
+function mustRebuildAccountView(prev: MuseAccount, next: MuseAccount): boolean {
+  return (
+    prev.proxySlotId !== next.proxySlotId ||
+    prev.strictProxyOnly !== next.strictProxyOnly ||
+    didFingerprintGeoChange(prev.fingerprint, next.fingerprint) ||
+    didFingerprintDeviceChange(prev.fingerprint, next.fingerprint) ||
+    // Closing the page is the only way to end a recording that is already running.
+    (prev.microphoneAccess === 'allowed' && next.microphoneAccess !== 'allowed')
+  )
+}
 
 export function registerAccountsAndViewsIpc(ctx: IpcRegistrationContext): void {
   const { deps, handle } = ctx
@@ -67,17 +79,16 @@ export function registerAccountsAndViewsIpc(ctx: IpcRegistrationContext): void {
       if (patch.clearBrowserData) {
         await runtime.purgeAccountPartition(accountId)
         runtime.clearBlockedState(accountId)
-      } else if (
-        prev &&
-        (prev.proxySlotId !== updated.proxySlotId ||
-          prev.strictProxyOnly !== updated.strictProxyOnly ||
-          didFingerprintGeoChange(prev.fingerprint, updated.fingerprint) ||
-          didFingerprintDeviceChange(prev.fingerprint, updated.fingerprint))
-      ) {
+      } else if (prev && mustRebuildAccountView(prev, updated)) {
         await runtime.destroyAccountView(accountId)
         runtime.clearBlockedState(accountId)
       } else if (prev && prev.proxyPoolId !== updated.proxyPoolId) {
         runtime.clearBlockedState(accountId)
+      }
+
+      if (prev?.microphoneAccess !== 'allowed' && updated.microphoneAccess === 'allowed') {
+        // Not awaited: macOS may show a prompt, and saving the account must not wait for it.
+        void runtime.requestOsMicrophone()
       }
 
       emitAccountUpdated(updated)

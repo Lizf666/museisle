@@ -48,6 +48,7 @@ import {
 import { detachFingerprintDebugger } from './fingerprintProfile'
 import { handleBridgeCrash, handleCoreTunnelCrash, RuntimeHealthMonitor } from './nodeHealthMonitor'
 import type { SessionPermissionGuardOptions } from './oauthGuard'
+import { defaultRequestOsMicrophoneAccess } from './permissionGuard'
 import type { AccountRuntimeProvider, BrowserWindowLike, WebContentsLike } from './runtimeProvider'
 import {
   getStaleCoreRoute,
@@ -190,6 +191,11 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       requestOsMicrophoneAccess: this.requestOsMicrophoneAccess,
       checkOsMicrophoneAccess: this.checkOsMicrophoneAccess
     }
+  }
+
+  /** Ask macOS up front: a site that only checks the permission state never triggers the prompt. */
+  async requestOsMicrophone(): Promise<boolean> {
+    return (this.requestOsMicrophoneAccess ?? defaultRequestOsMicrophoneAccess)()
   }
 
   attachWindow(window: BrowserWindowLike | null): void {

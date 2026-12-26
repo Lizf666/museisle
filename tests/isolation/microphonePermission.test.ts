@@ -2,6 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { IPC_CHANNELS } from '@shared/ipc'
+import { registerAccountsAndViewsIpc } from '../../src/main/ipc/accountsIpc'
+import type { IpcRegistrationContext } from '../../src/main/ipc/ipcContext'
 import {
   attachOAuthPopupGuard,
   installSessionHeaderGuard,
@@ -603,5 +606,43 @@ describe('Per-account microphone permission guard', () => {
     expect(store.getAccount(acc.id)?.microphoneAccess).toBe('allowed')
 
     await runtime.dispose()
+  })
+  it('closes the open page when access is revoked and asks the OS once when it is granted', async () => {
+    const store = new AppStore(makeTempDir())
+    const acc = await store.createAccount({ name: 'Momo', provider: 'heymomo' })
+    const runtime = {
+      destroyAccountView: vi.fn(async () => undefined),
+      clearBlockedState: vi.fn(),
+      requestOsMicrophone: vi.fn(() => new Promise<boolean>(() => undefined))
+    }
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>()
+    registerAccountsAndViewsIpc({
+      deps: {
+        appStore: store,
+        runtime,
+        emitAccountUpdated: () => undefined,
+        emitRuntimeUpdated: () => undefined
+      },
+      handle: (channel: string, listener: (event: unknown, ...args: unknown[]) => unknown) =>
+        handlers.set(channel, listener)
+    } as unknown as IpcRegistrationContext)
+    const setAccess = (microphoneAccess: MicrophoneAccess | null) =>
+      handlers.get(IPC_CHANNELS.accounts.update)!({}, acc.id, { microphoneAccess })
+
+    // Saving must not wait for the system prompt, which never answers here.
+    await setAccess('allowed')
+    await setAccess('allowed')
+    expect(runtime.requestOsMicrophone).toHaveBeenCalledTimes(1)
+    expect(runtime.destroyAccountView).not.toHaveBeenCalled()
+
+    await setAccess('blocked')
+    expect(runtime.destroyAccountView).toHaveBeenCalledTimes(1)
+    await setAccess(null)
+    expect(runtime.destroyAccountView).toHaveBeenCalledTimes(1)
+
+    await setAccess('allowed')
+    await setAccess(null)
+    expect(runtime.destroyAccountView).toHaveBeenCalledTimes(2)
+    expect(runtime.requestOsMicrophone).toHaveBeenCalledTimes(2)
   })
 })
