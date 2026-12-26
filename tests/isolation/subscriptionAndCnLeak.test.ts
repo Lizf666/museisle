@@ -1120,6 +1120,78 @@ Network Destination        Netmask          Gateway       Interface  Metric
     expect(remoteOf(build())).not.toHaveProperty('interface-name')
   })
 
+  it('strips mixed-case interface-name and routing-mark on both leaf and dialer-proxy chain hops', () => {
+    const parsed = parseSubscriptionContent(`
+proxies:
+  - name: Entry-Hop
+    type: ss
+    server: hop.example.test
+    port: 8388
+    cipher: aes-128-gcm
+    password: hop-secret
+    INTERFACE-NAME: utun8
+    routing-mark: 1234
+  - name: Exit-Leaf
+    type: vless
+    server: exit.example.test
+    port: 443
+    uuid: 11111111-1111-1111-1111-111111111111
+    tls: true
+    dialer-proxy: Entry-Hop
+    Interface-Name: utun9
+    Routing-Mark: 5678
+`)
+    const exitNode = parsed.nodes.find((n) => n.name === 'Exit-Leaf')?.coreNode
+    expect(exitNode).toBeDefined()
+
+    const local = { name: 'Local', type: 'http', server: '127.0.0.1', port: 8080 }
+    const routingKeys = (proxy: Record<string, unknown> | undefined) =>
+      Object.keys(proxy ?? {}).filter((k) => /^(?:interface-name|routing-mark)$/i.test(k))
+
+    // Without loopback proxies: outboundInterface goes at top level; proxies have zero routing overrides.
+    const topLevelDoc = yamlLoad(
+      buildMihomoConfigYaml([{ key: 'k1', port: 32001, node: exitNode! }], {
+        outboundInterface: 'en0'
+      })
+    ) as { 'interface-name'?: string; proxies: Array<Record<string, unknown>> }
+    expect(topLevelDoc['interface-name']).toBe('en0')
+    const topHop = topLevelDoc.proxies.find((p) => p.server === 'hop.example.test')
+    const topLeaf = topLevelDoc.proxies.find((p) => p.server === 'exit.example.test')
+    expect(topHop).toBeDefined()
+    expect(topLeaf).toBeDefined()
+    expect(routingKeys(topHop)).toEqual([])
+    expect(routingKeys(topLeaf)).toEqual([])
+
+    // Mixed with a loopback proxy: only lowercase `interface-name: en0` is applied to remote hop & leaf.
+    const mixedDoc = yamlLoad(
+      buildMihomoConfigYaml(
+        [
+          { key: 'k1', port: 32001, node: exitNode! },
+          { key: 'k2', port: 32002, node: local }
+        ],
+        { outboundInterface: 'en0' }
+      )
+    ) as { 'interface-name'?: string; proxies: Array<Record<string, unknown>> }
+    expect(mixedDoc['interface-name']).toBeUndefined()
+    const mixedHop = mixedDoc.proxies.find((p) => p.server === 'hop.example.test')
+    const mixedLeaf = mixedDoc.proxies.find((p) => p.server === 'exit.example.test')
+    const mixedLocal = mixedDoc.proxies.find((p) => p.server === '127.0.0.1')
+    expect(routingKeys(mixedHop)).toEqual(['interface-name'])
+    expect(mixedHop?.['interface-name']).toBe('en0')
+    expect(routingKeys(mixedLeaf)).toEqual(['interface-name'])
+    expect(mixedLeaf?.['interface-name']).toBe('en0')
+    expect(routingKeys(mixedLocal)).toEqual([])
+
+    // Without outboundInterface: no routing override survives anywhere.
+    const plainDoc = yamlLoad(
+      buildMihomoConfigYaml([{ key: 'k1', port: 32001, node: exitNode! }])
+    ) as { 'interface-name'?: string; proxies: Array<Record<string, unknown>> }
+    expect(plainDoc['interface-name']).toBeUndefined()
+    for (const proxy of plainDoc.proxies) {
+      expect(routingKeys(proxy)).toEqual([])
+    }
+  })
+
   it('rejects subscription URLs in URI-list parser and auto-fetches single subscription URL pasted into rawContent', async () => {
     expect(isLikelySubscriptionHttpUrl('https://sub.example.test/sub-123.yaml')).toBe(true)
     expect(isLikelySubscriptionHttpUrl('https://sub.example.test/?token=abc')).toBe(true)
