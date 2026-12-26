@@ -432,17 +432,19 @@ async function handleCancelTask(ctx: ResolvedMcpCallContext): Promise<CallToolRe
   return textToolResult({ task_id: cancelled.id, status: cancelled.status })
 }
 
-const MCP_TOOL_HANDLERS: Record<
+// A Map, not a plain object: names come from the client, and `constructor` would resolve to an
+// inherited function that hands back the whole call context.
+const MCP_TOOL_HANDLERS = new Map<
   string,
   (ctx: ResolvedMcpCallContext) => CallToolResult | Promise<CallToolResult>
-> = {
-  list_muses: handleListMuses,
-  get_workspace_brief: handleGetWorkspaceBrief,
-  delegate_task: handleDelegateTask,
-  send_to_muse: handleSendToMuse,
-  get_task_result: handleGetTaskResult,
-  cancel_task: handleCancelTask
-}
+>([
+  ['list_muses', handleListMuses],
+  ['get_workspace_brief', handleGetWorkspaceBrief],
+  ['delegate_task', handleDelegateTask],
+  ['send_to_muse', handleSendToMuse],
+  ['get_task_result', handleGetTaskResult],
+  ['cancel_task', handleCancelTask]
+])
 
 export async function executeMcpToolCall(
   baseCtx: McpToolExecutionContext,
@@ -454,7 +456,7 @@ export async function executeMcpToolCall(
   const allAccounts = baseCtx.appStore.listAccounts()
 
   try {
-    const handler = MCP_TOOL_HANDLERS[name]
+    const handler = MCP_TOOL_HANDLERS.get(name)
     if (!handler) {
       return textToolResult({ error: `Unknown tool: ${name}` }, true)
     }

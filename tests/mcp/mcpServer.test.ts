@@ -410,4 +410,30 @@ describe('MuseIsleMcpServer & ApprovalGate', () => {
     expect(readOnlyParsed.isError).toBe(true)
     expect(readOnlyParsed.payload.code).toBe('READ_ONLY_MODE')
   })
+  it('answers inherited object names as unknown tools without exposing any account', async () => {
+    const hidden = await appStore.createAccount({ name: 'Private Vault', visibility: 'standalone' })
+    await appStore.updateMcpSettings({
+      routingPolicy: 'both',
+      approvalMode: 'allow_authorized',
+      cooldownSec: 0
+    })
+    mcpServer = new MuseIsleMcpServer({
+      appStore,
+      secretStore,
+      memoryStore,
+      orchestratorEngine: createStubOrchestrator(),
+      dispatcher
+    })
+    const { endpointUrl } = await mcpServer.start(0)
+    const token = await mcpServer.ensureBearerToken()
+
+    for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      const res = await mcpRpc(endpointUrl, token, 'tools/call', { name, arguments: {} })
+      expect(parseToolText(res.body)).toEqual({
+        isError: true,
+        payload: { error: `Unknown tool: ${name}` }
+      })
+      expect(JSON.stringify(res.body)).not.toContain(hidden.id)
+    }
+  })
 })

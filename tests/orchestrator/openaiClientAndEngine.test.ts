@@ -18,6 +18,7 @@ import {
   ORCHESTRATOR_TOOLS,
   OrchestratorEngine
 } from '../../src/main/orchestrator/orchestratorEngine'
+import { executeOrchestratorTool } from '../../src/main/orchestrator/orchestratorTools'
 import type { SafeStorageLike } from '../../src/main/security/safeStorageGuard'
 import { AppStore } from '../../src/main/store/appStore'
 import { SecretStore } from '../../src/main/store/secretStore'
@@ -462,5 +463,27 @@ describe('OpenAiCompatClient & OrchestratorEngine', () => {
     expect(sawToolsParam).toBe(false)
     expect(res.iterations).toBe(2)
     expect(res.message.content).toBe('Fallback mode completed.')
+  })
+  it('answers inherited object names as unknown tools without returning the tool context', async () => {
+    const appStore = new AppStore(tempDir)
+    const hidden = await appStore.createAccount({
+      name: 'Personal Secret',
+      visibility: 'standalone'
+    })
+    for (const toolName of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      const result = await executeOrchestratorTool({
+        appStore,
+        memoryStore: new MemoryStore(tempDir),
+        dispatcher: new MockDispatcher(),
+        toolName,
+        toolArgs: {},
+        visibleAccounts: [],
+        source: 'orchestrator',
+        dispatchedTaskIds: [],
+        recordedTaskIds: new Set()
+      })
+      expect(result).toBe(JSON.stringify({ ok: false, error: `Unknown tool: ${toolName}` }))
+      expect(result).not.toContain(hidden.id)
+    }
   })
 })

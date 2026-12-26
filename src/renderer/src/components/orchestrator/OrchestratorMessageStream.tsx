@@ -20,15 +20,15 @@ import { formatShortTime } from '@/lib/accountGrouping'
 import { getLiveStateMeta } from '@/lib/accountStatusText'
 import { cn } from '@/lib/cn'
 
-const TOOL_LABELS: Record<string, string> = {
-  list_team_muses: '查询团队 Muse 名录与状态',
-  dispatch_to_muse: '向指定 Muse 派发子任务',
-  wait_for_task: '等待子任务完成',
-  get_task_status: '查询子任务状态',
-  read_memory: '读取长期记忆 / Muse 档案',
-  search_diary: '检索历史每日日记',
-  update_memory: '沉淀长期记忆条目'
-}
+const TOOL_LABELS: ReadonlyMap<string, string> = new Map([
+  ['list_team_muses', '查询团队 Muse 名录与状态'],
+  ['dispatch_to_muse', '向指定 Muse 派发子任务'],
+  ['wait_for_task', '等待子任务完成'],
+  ['get_task_status', '查询子任务状态'],
+  ['read_memory', '读取长期记忆 / Muse 档案'],
+  ['search_diary', '检索历史每日日记'],
+  ['update_memory', '沉淀长期记忆条目']
+])
 
 const SAMPLE_PROMPTS = [
   '盘点当前空闲的协作团队 Muse 及其各自擅长方向',
@@ -39,8 +39,8 @@ const SAMPLE_PROMPTS = [
 
 function ToolCallCard({ message }: { message: OrchestratorMessage }) {
   const [expanded, setExpanded] = useState(false)
-  const label =
-    (message.toolName && TOOL_LABELS[message.toolName]) || message.toolName || '工具调用'
+  const toolName = message.toolName || '工具调用'
+  const label = TOOL_LABELS.get(toolName) ?? toolName
 
   return (
     <div className="rounded-xl border border-line bg-surface/80 text-[12px]">

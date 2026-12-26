@@ -350,15 +350,17 @@ function handleUpdateMemory(ctx: ResolvedToolContext): string {
   return JSON.stringify({ ok: appended, entry })
 }
 
-const TOOL_HANDLERS: Record<string, (ctx: ResolvedToolContext) => string | Promise<string>> = {
-  list_team_muses: handleListTeamMuses,
-  dispatch_to_muse: handleDispatchToMuse,
-  wait_for_task: handleWaitForTask,
-  get_task_status: handleGetTaskStatus,
-  read_memory: handleReadMemory,
-  search_diary: handleSearchDiary,
-  update_memory: handleUpdateMemory
-}
+// A Map, not a plain object: names come from the model, and `constructor` would resolve to an
+// inherited function that hands back the whole tool context.
+const TOOL_HANDLERS = new Map<string, (ctx: ResolvedToolContext) => string | Promise<string>>([
+  ['list_team_muses', handleListTeamMuses],
+  ['dispatch_to_muse', handleDispatchToMuse],
+  ['wait_for_task', handleWaitForTask],
+  ['get_task_status', handleGetTaskStatus],
+  ['read_memory', handleReadMemory],
+  ['search_diary', handleSearchDiary],
+  ['update_memory', handleUpdateMemory]
+])
 
 export async function executeOrchestratorTool(
   params: OrchestratorToolExecutionParams
@@ -371,7 +373,7 @@ export async function executeOrchestratorTool(
   )
 
   try {
-    const handler = TOOL_HANDLERS[params.toolName]
+    const handler = TOOL_HANDLERS.get(params.toolName)
     if (!handler) {
       return JSON.stringify({ ok: false, error: `Unknown tool: ${params.toolName}` })
     }
