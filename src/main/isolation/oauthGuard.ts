@@ -21,7 +21,7 @@ import type {
   MuseAccount,
   UserAgentBrand
 } from '@shared/types'
-import { applyFingerprintViaCdp, type DebuggerHost } from './fingerprintProfile'
+import { applyFingerprintViaCdp, type DebuggerHost } from './views/fingerprintProfile'
 
 const GOOGLE_AUTH_EXACT_HOSTS = new Set([
   'accounts.google.com',

@@ -26,7 +26,7 @@ import {
   type CdpDebuggerLike,
   type CdpDetachListener,
   type CdpMessageListener
-} from '../../src/main/isolation/fingerprintProfile'
+} from '../../src/main/isolation/views/fingerprintProfile'
 import {
   attachOAuthPopupGuard,
   evaluatePopupOpenRequest,

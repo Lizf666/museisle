@@ -18,7 +18,7 @@ import type {
   SplitViewLayout,
   ViewBounds
 } from '@shared/types'
-import type { CdpDebuggerLike } from './fingerprintProfile'
+import type { CdpDebuggerLike } from './views/fingerprintProfile'
 import type { SessionHeaderGuardTarget, WindowOpenHandlerResult } from './oauthGuard'
 
 export type RuntimeProviderKind = 'electron-isolated' | 'external-browser'

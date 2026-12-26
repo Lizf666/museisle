@@ -49,7 +49,7 @@ import type {
 import { canInjectMuseBridge, isTeamAccount } from '../security/visibilityGuard'
 import type { AppStore } from '../store/appStore'
 import type { SecretStore } from '../store/secretStore'
-import { applyFingerprintViaCdp, detachFingerprintDebugger } from './fingerprintProfile'
+import { applyFingerprintViaCdp, detachFingerprintDebugger } from './views/fingerprintProfile'
 import { LocalProxyBridge } from './proxy/localProxyBridge'
 import { detectHostTunInterface, listPhysicalNetworkInterfaces } from './proxy/networkInterface'
 import {

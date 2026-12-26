@@ -10,7 +10,7 @@ import {
   applyFingerprintViaCdp,
   buildFingerprintInitScript,
   type CdpDebuggerLike
-} from '../../src/main/isolation/fingerprintProfile'
+} from '../../src/main/isolation/views/fingerprintProfile'
 import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
 import {
   evaluatePopupOpenRequest,
