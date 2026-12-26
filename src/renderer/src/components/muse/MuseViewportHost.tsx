@@ -13,7 +13,8 @@ import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/typ
 import { MuseIsleLogo, ProviderIcon } from '@/components/common/BrandIcons'
 import { getMuseIsleApi } from '@/lib/ipcClient'
 import { cn } from '@/lib/cn'
-import { computeSplitBounds, getNetworkNotice, shouldHideNativeViews } from '@/lib/uiHelpers'
+import { getNetworkNotice } from '@/lib/accountStatusText'
+import { computeSplitBounds, shouldHideNativeViews } from '@/lib/viewportLayout'
 import { useAppStore } from '@/store/useAppStore'
 import { MuseViewportHeader } from './MuseViewportHeader'
 

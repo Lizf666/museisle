@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { BookOpen, Compass, MessageSquare, Plus, Search, Settings } from 'lucide-react'
 import { getSiteProviderSpec } from '@shared/siteProviders'
 import { MuseAvatar } from '@/components/common/BrandIcons'
-import { filterAccountsByQuery } from '@/lib/uiHelpers'
+import { filterAccountsByQuery } from '@/lib/accountGrouping'
 import { useAppStore } from '@/store/useAppStore'
 
 export function CommandPalette() {

@@ -28,7 +28,7 @@ import {
   getLiveStateMeta,
   getNetworkNotice,
   isNetworkLive
-} from '@/lib/uiHelpers'
+} from '@/lib/accountStatusText'
 import { useAppStore } from '@/store/useAppStore'
 
 interface MuseViewportHeaderProps {

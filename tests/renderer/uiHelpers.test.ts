@@ -6,21 +6,21 @@ import type {
   ProxySlot
 } from '@shared/types'
 import {
-  computeSplitBounds,
+  filterAccountsByQuery,
+  getAvatarMeta,
+  groupAccountsByProvider,
+  partitionAccounts
+} from '@/lib/accountGrouping'
+import {
   countryCodeToFlag,
   describeNetworkAudit,
-  extractActiveMentionQuery,
-  filterAccountsByQuery,
   formatProxyBadge,
-  getAvatarMeta,
   getLiveStateMeta,
   getNetworkNotice,
-  groupAccountsByProvider,
-  isNetworkLive,
-  parseMentions,
-  partitionAccounts,
-  shouldHideNativeViews
-} from '@/lib/uiHelpers'
+  isNetworkLive
+} from '@/lib/accountStatusText'
+import { extractActiveMentionQuery, parseMentions } from '@/lib/roomMentions'
+import { computeSplitBounds, shouldHideNativeViews } from '@/lib/viewportLayout'
 import { resolveEffectiveTheme, useAppStore } from '@/store/useAppStore'
 
 const BASE_FINGERPRINT: FingerprintProfile = {

@@ -15,7 +15,8 @@ import type { OrchestratorMessage, TaskRecord } from '@shared/types'
 import { MuseAvatar, MuseIsleLogo } from '@/components/common/BrandIcons'
 import { MarkdownBlock } from '@/components/common/MarkdownBlock'
 import { cn } from '@/lib/cn'
-import { formatShortTime, getLiveStateMeta, partitionAccounts } from '@/lib/uiHelpers'
+import { formatShortTime, partitionAccounts } from '@/lib/accountGrouping'
+import { getLiveStateMeta } from '@/lib/accountStatusText'
 import { useAppStore } from '@/store/useAppStore'
 
 const TOOL_LABELS: Record<string, string> = {

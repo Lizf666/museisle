@@ -16,12 +16,8 @@ import type { MuseAccount, Room, RoomMode } from '@shared/types'
 import { MuseAvatar } from '@/components/common/BrandIcons'
 import { MarkdownBlock } from '@/components/common/MarkdownBlock'
 import { cn } from '@/lib/cn'
-import {
-  extractActiveMentionQuery,
-  formatShortTime,
-  parseMentions,
-  partitionAccounts
-} from '@/lib/uiHelpers'
+import { formatShortTime, partitionAccounts } from '@/lib/accountGrouping'
+import { extractActiveMentionQuery, parseMentions } from '@/lib/roomMentions'
 import { useAppStore } from '@/store/useAppStore'
 
 interface RoomModalProps {

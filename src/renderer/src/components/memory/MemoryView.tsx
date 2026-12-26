@@ -5,7 +5,7 @@ import { MuseAvatar } from '@/components/common/BrandIcons'
 import { MarkdownBlock } from '@/components/common/MarkdownBlock'
 import { cn } from '@/lib/cn'
 import { getMuseIsleApi } from '@/lib/ipcClient'
-import { partitionAccounts } from '@/lib/uiHelpers'
+import { partitionAccounts } from '@/lib/accountGrouping'
 import { useAppStore } from '@/store/useAppStore'
 
 type MemoryTab = 'core' | 'diaries' | 'muses'

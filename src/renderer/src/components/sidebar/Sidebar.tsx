@@ -30,12 +30,12 @@ import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/typ
 import { MuseAvatar, MuseIsleLogo, ProviderIcon } from '@/components/common/BrandIcons'
 import { cn } from '@/lib/cn'
 import { getMuseIsleApi } from '@/lib/ipcClient'
+import { groupAccountsByProvider } from '@/lib/accountGrouping'
 import {
   describeNetworkAudit,
   formatProxyBadge,
-  getLiveStateMeta,
-  groupAccountsByProvider
-} from '@/lib/uiHelpers'
+  getLiveStateMeta
+} from '@/lib/accountStatusText'
 import { useAppStore } from '@/store/useAppStore'
 
 interface AccountCardProps {

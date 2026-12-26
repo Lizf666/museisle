@@ -28,7 +28,7 @@ import type {
   UpdateProxyPoolInput
 } from '@shared/types'
 import { getMuseIsleApi } from '@/lib/ipcClient'
-import type { WorkspaceRoute } from '@/lib/uiHelpers'
+import type { WorkspaceRoute } from '@/lib/viewportLayout'
 
 export type SettingsTab = 'orchestrator' | 'proxies' | 'mcp' | 'memory'
 
