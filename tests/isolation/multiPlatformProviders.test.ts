@@ -11,8 +11,14 @@ import type { MuseAccount } from '@shared/types'
 import { AccountAvatarService } from '../../src/main/isolation/views/accountAvatarService'
 import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
 import {
+  attachOAuthPopupGuard,
   evaluatePopupOpenRequest,
-  isConfinedPopupUrl
+  installSessionHeaderGuard,
+  isConfinedPopupUrl,
+  shouldBlockLoopbackProbe,
+  type BeforeRequestDetailsLike,
+  type PopupGuardWebContentsLike,
+  type SessionHeaderGuardTarget
 } from '../../src/main/isolation/views/oauthGuard'
 import type {
   BrowserWindowLike,
@@ -209,6 +215,209 @@ describe('Per-platform OAuth popup confinement', () => {
     expect(external.action).toBe('deny')
     expect(confirmExternalOpen).toHaveBeenCalledWith('https://example.com/out')
     expect(openExternal).not.toHaveBeenCalled()
+  })
+
+  it('blocks loopback requests from about:blank popups while preserving non-popup loopback probes', () => {
+    // Direct unit checks: popup (`isPopup: true`) must never pivot from about:blank / empty URL to loopback.
+    expect(
+      shouldBlockLoopbackProbe(
+        {
+          url: 'http://127.0.0.1:7890/',
+          resourceType: 'mainFrame',
+          webContents: { getURL: () => 'about:blank' }
+        },
+        { isPopup: true }
+      )
+    ).toBe(true)
+    expect(
+      shouldBlockLoopbackProbe(
+        {
+          url: 'http://localhost:39391/mcp',
+          resourceType: 'mainFrame',
+          webContents: { getURL: () => '' }
+        },
+        { isPopup: true }
+      )
+    ).toBe(true)
+    expect(
+      shouldBlockLoopbackProbe(
+        {
+          url: 'https://accounts.google.com/o/oauth2/v2/auth',
+          resourceType: 'mainFrame',
+          webContents: { getURL: () => 'about:blank' }
+        },
+        { isPopup: true }
+      )
+    ).toBe(false)
+    // Non-popup diagnostic mainFrame load from about:blank remains allowed.
+    expect(
+      shouldBlockLoopbackProbe({
+        url: 'http://127.0.0.1:41234/probe',
+        resourceType: 'mainFrame',
+        webContents: { getURL: () => 'about:blank' }
+      })
+    ).toBe(false)
+  })
+
+  it('blocks popup will-navigate, will-redirect, and session onBeforeRequest to loopback while allowing HTTPS', async () => {
+    const store = new AppStore(makeTempDir('museisle-providers-popup-loopback-'))
+    const hark = await store.createAccount({ provider: 'hark', name: 'Hark Popup Guard' })
+
+    const noopDebugger = {
+      isAttached: () => false,
+      attach: () => undefined,
+      detach: () => undefined,
+      sendCommand: async () => ({})
+    }
+    const parentListeners = new Map<string, Array<(...args: unknown[]) => void>>()
+    const childListeners = new Map<string, Array<(...args: unknown[]) => void>>()
+    const parentWc: PopupGuardWebContentsLike = {
+      debugger: noopDebugger,
+      setWindowOpenHandler: () => undefined,
+      on: (event, listener) => {
+        const list = parentListeners.get(event) ?? []
+        list.push(listener)
+        parentListeners.set(event, list)
+      }
+    }
+    const childWc: PopupGuardWebContentsLike & { getURL: () => string } = {
+      debugger: noopDebugger,
+      getURL: () => 'about:blank',
+      setWindowOpenHandler: () => undefined,
+      on: (event, listener) => {
+        const list = childListeners.get(event) ?? []
+        list.push(listener)
+        childListeners.set(event, list)
+      }
+    }
+
+    attachOAuthPopupGuard(parentWc, {
+      partition: `persist:muse-${hark.id}`,
+      provider: 'hark',
+      fingerprint: hark.fingerprint
+    })
+    for (const fn of parentListeners.get('did-create-window') ?? []) {
+      fn({ webContents: childWc })
+    }
+
+    const emitChildEvent = (event: 'will-navigate' | 'will-redirect', url: string): boolean => {
+      let prevented = false
+      const ev = {
+        preventDefault: () => {
+          prevented = true
+        }
+      }
+      for (const fn of childListeners.get(event) ?? []) {
+        fn(ev, url)
+      }
+      return prevented
+    }
+
+    expect(emitChildEvent('will-navigate', 'http://127.0.0.1:7890/')).toBe(true)
+    expect(emitChildEvent('will-navigate', 'http://localhost:39391/')).toBe(true)
+    expect(emitChildEvent('will-redirect', 'http://127.0.0.1:7890/version')).toBe(true)
+    expect(emitChildEvent('will-redirect', 'http://localhost:39391/mcp')).toBe(true)
+    expect(emitChildEvent('will-navigate', 'https://accounts.google.com/signin')).toBe(false)
+    expect(emitChildEvent('will-redirect', 'https://app.hark.com/oauth/callback')).toBe(false)
+
+    let beforeRequest:
+      | ((details: BeforeRequestDetailsLike, cb: (res: { cancel?: boolean }) => void) => void)
+      | null = null
+    const mockSes: SessionHeaderGuardTarget = {
+      webRequest: {
+        onBeforeRequest: (listener) => {
+          beforeRequest = listener
+        },
+        onBeforeSendHeaders: () => undefined
+      }
+    }
+    installSessionHeaderGuard(mockSes, hark.fingerprint)
+
+    const evalRequest = (url: string): { cancel?: boolean } => {
+      let result: { cancel?: boolean } = {}
+      beforeRequest?.({ url, resourceType: 'mainFrame', webContents: childWc }, (res) => {
+        result = res
+      })
+      return result
+    }
+    expect(evalRequest('http://127.0.0.1:7890/')).toEqual({ cancel: true })
+    expect(evalRequest('http://localhost:39391/')).toEqual({ cancel: true })
+    expect(evalRequest('https://accounts.google.com/o/oauth2/v2/auth')).toEqual({})
+  })
+
+  it('rejects loopback URLs in navigateAccountView while allowing HTTPS navigation', async () => {
+    const store = new AppStore(makeTempDir('museisle-providers-nav-loopback-'))
+    const hark = await store.createAccount({
+      provider: 'hark',
+      name: 'Hark Nav Guard',
+      strictProxyOnly: false
+    })
+
+    const loadURL = vi.fn(async () => undefined)
+    const runtime = new ElectronIsolatedRuntime({
+      store,
+      hostNetwork: { listPhysicalInterfaceNames: () => [], detectHostTun: () => undefined },
+      electronDeps: {
+        fromPartition: () =>
+          ({
+            webRequest: {
+              onBeforeRequest: () => undefined,
+              onBeforeSendHeaders: () => undefined
+            },
+            setUserAgent: () => undefined,
+            setPermissionCheckHandler: () => undefined,
+            setPermissionRequestHandler: () => undefined,
+            setDevicePermissionHandler: () => undefined,
+            setDisplayMediaRequestHandler: () => undefined,
+            setProxy: async () => undefined,
+            closeAllConnections: async () => undefined
+          }) as never,
+        createView: () =>
+          ({
+            webContents: {
+              id: 42,
+              debugger: {
+                isAttached: () => false,
+                attach: () => undefined,
+                detach: () => undefined,
+                sendCommand: async () => ({})
+              },
+              isDestroyed: () => false,
+              loadURL,
+              reload: () => undefined,
+              getURL: () => 'about:blank',
+              getTitle: () => '',
+              setUserAgent: () => undefined,
+              setWebRTCIPHandlingPolicy: () => undefined,
+              openDevTools: () => undefined,
+              close: () => undefined,
+              executeJavaScript: async () => undefined,
+              send: () => undefined,
+              setWindowOpenHandler: () => undefined,
+              on: () => undefined
+            } as unknown as WebContentsLike,
+            setBounds: () => undefined,
+            setVisible: () => undefined
+          }) as WebContentsViewLike
+      }
+    })
+
+    for (const loopbackUrl of [
+      'http://127.0.0.1:7890/',
+      'http://localhost:39391/',
+      'http://[::1]:7890/',
+      'http://auth.localhost:7890/'
+    ]) {
+      await expect(runtime.navigateAccount(hark.id, loopbackUrl)).rejects.toThrow(
+        '禁止导航至本机回环地址。'
+      )
+    }
+    expect(loadURL).not.toHaveBeenCalled()
+
+    await runtime.navigateAccount(hark.id, 'https://app.hark.com/settings')
+    expect(loadURL).toHaveBeenCalledWith('https://app.hark.com/settings')
+
+    await runtime.dispose()
   })
 })
 

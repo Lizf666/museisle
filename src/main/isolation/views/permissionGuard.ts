@@ -100,7 +100,7 @@ export function markPopupWebContents(webContents: object): void {
   POPUP_WEB_CONTENTS.add(webContents)
 }
 
-function isTrackedPopupWebContents(webContents: unknown): boolean {
+export function isTrackedPopupWebContents(webContents: unknown): boolean {
   return Boolean(
     webContents && typeof webContents === 'object' && POPUP_WEB_CONTENTS.has(webContents)
   )

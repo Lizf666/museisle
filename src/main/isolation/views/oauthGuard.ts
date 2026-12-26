@@ -23,6 +23,7 @@ import {
   ALLOWED_ACCOUNT_WEB_PERMISSIONS,
   installSessionPermissionGuard,
   isAllowedAccountWebPermission,
+  isTrackedPopupWebContents,
   markPopupWebContents,
   type MicrophonePromptContext,
   type PermissionCheckDetailsLike,
@@ -36,7 +37,8 @@ import {
   isLoopbackHostUrl,
   isSafeExternalHttpUrl,
   shouldBlockLoopbackProbe,
-  type BeforeRequestDetailsLike
+  type BeforeRequestDetailsLike,
+  type LoopbackProbeOptions
 } from './urlConfinement'
 
 export {
@@ -49,6 +51,7 @@ export {
   isSafeExternalHttpUrl,
   shouldBlockLoopbackProbe,
   type BeforeRequestDetailsLike,
+  type LoopbackProbeOptions,
   type MicrophonePromptContext,
   type PermissionCheckDetailsLike,
   type PermissionRequestDetailsLike,
@@ -218,7 +221,8 @@ export function installSessionHeaderGuard(
   ses.setUserAgent?.(ua, fingerprint.acceptLanguage)
 
   ses.webRequest.onBeforeRequest?.((details, callback) => {
-    callback(shouldBlockLoopbackProbe(details) ? { cancel: true } : {})
+    const isPopup = isTrackedPopupWebContents(details.webContents)
+    callback(shouldBlockLoopbackProbe(details, { isPopup }) ? { cancel: true } : {})
   })
 
   ses.webRequest.onBeforeSendHeaders((details, callback) => {
@@ -351,6 +355,12 @@ export function evaluatePopupOpenRequest(
   return { action: 'deny' }
 }
 
+function blockLoopbackNavigation(event: unknown, url: unknown): void {
+  if (typeof url !== 'string' || !isLoopbackHostUrl(url)) return
+  const navEvent = event as { preventDefault?: () => void } | null
+  navEvent?.preventDefault?.()
+}
+
 /**
  * Attach strict OAuth popup confinement and recursive UA/fingerprint inheritance to a WebContents.
  */
@@ -378,12 +388,18 @@ export function attachOAuthPopupGuard(
     const fp = resolveFingerprint()
     childContents.setUserAgent?.(normalizeChromeUserAgent(fp.userAgent))
     childContents.setWebRTCIPHandlingPolicy?.('disable_non_proxied_udp')
+    if (typeof childContents.on === 'function') {
+      childContents.on('will-navigate', blockLoopbackNavigation)
+      childContents.on('will-redirect', blockLoopbackNavigation)
+    }
     attachOAuthPopupGuard(childContents, options)
     void applyFingerprintViaCdp(childContents, fp)
-    childContents.on('devtools-closed', () => {
-      if (!childContents.isDestroyed?.()) {
-        void applyFingerprintViaCdp(childContents, resolveFingerprint())
-      }
-    })
+    if (typeof childContents.on === 'function') {
+      childContents.on('devtools-closed', () => {
+        if (!childContents.isDestroyed?.()) {
+          void applyFingerprintViaCdp(childContents, resolveFingerprint())
+        }
+      })
+    }
   })
 }

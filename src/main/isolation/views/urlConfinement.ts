@@ -112,12 +112,21 @@ function readRequesterUrlSafely(details: BeforeRequestDetailsLike): string {
   return typeof details.referrer === 'string' ? details.referrer.trim() : ''
 }
 
+export interface LoopbackProbeOptions {
+  isPopup?: boolean
+}
+
 /**
  * Decide whether an outgoing request is a localhost/loopback port-scan probe that must be cancelled.
  */
-export function shouldBlockLoopbackProbe(details: BeforeRequestDetailsLike): boolean {
+export function shouldBlockLoopbackProbe(
+  details: BeforeRequestDetailsLike,
+  options?: LoopbackProbeOptions
+): boolean {
   const targetEndpoint = extractLoopbackEndpointKey(details.url)
   if (!targetEndpoint) return false
+  // Popups only host platform/OAuth login; never let `about:blank` popups pivot to loopback.
+  if (options?.isPopup) return true
 
   const requesterUrl = readRequesterUrlSafely(details)
   const referrerUrl = typeof details.referrer === 'string' ? details.referrer.trim() : ''

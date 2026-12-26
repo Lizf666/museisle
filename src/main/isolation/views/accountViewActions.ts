@@ -3,7 +3,7 @@
  *
  * Responsibility: execute imperative runtime view actions delegated by `ElectronIsolatedRuntime`
  * Features: reload/navigate recovery, proxy setting reload, credential rotation reconnect, live network audit
- * Depends on: proxyIpUsage, proxyPool, siteProviders, nodeHealthMonitor, runtimeProxyHelpers, runtimeTypes, viewAttachment
+ * Depends on: proxyIpUsage, proxyPool, siteProviders, nodeHealthMonitor, runtimeProxyHelpers, runtimeTypes, urlConfinement, viewAttachment
  */
 
 import { getAccountIpUsage } from '@shared/proxyIpUsage'
@@ -13,6 +13,7 @@ import type { MuseAccount, NetworkAuditSnapshot } from '@shared/types'
 import { reconnectAccountRoute, type RuntimeHealthMonitor } from './nodeHealthMonitor'
 import { getStaleCoreRoute, type RuntimeCoreContext } from './runtimeProxyHelpers'
 import { buildNetworkAuditSnapshot, buildRuntimeExitIpMap } from './runtimeTypes'
+import { isLoopbackHostUrl } from './urlConfinement'
 import type { ViewAttachmentController } from './viewAttachment'
 
 export async function reloadAccountView(
@@ -82,6 +83,9 @@ export async function navigateAccountView(
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new Error(`Unsupported URL protocol: ${parsed.protocol}`)
+  }
+  if (isLoopbackHostUrl(parsed.toString())) {
+    throw new Error('禁止导航至本机回环地址。')
   }
 
   let managed = ctx.views.get(accountId)
