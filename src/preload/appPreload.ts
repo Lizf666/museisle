@@ -1,3 +1,11 @@
+/**
+ * Typed Electron preload bridge exposing window.museisle IPC methods to the renderer.
+ *
+ * Responsibility: wrap ipcRenderer invoke/send/on calls behind the MuseIsleApi contract without leaking raw ipcRenderer
+ * Features: renderer-to-main IPC bridge
+ * Depends on: electron, shared/ipc, shared/types
+ */
+
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC_CHANNELS,

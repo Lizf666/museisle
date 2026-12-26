@@ -1,3 +1,7 @@
+/**
+ * Floating approval prompt for sensitive incoming local MCP tool requests.
+ */
+
 import { Check, Compass, ShieldAlert, User, X } from 'lucide-react'
 import { useAppStore } from '@/store/useAppStore'
 

@@ -1,3 +1,11 @@
+/**
+ * Per-listener Mihomo core TCP dial error tracker.
+ *
+ * Responsibility: parse core log lines to attribute real dial failures back to local loopback listeners
+ * Features: node error diagnostics, proxy health checks
+ * Depends on: node:timers/promises
+ */
+
 import { setTimeout as sleep } from 'node:timers/promises'
 
 /**

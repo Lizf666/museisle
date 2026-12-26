@@ -1,3 +1,7 @@
+/**
+ * Lightweight safe Markdown renderer for orchestrator, room, and memory content.
+ */
+
 import { Fragment, type ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 

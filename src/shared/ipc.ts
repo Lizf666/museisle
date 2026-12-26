@@ -1,3 +1,11 @@
+/**
+ * Cross-process Electron IPC channel registry and typed MuseIsleApi contract.
+ *
+ * Responsibility: define all IPC channel names, event payloads, and typed request/response signatures shared by main, preload, and renderer
+ * Features: Electron IPC contract
+ * Depends on: shared/types
+ */
+
 import type {
   AccountRuntimeSnapshot,
   AppSettings,

@@ -1,3 +1,7 @@
+/**
+ * Renderer entry point mounting the root React application inside AppErrorBoundary.
+ */
+
 import '@fontsource-variable/inter'
 import './styles/globals.css'
 import { StrictMode } from 'react'

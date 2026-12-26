@@ -1,3 +1,7 @@
+/**
+ * Safe accessors for the typed window.museisle preload IPC client.
+ */
+
 import type { MuseIsleApi } from '@shared/ipc'
 
 export function getMuseIsleApi(): MuseIsleApi | null {
