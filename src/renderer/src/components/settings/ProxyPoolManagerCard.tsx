@@ -16,7 +16,11 @@ import {
 import type { ProxyPool, ProxySlot } from '@shared/types'
 import { cn } from '@/lib/cn'
 import { useAppStore } from '@/store/useAppStore'
-import { ActivePoolConfigEditor, CreateProxyPoolForm } from './ProxyPoolConfigEditors'
+import {
+  ActivePoolConfigEditor,
+  CreateProxyPoolForm,
+  type PoolSyncOptions
+} from './ProxyPoolConfigEditors'
 import { ProxySlotRow } from './ProxySlotRow'
 
 function summarizeSlotCounts(
@@ -175,6 +179,18 @@ function ScopedSlotToolbar(props: {
   )
 }
 
+/** Outlives the pool editor, which is reused across pools and unmounted under "all pools". */
+function usePoolSyncState() {
+  const [syncingPoolIds, setSyncingPoolIds] = useState<readonly string[]>([])
+  const [options, setOptions] = useState<PoolSyncOptions>({
+    probeAfterSync: true,
+    pruneUnboundRemoved: false
+  })
+  const setSyncing = (poolId: string, syncing: boolean) =>
+    setSyncingPoolIds((prev) => (syncing ? [...prev, poolId] : prev.filter((id) => id !== poolId)))
+  return { syncingPoolIds, setSyncing, options, setOptions }
+}
+
 export function ProxyPoolManagerCard(props: {
   selectedPoolFilter: string
   onSelectPoolFilter: (poolId: string) => void
@@ -196,6 +212,7 @@ export function ProxyPoolManagerCard(props: {
   const [creatingPool, setCreatingPool] = useState(false)
   const [probingAll, setProbingAll] = useState(false)
   const [probingSlotId, setProbingSlotId] = useState<string | null>(null)
+  const poolSync = usePoolSyncState()
 
   const savedMaxPerProxy = clampMaxAccountsPerProxy(maxPerProxyRaw)
   const isUnlimitedCap = savedMaxPerProxy === 0
@@ -278,6 +295,10 @@ export function ProxyPoolManagerCard(props: {
           <ActivePoolConfigEditor
             pool={activePool}
             slotCount={visibleProxies.length}
+            syncing={poolSync.syncingPoolIds.includes(activePool.id)}
+            syncOptions={poolSync.options}
+            onSyncingChange={poolSync.setSyncing}
+            onSyncOptionsChange={poolSync.setOptions}
             onDeleted={() => onSelectPoolFilter('all')}
           />
         )}

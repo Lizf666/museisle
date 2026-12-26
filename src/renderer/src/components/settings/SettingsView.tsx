@@ -3,9 +3,10 @@
  *
  * Responsibility: render settings sidebar navigation and mount the active settings tab component
  * Features: settings navigation shell
- * Depends on: lucide-react, cn, useAppStore, OrchestratorSettingsTab, ProxySettingsTab, McpSettingsTab, MemorySettingsTab
+ * Depends on: react, lucide-react, cn, useAppStore, OrchestratorSettingsTab, ProxySettingsTab, McpSettingsTab, MemorySettingsTab
  */
 
+import { useState } from 'react'
 import { Compass, Network, Palette, Server } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { type SettingsTab, useAppStore } from '@/store/useAppStore'
@@ -24,6 +25,9 @@ const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTab; label: string; icon: typeo
 export function SettingsView() {
   const settingsTab = useAppStore((s) => s.settingsTab)
   const openSettings = useAppStore((s) => s.openSettings)
+  // Visited tabs stay mounted while hidden, so unsaved input and running checks survive a switch.
+  const [visitedTabs, setVisitedTabs] = useState<readonly SettingsTab[]>([settingsTab])
+  if (!visitedTabs.includes(settingsTab)) setVisitedTabs([...visitedTabs, settingsTab])
 
   return (
     <div className="flex h-full min-w-0 flex-1 bg-main">
@@ -54,11 +58,15 @@ export function SettingsView() {
       </div>
 
       <div className="min-w-0 flex-1 overflow-y-auto px-7 py-6">
-        <div className="mx-auto max-w-3xl space-y-6">
-          {settingsTab === 'orchestrator' && <OrchestratorSettingsTab />}
-          {settingsTab === 'proxies' && <ProxySettingsTab />}
-          {settingsTab === 'mcp' && <McpSettingsTab />}
-          {settingsTab === 'memory' && <MemorySettingsTab />}
+        <div className="mx-auto max-w-3xl">
+          {visitedTabs.map((tab) => (
+            <div key={tab} hidden={tab !== settingsTab} className="space-y-6">
+              {tab === 'orchestrator' && <OrchestratorSettingsTab />}
+              {tab === 'proxies' && <ProxySettingsTab active={tab === settingsTab} />}
+              {tab === 'mcp' && <McpSettingsTab active={tab === settingsTab} />}
+              {tab === 'memory' && <MemorySettingsTab />}
+            </div>
+          ))}
         </div>
       </div>
     </div>

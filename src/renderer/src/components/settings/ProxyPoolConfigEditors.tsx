@@ -264,28 +264,34 @@ function PoolEditorFields(props: {
   )
 }
 
+export interface PoolSyncOptions {
+  probeAfterSync: boolean
+  pruneUnboundRemoved: boolean
+}
+
 function ActivePoolActionsBar(props: {
   isDefault: boolean
   confirmDelete: boolean
   saving: boolean
   syncing: boolean
   canSync: boolean
-  syncProbeAfter: boolean
-  syncPruneRemoved: boolean
-  onSyncProbeAfterChange: (checked: boolean) => void
-  onSyncPruneRemovedChange: (checked: boolean) => void
+  syncOptions: PoolSyncOptions
+  onSyncOptionsChange: (options: PoolSyncOptions) => void
   onRequestDelete: () => void
   onSave: () => void
   onSync: () => void
 }) {
+  const { syncOptions, onSyncOptionsChange } = props
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
       <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-ink-secondary">
         <label className="flex cursor-pointer items-center gap-1.5">
           <input
             type="checkbox"
-            checked={props.syncProbeAfter}
-            onChange={(e) => props.onSyncProbeAfterChange(e.target.checked)}
+            checked={syncOptions.probeAfterSync}
+            onChange={(e) =>
+              onSyncOptionsChange({ ...syncOptions, probeAfterSync: e.target.checked })
+            }
             className="accent-accent-600"
           />
           刷新后探活 + 送中检测
@@ -293,8 +299,10 @@ function ActivePoolActionsBar(props: {
         <label className="flex cursor-pointer items-center gap-1.5">
           <input
             type="checkbox"
-            checked={props.syncPruneRemoved}
-            onChange={(e) => props.onSyncPruneRemovedChange(e.target.checked)}
+            checked={syncOptions.pruneUnboundRemoved}
+            onChange={(e) =>
+              onSyncOptionsChange({ ...syncOptions, pruneUnboundRemoved: e.target.checked })
+            }
             className="accent-accent-600"
           />
           清理订阅中已移除的未绑定节点
@@ -338,9 +346,13 @@ function ActivePoolActionsBar(props: {
 export function ActivePoolConfigEditor(props: {
   pool: ProxyPool
   slotCount: number
+  syncing: boolean
+  syncOptions: PoolSyncOptions
+  onSyncingChange: (poolId: string, syncing: boolean) => void
+  onSyncOptionsChange: (options: PoolSyncOptions) => void
   onDeleted: () => void
 }) {
-  const { pool } = props
+  const { pool, syncOptions, onSyncingChange, onSyncOptionsChange } = props
   const updateProxyPool = useAppStore((s) => s.updateProxyPool)
   const deleteProxyPool = useAppStore((s) => s.deleteProxyPool)
   const syncProxyPool = useAppStore((s) => s.syncProxyPool)
@@ -348,9 +360,6 @@ export function ActivePoolConfigEditor(props: {
 
   const [draft, setDraft] = useState<PoolDraft>(() => poolToDraft(pool))
   const [saving, setSaving] = useState(false)
-  const [syncing, setSyncing] = useState(false)
-  const [syncProbeAfter, setSyncProbeAfter] = useState(true)
-  const [syncPruneRemoved, setSyncPruneRemoved] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   useEffect(() => {
@@ -393,7 +402,7 @@ export function ActivePoolConfigEditor(props: {
       pushToast({ tone: 'warning', title: '请先为该代理池填写订阅链接' })
       return
     }
-    setSyncing(true)
+    onSyncingChange(pool.id, true)
     try {
       if (hasPoolDraftChanges(pool, draft)) {
         await updateProxyPool(pool.id, {
@@ -404,11 +413,7 @@ export function ActivePoolConfigEditor(props: {
           autoFailover: draft.autoFailover
         })
       }
-      await syncProxyPool(pool.id, {
-        probeAfterSync: syncProbeAfter,
-        checkCnLeak: true,
-        pruneUnboundRemoved: syncPruneRemoved
-      })
+      await syncProxyPool(pool.id, { ...syncOptions, checkCnLeak: true })
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -416,7 +421,7 @@ export function ActivePoolConfigEditor(props: {
         detail: err instanceof Error ? err.message : String(err)
       })
     } finally {
-      setSyncing(false)
+      onSyncingChange(pool.id, false)
     }
   }
 
@@ -456,12 +461,10 @@ export function ActivePoolConfigEditor(props: {
         isDefault={Boolean(pool.isDefault)}
         confirmDelete={confirmDelete}
         saving={saving}
-        syncing={syncing}
+        syncing={props.syncing}
         canSync={Boolean(draft.subUrl.trim())}
-        syncProbeAfter={syncProbeAfter}
-        syncPruneRemoved={syncPruneRemoved}
-        onSyncProbeAfterChange={setSyncProbeAfter}
-        onSyncPruneRemovedChange={setSyncPruneRemoved}
+        syncOptions={syncOptions}
+        onSyncOptionsChange={onSyncOptionsChange}
         onRequestDelete={() => setConfirmDelete(true)}
         onSave={() => void handleSave()}
         onSync={() => void handleSync()}

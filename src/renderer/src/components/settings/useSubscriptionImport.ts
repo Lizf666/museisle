@@ -94,7 +94,7 @@ function pruneUnusableSelection(
   return next
 }
 
-function useCoreBinaryStatus() {
+function useCoreBinaryStatus(active: boolean) {
   const pushToast = useAppStore((s) => s.pushToast)
   const customCoreBinaryPath = useAppStore((s) => s.settings.isolation.proxyCoreBinaryPath ?? '')
 
@@ -117,8 +117,8 @@ function useCoreBinaryStatus() {
   }, [])
 
   useEffect(() => {
-    void loadCoreStatus()
-  }, [customCoreBinaryPath, loadCoreStatus])
+    if (active) void loadCoreStatus()
+  }, [active, customCoreBinaryPath, loadCoreStatus])
 
   const handleInstallCore = useCallback(
     async (forceDownload = false) => {
@@ -408,6 +408,7 @@ function useSubscriptionNodeCheck(
 }
 
 export function useSubscriptionImport(
+  active: boolean,
   defaultPoolId?: string,
   onImportedPool?: (poolId: string) => void
 ) {
@@ -421,7 +422,7 @@ export function useSubscriptionImport(
     Boolean(s.settings.isolation.relayProxyEnabled && s.settings.isolation.chainCoreThroughRelay)
   )
 
-  const core = useCoreBinaryStatus()
+  const core = useCoreBinaryStatus(active)
   const previewState = useSubscriptionPreviewState()
   const poolTarget = useImportTargetPool(defaultPoolId, proxyPools)
   const { checking, handleCheckNodes } = useSubscriptionNodeCheck(

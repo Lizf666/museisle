@@ -224,7 +224,7 @@ function McpClientSnippetsGrid(props: {
   )
 }
 
-export function McpSettingsTab() {
+export function McpSettingsTab({ active }: { active: boolean }) {
   const mcpSettings = useAppStore((s) => s.settings.mcp)
   const mcpStatus = useAppStore((s) => s.mcpStatus)
   const updateAppSettings = useAppStore((s) => s.updateAppSettings)
@@ -250,13 +250,14 @@ export function McpSettingsTab() {
   }, [mcpSettings])
 
   useEffect(() => {
+    if (!active) return
     const api = getMuseIsleApi()
     if (!api) return
     void api.mcp
       .getClientSnippets()
       .then((res) => setSnippets(res))
       .catch(() => undefined)
-  }, [mcpStatus.port, mcpStatus.tokenPreview, mcpStatus.running])
+  }, [active, mcpStatus.port, mcpStatus.tokenPreview, mcpStatus.running])
 
   const handleSaveMcpSettings = async () => {
     const api = getMuseIsleApi()

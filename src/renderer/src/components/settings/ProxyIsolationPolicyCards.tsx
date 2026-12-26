@@ -84,7 +84,7 @@ function validateRelayInput(
   return true
 }
 
-export function ProxyIsolationPolicyCards() {
+export function ProxyIsolationPolicyCards({ active }: { active: boolean }) {
   const isolation = useAppStore((s) => s.settings.isolation)
   const updateAppSettings = useAppStore((s) => s.updateAppSettings)
   const pushToast = useAppStore((s) => s.pushToast)
@@ -100,13 +100,14 @@ export function ProxyIsolationPolicyCards() {
   }, [isolation])
 
   useEffect(() => {
+    if (!active) return
     const api = getMuseIsleApi()
     if (!api) return
     void api.proxies
       .getCoreStatus()
       .then((res) => setDetectedPhysicalInterface(res.detectedPhysicalInterface))
       .catch(() => undefined)
-  }, [])
+  }, [active])
 
   const patchField = <K extends keyof IsolationDraft>(key: K, value: IsolationDraft[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }))
@@ -121,9 +122,9 @@ export function ProxyIsolationPolicyCards() {
       const res = await api.proxies.detectSystem()
       if (res.detected && res.proxyUrl) {
         setDraft((prev) => ({ ...prev, relayProxyUrl: res.proxyUrl, relayProxyEnabled: true }))
-        const sourceLabel =
         // The address may carry a username and password; those only belong in the input field.
         const endpoint = sanitizeProxyEndpoint(res.proxyUrl) ?? '地址已填入'
+        const sourceLabel =
           res.source === 'electron' ? '系统代理' : res.source === 'env' ? '环境变量' : '系统配置'
         setSystemProxyHint(`已从${sourceLabel}检测到：${endpoint}（请点击下方「保存策略」生效）`)
         pushToast({

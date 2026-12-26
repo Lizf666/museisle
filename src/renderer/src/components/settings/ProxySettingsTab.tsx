@@ -13,7 +13,7 @@ import { ProxyPoolManagerCard } from './ProxyPoolManagerCard'
 import { ProxyQuickImportCard } from './ProxyQuickImportCard'
 import { SubscriptionImportCard } from './SubscriptionImportCard'
 
-export function ProxySettingsTab() {
+export function ProxySettingsTab({ active }: { active: boolean }) {
   const proxyPools = useAppStore((s) => s.proxyPools)
   const [selectedPoolFilter, setSelectedPoolFilter] = useState<string>('all')
 
@@ -36,6 +36,7 @@ export function ProxySettingsTab() {
       </div>
 
       <SubscriptionImportCard
+        active={active}
         defaultPoolId={activePoolId}
         onImportedPool={(poolId) => setSelectedPoolFilter(poolId)}
       />
@@ -47,7 +48,7 @@ export function ProxySettingsTab() {
 
       <ProxyQuickImportCard activePoolId={activePoolId} />
 
-      <ProxyIsolationPolicyCards />
+      <ProxyIsolationPolicyCards active={active} />
     </>
   )
 }

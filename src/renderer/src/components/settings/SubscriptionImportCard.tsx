@@ -22,6 +22,8 @@ import { SubscriptionPreviewPanel } from './SubscriptionPreviewPanel'
 import { useSubscriptionImport } from './useSubscriptionImport'
 
 interface SubscriptionImportCardProps {
+  /** False while the settings tab is hidden; the core status is read again on every entry. */
+  active: boolean
   defaultPoolId?: string
   onImportedPool?: (poolId: string) => void
 }
@@ -211,10 +213,11 @@ function SubscriptionSourceInput(props: {
 }
 
 export function SubscriptionImportCard({
+  active,
   defaultPoolId,
   onImportedPool
-}: SubscriptionImportCardProps = {}) {
-  const state = useSubscriptionImport(defaultPoolId, onImportedPool)
+}: SubscriptionImportCardProps) {
+  const state = useSubscriptionImport(active, defaultPoolId, onImportedPool)
   const tunBypassLabel =
     state.bypassHostTun && state.coreStatus?.available && !state.chainCoreThroughRelay
       ? state.bypassTunInterface.trim() || state.coreStatus.detectedPhysicalInterface || null
