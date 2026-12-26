@@ -158,8 +158,8 @@ function RegenDeviceFingerprintControls(props: {
         <span>
           <span className="font-medium text-ink">同时清空该账号本地 Cookie / 缓存</span>
           <span className="block text-[10.5px] text-ink-muted">
-            清除旧系统残留的 Cookie、localStorage 与「一键登录」记录，保留账号名称、备注与代理绑定；
-            Windows ↔ macOS 跨系统切换时默认勾选。
+            清除旧系统残留的 Cookie、localStorage
+            与「一键登录」记录，保留账号名称、备注与代理绑定；Windows ↔ macOS 跨系统切换时默认勾选。
           </span>
         </span>
       </label>
