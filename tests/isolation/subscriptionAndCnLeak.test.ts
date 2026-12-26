@@ -42,7 +42,7 @@ import {
   isLikelySubscriptionHttpUrl,
   parseOvpnContent,
   parseSubscriptionContent
-} from '../../src/main/isolation/subscriptionParser'
+} from '../../src/main/isolation/subscription/subscriptionParser'
 import { SubscriptionService } from '../../src/main/isolation/subscriptionService'
 import { AppStore } from '../../src/main/store/appStore'
 import { SecretStore } from '../../src/main/store/secretStore'

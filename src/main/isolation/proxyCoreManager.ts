@@ -41,7 +41,7 @@ import type { ProxyCoreStatus } from '@shared/types'
 import { trackCoreDialErrors } from './coreDialErrors'
 import { detectPhysicalNetworkInterface } from './networkInterface'
 import { evictProxyDispatcher, proxyFetch } from './proxyTransport'
-import { INTERNAL_DIALER_CHAIN_KEY, SUPPORTED_CORE_PROTOCOLS } from './subscriptionParser'
+import { INTERNAL_DIALER_CHAIN_KEY, SUPPORTED_CORE_PROTOCOLS } from './subscription/subscriptionParser'
 
 const execFileAsync = promisify(execFile)
 

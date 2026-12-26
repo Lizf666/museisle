@@ -54,7 +54,7 @@ import {
   loadSlotCoreNode,
   resolveStandardSlotProxyUrl
 } from '../isolation/slotResolver'
-import { parseSubscriptionContent } from '../isolation/subscriptionParser'
+import { parseSubscriptionContent } from '../isolation/subscription/subscriptionParser'
 import type { SubscriptionService } from '../isolation/subscriptionService'
 import { detectSystemProxy, resolveConfiguredRelayProxy } from '../isolation/systemProxy'
 import type { ElectronIsolatedRuntime } from '../isolation/viewManager'

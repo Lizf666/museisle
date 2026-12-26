@@ -51,7 +51,7 @@ import {
   parseSubscriptionContent,
   toNodeSummary,
   type ParsedProxyNode
-} from './subscriptionParser'
+} from './subscription/subscriptionParser'
 import { detectSystemProxy, resolveConfiguredRelayProxy } from './systemProxy'
 
 const MAX_PREVIEW_SESSIONS = 10
