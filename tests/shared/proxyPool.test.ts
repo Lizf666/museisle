@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import {
-  detectExitIpCollision,
-  getAccountIpUsage,
-  getSlotIpUsage
-} from '@shared/proxyIpUsage'
+import { detectExitIpCollision, getAccountIpUsage, getSlotIpUsage } from '@shared/proxyIpUsage'
 import {
   assignSpecificPoolSlot,
   clampMaxAccountsPerProxy,
   createMutex,
+  DEFAULT_PROXY_POOL_ID,
   getSlotAssignedAccountIds,
+  pickBestSlotInPool,
   planPoolAssignment,
   quarantinePoolSlot,
   releasePoolSlot,
@@ -85,6 +83,18 @@ describe('proxyPool (unlimited default, optional cap locking, quarantine, exit-I
     ])
     expect(unlimitedPlan.pool[0]?.status).toBe('quarantined')
     expect(unlimitedPlan.pool[1]?.status).toBe('error')
+  })
+
+  it('picks the oldest node first when none has been tested yet', () => {
+    const newestFirst = [
+      makeSlot('new', { createdAt: 300 }),
+      makeSlot('mid', { createdAt: 200 }),
+      makeSlot('old', { createdAt: 100 })
+    ]
+    expect(pickBestSlotInPool(newestFirst, DEFAULT_PROXY_POOL_ID)?.id).toBe('old')
+
+    const oneTested = [...newestFirst, makeSlot('tested', { createdAt: 400, lastLatencyMs: 90 })]
+    expect(pickBestSlotInPool(oneTested, DEFAULT_PROXY_POOL_ID)?.id).toBe('tested')
   })
 
   it('preserves existing assignments and frees slots of removed accounts unless kept', () => {

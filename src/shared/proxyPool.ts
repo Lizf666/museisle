@@ -158,9 +158,10 @@ function compareCandidateSlots(a: PoolSlotLike, b: PoolSlotLike): number {
   const loadDiff = getSlotAssignedAccountIds(a).length - getSlotAssignedAccountIds(b).length
   if (loadDiff !== 0) return loadDiff
 
-  const latDiff =
-    positiveLatencyOrInfinity(a.lastLatencyMs) - positiveLatencyOrInfinity(b.lastLatencyMs)
-  if (latDiff !== 0) return latDiff
+  // Compare before subtracting: two untested nodes would give `Infinity - Infinity = NaN`.
+  const latA = positiveLatencyOrInfinity(a.lastLatencyMs)
+  const latB = positiveLatencyOrInfinity(b.lastLatencyMs)
+  if (latA !== latB) return latA - latB
 
   return (a.createdAt ?? 0) - (b.createdAt ?? 0)
 }
