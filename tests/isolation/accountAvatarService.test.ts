@@ -11,7 +11,7 @@ import {
   type ExtractedAvatarPayload
 } from '../../src/main/isolation/views/accountAvatarService'
 import type { WebContentsLike } from '../../src/main/isolation/views/runtimeProvider'
-import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
+import { ElectronIsolatedRuntime } from '../../src/main/isolation/views/accountRuntime'
 import { AppStore } from '../../src/main/store/appStore'
 
 // Minimal valid headers for magic-byte detection

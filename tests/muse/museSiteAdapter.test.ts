@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import vm from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
+import { ElectronIsolatedRuntime } from '../../src/main/isolation/views/accountRuntime'
 import { buildMuseSiteAdapterScript } from '../../src/main/muse/museSiteAdapter'
 import { AppStore } from '../../src/main/store/appStore'
 

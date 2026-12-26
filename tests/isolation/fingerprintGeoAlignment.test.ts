@@ -13,7 +13,7 @@ import {
   ElectronIsolatedRuntime,
   getAccountPartition,
   type CreateViewParams
-} from '../../src/main/isolation/viewManager'
+} from '../../src/main/isolation/views/accountRuntime'
 import { AppStore, createDeterministicFingerprint } from '../../src/main/store/appStore'
 import type { MuseAccount } from '@shared/types'
 

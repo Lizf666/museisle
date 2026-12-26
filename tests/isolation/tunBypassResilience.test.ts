@@ -10,7 +10,7 @@ import * as networkInterface from '../../src/main/isolation/proxy/networkInterfa
 import type { MihomoCore } from '../../src/main/isolation/proxy/mihomoCore'
 import type { WebContentsViewLike } from '../../src/main/isolation/views/runtimeProvider'
 import { resolveSlotForRuntime } from '../../src/main/isolation/proxy/slotResolver'
-import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
+import { ElectronIsolatedRuntime } from '../../src/main/isolation/views/accountRuntime'
 import { AppStore } from '../../src/main/store/appStore'
 
 const nic = vi.hoisted(() => ({ detected: 'eth0' as string | undefined }))

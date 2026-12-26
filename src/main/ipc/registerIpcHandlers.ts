@@ -57,7 +57,7 @@ import {
 import { parseSubscriptionContent } from '../isolation/subscription/subscriptionParser'
 import type { SubscriptionService } from '../isolation/subscription/subscriptionService'
 import { detectSystemProxy, resolveConfiguredRelayProxy } from '../isolation/proxy/systemProxy'
-import type { ElectronIsolatedRuntime } from '../isolation/viewManager'
+import type { ElectronIsolatedRuntime } from '../isolation/views/accountRuntime'
 import type { MuseIsleMcpServer } from '../mcp/mcpServer'
 import type { DiarySummarizer } from '../memory/diarySummarizer'
 import type { MemoryStore } from '../memory/memoryStore'

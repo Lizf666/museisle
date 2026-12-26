@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IsolationAlertEvent } from '@shared/ipc'
 import { BLOCKING_PROXY_RULE } from '@shared/proxyUrl'
+import { getSiteProviderSpec } from '@shared/siteProviders'
 import {
   applyFingerprintViaCdp,
   buildFingerprintInitScript,
@@ -36,11 +37,12 @@ import type {
 } from '../../src/main/isolation/views/runtimeProvider'
 import {
   ElectronIsolatedRuntime,
-  MUSE_ENTRY_URL,
   getAccountPartition,
   type CreateViewParams
-} from '../../src/main/isolation/viewManager'
+} from '../../src/main/isolation/views/accountRuntime'
 import { AppStore } from '../../src/main/store/appStore'
+
+const MUSE_ENTRY_URL = getSiteProviderSpec('muse').entryUrl
 
 // -----------------------------------------------------------------------------
 // Mock Electron harness (session, WebContentsView, BrowserWindow, CDP debugger)

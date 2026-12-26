@@ -13,7 +13,7 @@ import {
 import {
   ElectronIsolatedRuntime,
   type ElectronRuntimeDependencies
-} from '../../src/main/isolation/viewManager'
+} from '../../src/main/isolation/views/accountRuntime'
 import { AppStore, createDeterministicFingerprint } from '../../src/main/store/appStore'
 import { SecretStore } from '../../src/main/store/secretStore'
 import type { AccountProvider, MicrophoneAccess, MuseAccount } from '../../src/shared/types'

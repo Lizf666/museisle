@@ -16,7 +16,7 @@ import type {
   WebContentsLike,
   WebContentsViewLike
 } from '../../src/main/isolation/views/runtimeProvider'
-import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
+import { ElectronIsolatedRuntime } from '../../src/main/isolation/views/accountRuntime'
 import { MemoryStore } from '../../src/main/memory/memoryStore'
 import {
   AccountNotFoundError,

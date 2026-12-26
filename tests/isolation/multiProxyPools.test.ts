@@ -9,7 +9,7 @@ import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridg
 import type { MihomoCore } from '../../src/main/isolation/proxy/mihomoCore'
 import type { WebContentsViewLike } from '../../src/main/isolation/views/runtimeProvider'
 import { SubscriptionService } from '../../src/main/isolation/subscription/subscriptionService'
-import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
+import { ElectronIsolatedRuntime } from '../../src/main/isolation/views/accountRuntime'
 import { AppStore } from '../../src/main/store/appStore'
 import { SecretStore } from '../../src/main/store/secretStore'
 

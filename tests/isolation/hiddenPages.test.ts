@@ -7,7 +7,7 @@ import type {
   BrowserWindowLike,
   WebContentsViewLike
 } from '../../src/main/isolation/views/runtimeProvider'
-import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
+import { ElectronIsolatedRuntime } from '../../src/main/isolation/views/accountRuntime'
 import { AppStore } from '../../src/main/store/appStore'
 
 const BOUNDS = { x: 0, y: 0, width: 800, height: 600 }
