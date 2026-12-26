@@ -18,13 +18,13 @@ import type {
   SyncProxyPoolResult
 } from '@shared/types'
 import type { AppStore } from '../../store/appStore'
-import { resolveOutboundBypassInterface } from '../networkInterface'
-import { NODE_CONNECT_TIMEOUT_MS, probeProxyUrl, runWithConcurrency } from '../proxyHealthCheck'
+import { resolveOutboundBypassInterface } from '../proxy/networkInterface'
+import { NODE_CONNECT_TIMEOUT_MS, probeProxyUrl, runWithConcurrency } from '../proxy/proxyHealthCheck'
 import {
   buildMihomoNodeFromStandardUrl,
   loadSlotCoreNode,
   resolveStandardSlotProxyUrl
-} from '../slotResolver'
+} from '../proxy/slotResolver'
 import {
   persistAddedSlotSecrets,
   resolveSafeRelayProxy,

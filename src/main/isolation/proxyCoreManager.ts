@@ -38,9 +38,9 @@ import { gunzipSync, inflateRawSync } from 'node:zlib'
 import { dump as yamlDump } from 'js-yaml'
 import { normalizeProxyUrl, parseProxyLine, unbracketProxyHost } from '@shared/proxyUrl'
 import type { ProxyCoreStatus } from '@shared/types'
-import { trackCoreDialErrors } from './coreDialErrors'
-import { detectPhysicalNetworkInterface } from './networkInterface'
-import { evictProxyDispatcher, proxyFetch } from './proxyTransport'
+import { trackCoreDialErrors } from './proxy/coreDialErrors'
+import { detectPhysicalNetworkInterface } from './proxy/networkInterface'
+import { evictProxyDispatcher, proxyFetch } from './proxy/proxyTransport'
 import { INTERNAL_DIALER_CHAIN_KEY, SUPPORTED_CORE_PROTOCOLS } from './subscription/subscriptionParser'
 
 const execFileAsync = promisify(execFile)

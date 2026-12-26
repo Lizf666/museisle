@@ -11,7 +11,7 @@ import {
   buildFingerprintInitScript,
   type CdpDebuggerLike
 } from '../../src/main/isolation/fingerprintProfile'
-import { LocalProxyBridgeManager } from '../../src/main/isolation/localProxyBridge'
+import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
 import {
   evaluatePopupOpenRequest,
   installSessionHeaderGuard
@@ -22,12 +22,12 @@ import {
   parseCloudflareTrace,
   suggestGeoProfileForCountry,
   verifyAccountEgress
-} from '../../src/main/isolation/proxyHealthCheck'
+} from '../../src/main/isolation/proxy/proxyHealthCheck'
 import {
   detectSystemProxy,
   parsePacProxyString,
   resolveConfiguredRelayProxy
-} from '../../src/main/isolation/systemProxy'
+} from '../../src/main/isolation/proxy/systemProxy'
 import type {
   BrowserWindowLike,
   SessionLike,
@@ -540,7 +540,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
       isolation: { ...store.getSettings().isolation, maxAccountsPerProxy: 1 }
     })
 
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:45556')
     vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
 
@@ -623,7 +623,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
       closeAll: async () => undefined
     } as unknown as import('../../src/main/isolation/proxyCoreManager').ProxyCoreManager
 
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:45557')
     vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
 
@@ -687,7 +687,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
   it('attaches museTeamPreload ONLY to team accounts, NEVER to standalone, and recreates view on visibility switch', async () => {
     const store = makeStore()
     const harness = createMockHarness()
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:45555')
     vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
 
@@ -766,7 +766,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
     const store = makeStore()
     await store.updateSettings({ isolation: { warmPoolSize: 2 } as never })
     const harness = createMockHarness()
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:45556')
     vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
 
@@ -819,7 +819,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
   it('initializes unlaunched strict-proxy accounts in standby, bootstraps about:blank before CDP, ignores subframe load errors, and clears blocked state after checkAccountCollision', async () => {
     const store = makeStore()
     const harness = createMockHarness()
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:45558')
     vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
 
@@ -938,7 +938,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
   it('reuses already-warm healthy views on repeated activateAccount without re-probing proxy, closing connections, or looping onAccountUpdated', async () => {
     const store = makeStore()
     const harness = createMockHarness()
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:45559')
     vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
 
@@ -1031,7 +1031,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
     expect(res.error).toContain('CDP command timed out')
   })
 
-  it('LocalProxyBridgeManager forwards HTTP requests and triggers Fail-Closed callback on unexpected close', async () => {
+  it('LocalProxyBridge forwards HTTP requests and triggers Fail-Closed callback on unexpected close', async () => {
     // Tiny mock upstream HTTP proxy server on loopback
     let upstreamServer: Server | undefined
     const upstreamPort = await new Promise<number>((resolve) => {
@@ -1045,7 +1045,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
       })
     })
 
-    const manager = new LocalProxyBridgeManager()
+    const manager = new LocalProxyBridge()
     const bridgeErrors: Array<{ accountId: string; err: Error }> = []
     try {
       const localUrl = await manager.start('acc-bridge-1', `http://127.0.0.1:${upstreamPort}`, {
@@ -1174,7 +1174,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
 
     // Runtime cascading quarantine: quarantining acc1 immediately Fail-Closes acc2 & acc3
     const harness = createMockHarness()
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:49011')
     vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
     const alerts: IsolationAlertEvent[] = []
@@ -1233,7 +1233,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
     })
 
     const harness = createMockHarness()
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     let seenRelayInBridge: string | undefined
     vi.spyOn(bridgeManager, 'start').mockImplementation(async (_accountId, _upstreamUrl, opts) => {
       seenRelayInBridge = opts?.relayProxyUrl
@@ -1283,7 +1283,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
     await runtime.dispose()
   })
 
-  it('LocalProxyBridgeManager chains CONNECT tunnels through an upstream Mainland relay proxy', async () => {
+  it('LocalProxyBridge chains CONNECT tunnels through an upstream Mainland relay proxy', async () => {
     // 1. Mock target TCP echo server
     let targetServer: net.Server | undefined
     const targetPort = await new Promise<number>((resolve) => {
@@ -1343,7 +1343,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
       })
     })
 
-    const manager = new LocalProxyBridgeManager()
+    const manager = new LocalProxyBridge()
     try {
       const localUrl = await manager.start('acc-chain-1', `http://overseas.mock:${overseasPort}`, {
         relayProxyUrl: `http://127.0.0.1:${relayPort}`

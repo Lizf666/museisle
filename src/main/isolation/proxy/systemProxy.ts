@@ -4,6 +4,10 @@
  * Uses Electron's `session.defaultSession.resolveProxy(...)` when running inside
  * Electron (detects Windows WinINet / macOS System Configuration / Clash / v2rayN
  * system proxy settings), with fallback to standard proxy environment variables.
+ *
+ * Responsibility: detect system proxy and validate Mainland relay proxy config
+ * Features: system proxy detection, Mainland relay proxy chaining
+ * Depends on: electron, proxyUrl
  */
 
 import * as electron from 'electron'
@@ -71,27 +75,28 @@ export interface DetectSystemProxyOptions {
   resolveElectronProxy?: (url: string) => Promise<string>
 }
 
+async function resolveRawElectronProxy(
+  targetUrl: string,
+  customResolver?: (url: string) => Promise<string>
+): Promise<string | undefined> {
+  try {
+    if (customResolver) return await customResolver(targetUrl)
+    const appReady = typeof electron?.app?.isReady === 'function' && electron.app.isReady()
+    const defaultSession = electron?.session?.defaultSession
+    if (appReady && defaultSession && typeof defaultSession.resolveProxy === 'function') {
+      return await defaultSession.resolveProxy(targetUrl)
+    }
+  } catch {
+    // Ignore Electron proxy resolution errors outside running desktop app.
+  }
+  return undefined
+}
+
 export async function detectSystemProxy(
   opts?: DetectSystemProxyOptions
 ): Promise<SystemProxyDetectionResult> {
   const targetUrl = opts?.targetUrl ?? PROBE_ORIGIN
-
-  let rawElectron: string | undefined
-  try {
-    if (opts?.resolveElectronProxy) {
-      rawElectron = await opts.resolveElectronProxy(targetUrl)
-    } else if (
-      electron?.app &&
-      typeof electron.app.isReady === 'function' &&
-      electron.app.isReady() &&
-      electron.session?.defaultSession &&
-      typeof electron.session.defaultSession.resolveProxy === 'function'
-    ) {
-      rawElectron = await electron.session.defaultSession.resolveProxy(targetUrl)
-    }
-  } catch {
-    rawElectron = undefined
-  }
+  const rawElectron = await resolveRawElectronProxy(targetUrl, opts?.resolveElectronProxy)
 
   const electronProxy = parsePacProxyString(rawElectron)
   if (electronProxy) {

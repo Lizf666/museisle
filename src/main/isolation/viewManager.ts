@@ -50,8 +50,8 @@ import { canInjectMuseBridge, isTeamAccount } from '../security/visibilityGuard'
 import type { AppStore } from '../store/appStore'
 import type { SecretStore } from '../store/secretStore'
 import { applyFingerprintViaCdp, detachFingerprintDebugger } from './fingerprintProfile'
-import { LocalProxyBridgeManager } from './localProxyBridge'
-import { detectHostTunInterface, listPhysicalNetworkInterfaces } from './networkInterface'
+import { LocalProxyBridge } from './proxy/localProxyBridge'
+import { detectHostTunInterface, listPhysicalNetworkInterfaces } from './proxy/networkInterface'
 import {
   attachOAuthPopupGuard,
   installSessionHeaderGuard,
@@ -64,9 +64,9 @@ import {
   verifyAccountEgress,
   type AccountEgressVerification,
   type VerifyAccountEgressParams
-} from './proxyHealthCheck'
-import { resolveSlotForRuntime, type ResolvedSlotTransport } from './slotResolver'
-import { resolveConfiguredRelayProxy } from './systemProxy'
+} from './proxy/proxyHealthCheck'
+import { resolveSlotForRuntime, type ResolvedSlotTransport } from './proxy/slotResolver'
+import { resolveConfiguredRelayProxy } from './proxy/systemProxy'
 import type {
   AccountRuntimeProvider,
   BrowserWindowLike,
@@ -100,7 +100,7 @@ export interface ElectronIsolatedRuntimeOptions {
   coreManager?: ProxyCoreManager
   /** Absolute path to compiled `museTeamPreload.js` (attached ONLY when `canInjectMuseBridge` is true). */
   teamPreloadPath?: string
-  bridgeManager?: LocalProxyBridgeManager
+  bridgeManager?: LocalProxyBridge
   /** Optional override for proxy URL resolution (useful in tests). */
   resolveProxyUrl?: (
     account: MuseAccount,
@@ -317,7 +317,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
   private readonly secretStore?: SecretStore
   private readonly coreManager?: ProxyCoreManager
   private readonly teamPreloadPath: string
-  private readonly bridgeManager: LocalProxyBridgeManager
+  private readonly bridgeManager: LocalProxyBridge
   private readonly deps: ElectronRuntimeDependencies
   private readonly verifyEgressFn: (
     params: VerifyAccountEgressParams
@@ -372,7 +372,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     this.coreManager = options.coreManager
     this.teamPreloadPath =
       options.teamPreloadPath ?? join(__dirname, '../preload/museTeamPreload.js')
-    this.bridgeManager = options.bridgeManager ?? new LocalProxyBridgeManager()
+    this.bridgeManager = options.bridgeManager ?? new LocalProxyBridge()
     this.deps = options.electronDeps ?? defaultElectronDeps()
     this.verifyEgressFn = options.verifyEgress ?? verifyAccountEgress
     this.hostNetwork = options.hostNetwork ?? defaultHostNetworkProbe

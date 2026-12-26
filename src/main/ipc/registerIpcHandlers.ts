@@ -42,21 +42,21 @@ import type {
   ViewBounds
 } from '@shared/types'
 import type { AccountAvatarService } from '../isolation/accountAvatarService'
-import { resolveOutboundBypassInterface } from '../isolation/networkInterface'
+import { resolveOutboundBypassInterface } from '../isolation/proxy/networkInterface'
 import type { ProxyCoreManager } from '../isolation/proxyCoreManager'
 import {
   NODE_CONNECT_TIMEOUT_MS,
   probeProxyUrl,
   runWithConcurrency
-} from '../isolation/proxyHealthCheck'
+} from '../isolation/proxy/proxyHealthCheck'
 import {
   buildMihomoNodeFromStandardUrl,
   loadSlotCoreNode,
   resolveStandardSlotProxyUrl
-} from '../isolation/slotResolver'
+} from '../isolation/proxy/slotResolver'
 import { parseSubscriptionContent } from '../isolation/subscription/subscriptionParser'
 import type { SubscriptionService } from '../isolation/subscription/subscriptionService'
-import { detectSystemProxy, resolveConfiguredRelayProxy } from '../isolation/systemProxy'
+import { detectSystemProxy, resolveConfiguredRelayProxy } from '../isolation/proxy/systemProxy'
 import type { ElectronIsolatedRuntime } from '../isolation/viewManager'
 import type { MuseIsleMcpServer } from '../mcp/mcpServer'
 import type { DiarySummarizer } from '../memory/diarySummarizer'

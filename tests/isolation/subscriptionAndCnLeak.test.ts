@@ -13,7 +13,7 @@ import {
   parseMacOsNetstatDefaultInterfaces,
   parseWindowsDefaultRouteLocalIps,
   resolveOutboundBypassInterface
-} from '../../src/main/isolation/networkInterface'
+} from '../../src/main/isolation/proxy/networkInterface'
 import {
   buildMihomoConfigYaml,
   DEFAULT_MIHOMO_VERSION,
@@ -31,11 +31,11 @@ import {
   probeInstagramCnLeak,
   probeProxyUrl,
   verifyAccountEgress
-} from '../../src/main/isolation/proxyHealthCheck'
+} from '../../src/main/isolation/proxy/proxyHealthCheck'
 import {
   directFetchWithDoH,
   resolveIpv4ViaDirectDoH
-} from '../../src/main/isolation/proxyTransport'
+} from '../../src/main/isolation/proxy/proxyTransport'
 import {
   computeCoreNodeFingerprint,
   INTERNAL_DIALER_CHAIN_KEY,

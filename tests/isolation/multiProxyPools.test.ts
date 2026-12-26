@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IsolationAlertEvent } from '../../src/shared/ipc'
 import { DEFAULT_PROXY_POOL_ID, normalizeSlotPoolId } from '../../src/shared/proxyPool'
 import { BLOCKING_PROXY_RULE } from '../../src/shared/proxyUrl'
-import { LocalProxyBridgeManager } from '../../src/main/isolation/localProxyBridge'
+import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
 import type { ProxyCoreManager } from '../../src/main/isolation/proxyCoreManager'
 import type { WebContentsViewLike } from '../../src/main/isolation/runtimeProvider'
 import { SubscriptionService } from '../../src/main/isolation/subscription/subscriptionService'
@@ -396,7 +396,7 @@ describe('ElectronIsolatedRuntime pool binding & optional non-CN auto-failover',
     })
 
     const mockElectron = createMockElectronDeps()
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:51234')
     vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
 
@@ -614,7 +614,7 @@ describe('ElectronIsolatedRuntime pool binding & optional non-CN auto-failover',
     } as unknown as ProxyCoreManager
 
     const mockElectron = createMockElectronDeps()
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:52001')
     vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
 
@@ -688,7 +688,7 @@ describe('ElectronIsolatedRuntime pool binding & optional non-CN auto-failover',
     const cleanSlot = added[1]!
 
     const mockElectron = createMockElectronDeps()
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:52099')
     vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
 

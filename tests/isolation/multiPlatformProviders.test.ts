@@ -9,7 +9,7 @@ import {
 } from '@shared/siteProviders'
 import type { MuseAccount } from '@shared/types'
 import { AccountAvatarService } from '../../src/main/isolation/accountAvatarService'
-import { LocalProxyBridgeManager } from '../../src/main/isolation/localProxyBridge'
+import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
 import { evaluatePopupOpenRequest, isConfinedPopupUrl } from '../../src/main/isolation/oauthGuard'
 import type {
   BrowserWindowLike,
@@ -262,7 +262,7 @@ describe('AccountAvatarService & ElectronIsolatedRuntime multi-platform isolatio
       strictProxyOnly: true
     })
 
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:51000')
     vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
 
@@ -415,7 +415,7 @@ describe('CN-leak interception scoped strictly to Muse (Hark & Hey Momo exempt)'
     store: AppStore,
     verifyEgress: ConstructorParameters<typeof ElectronIsolatedRuntime>[0]['verifyEgress']
   ) {
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockImplementation(async (accountId) => {
       const slotId = store.getAccount(accountId)?.proxySlotId ?? 'none'
       return `http://127.0.0.1:52000/${slotId}`

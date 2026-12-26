@@ -19,7 +19,7 @@ import type {
   OrchestratorTestResult,
   OrchestratorToolCallMode
 } from '@shared/types'
-import { detectSystemProxy } from '../isolation/systemProxy'
+import { detectSystemProxy } from '../isolation/proxy/systemProxy'
 
 export const DEFAULT_ORCHESTRATOR_USER_AGENT = 'MuseIsle-Orchestrator/0.1'
 

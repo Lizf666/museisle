@@ -7,6 +7,10 @@
  *   and completely bypassing `utun*` TUN routes (`0/1`, `128.0/1`).
  * - Windows uses `IP_UNICAST_IF`, bypassing `wintun` / `Meta` / `Clash` virtual adapters.
  * - Linux binds directly to the physical NIC, bypassing `tun*` / `utun*` / `Meta`.
+ *
+ * Responsibility: detect physical NICs and host TUN adapters to bind outbound tunnels safely
+ * Features: host TUN bypass, NIC change recovery
+ * Depends on: node:child_process, node:net, node:os
  */
 
 import { execFile } from 'node:child_process'
@@ -34,6 +38,12 @@ const VIRTUAL_OR_TUN_NAME_RE =
 const VIRTUAL_OR_TUN_SUBSTRING_RE =
   /(?:wintun|utun|tun\b|tap\b|clash|mihomo|meta\b|sing[-_ ]?box|surge|tailscale|wireguard|zerotier|vethernet|hyper-v|vmware|virtualbox|vbox|wsl|loopback|pseudo|teredo|isatap|bluetooth|vpn|npcap|docker|bridge)/i
 
+const PROXY_TUN_NAME_RE =
+  /(?:meta\b|mihomo|clash|sing[-_ ]?box|surge|shadowrocket|neko(?:box|ray)|v2ray|xray)/i
+
+const ROUTE_CMD_TIMEOUT_MS = 1_500
+const CACHE_TTL_MS = 5_000
+
 /**
  * Returns true if the interface name looks like a loopback, TUN/TAP, VPN, container, or virtual adapter.
  */
@@ -59,9 +69,6 @@ export function isNonRoutableOrFakeIpv4(ip: string): boolean {
   if (a === 198 && (b === 18 || b === 19)) return true
   return false
 }
-
-const PROXY_TUN_NAME_RE =
-  /(?:meta\b|mihomo|clash|sing[-_ ]?box|surge|shadowrocket|neko(?:box|ray)|v2ray|xray)/i
 
 /**
  * Detect a proxy-client TUN adapter that currently captures host traffic (Clash/Mihomo/Surge/Sing-box).
@@ -187,10 +194,83 @@ function rankFallbackPhysicalInterface(name: string, platform: NodeJS.Platform):
 }
 
 let cachedDetection: { result?: PhysicalNetworkInterface; at: number } | undefined
-const CACHE_TTL_MS = 5_000
 
 export function clearPhysicalInterfaceCache(): void {
   cachedDetection = undefined
+}
+
+function findFirstMapped<T>(keys: readonly string[], map: Map<string, T>): T | undefined {
+  for (const key of keys) {
+    const hit = map.get(key)
+    if (hit) return hit
+  }
+  return undefined
+}
+
+async function detectViaRoutingTable(params: {
+  platform: NodeJS.Platform
+  physical: readonly PhysicalNetworkInterface[]
+  runCmd: (cmd: string, args: readonly string[]) => Promise<string>
+}): Promise<PhysicalNetworkInterface | undefined> {
+  const { platform, physical, runCmd } = params
+  const byName = new Map(physical.map((p) => [p.name, p]))
+  const byAddr = new Map(physical.map((p) => [p.address, p]))
+
+  try {
+    if (platform === 'darwin') {
+      const out = await runCmd('netstat', ['-rn', '-f', 'inet'])
+      return findFirstMapped(parseMacOsNetstatDefaultInterfaces(out), byName)
+    }
+    if (platform === 'linux') {
+      const out = await runCmd('ip', ['-4', 'route', 'show', 'default'])
+      return findFirstMapped(parseLinuxDefaultRouteInterfaces(out), byName)
+    }
+    if (platform === 'win32') {
+      const out = await runCmd('route', ['print', '-4'])
+      return findFirstMapped(parseWindowsDefaultRouteLocalIps(out), byAddr)
+    }
+  } catch {
+    // Routing table inspection is best-effort; fall back to ranked live physical interfaces.
+  }
+  return undefined
+}
+
+function getFreshCachedDetection(
+  physical: readonly PhysicalNetworkInterface[],
+  now: number
+): { hit: boolean; result?: PhysicalNetworkInterface } {
+  if (!cachedDetection || now - cachedDetection.at >= CACHE_TTL_MS) {
+    return { hit: false }
+  }
+  // Never serve a cached NIC that has since gone down (or a cached miss once a NIC came up).
+  const cachedName = cachedDetection.result?.name
+  const stillValid = cachedName
+    ? physical.some((p) => p.name === cachedName)
+    : physical.length === 0
+  return stillValid ? { hit: true, result: cachedDetection.result } : { hit: false }
+}
+
+async function selectPrimaryPhysicalInterface(params: {
+  platform: NodeJS.Platform
+  physical: readonly PhysicalNetworkInterface[]
+  runCmd: (cmd: string, args: readonly string[]) => Promise<string>
+}): Promise<PhysicalNetworkInterface | undefined> {
+  if (params.physical.length === 0) return undefined
+  const viaRoute = await detectViaRoutingTable(params)
+  if (viaRoute) return viaRoute
+  const sorted = [...params.physical].sort(
+    (a, b) =>
+      rankFallbackPhysicalInterface(a.name, params.platform) -
+      rankFallbackPhysicalInterface(b.name, params.platform)
+  )
+  return sorted[0]
+}
+
+function defaultExecRouteCmd(cmd: string, args: readonly string[]): Promise<string> {
+  return execFileAsync(cmd, [...args], {
+    timeout: ROUTE_CMD_TIMEOUT_MS,
+    windowsHide: true
+  }).then(({ stdout }) => stdout)
 }
 
 /**
@@ -199,83 +279,20 @@ export function clearPhysicalInterfaceCache(): void {
  * so Mihomo can bind directly to it via `interface-name` and bypass host TUN hijacking.
  */
 export async function detectPhysicalNetworkInterface(
-  opts?: DetectPhysicalInterfaceOptions
+  opts: DetectPhysicalInterfaceOptions = {}
 ): Promise<PhysicalNetworkInterface | undefined> {
-  const isDefaultCall = !opts?.platform && !opts?.interfaces && !opts?.execRouteCmd
-  const now = Date.now()
-  const physical = listPhysicalNetworkInterfaces(opts?.interfaces)
-  if (
-    isDefaultCall &&
-    !opts?.forceRefresh &&
-    cachedDetection &&
-    now - cachedDetection.at < CACHE_TTL_MS
-  ) {
-    // Never serve a cached NIC that has since gone down (or a cached miss once a NIC came up).
-    const cachedName = cachedDetection.result?.name
-    if (cachedName ? physical.some((p) => p.name === cachedName) : physical.length === 0) {
-      return cachedDetection.result
-    }
+  const isDefaultCall = !opts.platform && !opts.interfaces && !opts.execRouteCmd
+  const physical = listPhysicalNetworkInterfaces(opts.interfaces)
+  if (isDefaultCall && !opts.forceRefresh) {
+    const cached = getFreshCachedDetection(physical, Date.now())
+    if (cached.hit) return cached.result
   }
 
-  const platform = opts?.platform ?? process.platform
-  const byName = new Map(physical.map((p) => [p.name, p]))
-  const byAddr = new Map(physical.map((p) => [p.address, p]))
-
-  const runCmd =
-    opts?.execRouteCmd ??
-    (async (cmd: string, args: readonly string[]) => {
-      const { stdout } = await execFileAsync(cmd, [...args], {
-        timeout: 1_500,
-        windowsHide: true
-      })
-      return stdout
-    })
-
-  let chosen: PhysicalNetworkInterface | undefined
-
-  if (physical.length > 0) {
-    try {
-      if (platform === 'darwin') {
-        const out = await runCmd('netstat', ['-rn', '-f', 'inet'])
-        for (const nic of parseMacOsNetstatDefaultInterfaces(out)) {
-          const hit = byName.get(nic)
-          if (hit) {
-            chosen = hit
-            break
-          }
-        }
-      } else if (platform === 'linux') {
-        const out = await runCmd('ip', ['-4', 'route', 'show', 'default'])
-        for (const nic of parseLinuxDefaultRouteInterfaces(out)) {
-          const hit = byName.get(nic)
-          if (hit) {
-            chosen = hit
-            break
-          }
-        }
-      } else if (platform === 'win32') {
-        const out = await runCmd('route', ['print', '-4'])
-        for (const localIp of parseWindowsDefaultRouteLocalIps(out)) {
-          const hit = byAddr.get(localIp)
-          if (hit) {
-            chosen = hit
-            break
-          }
-        }
-      }
-    } catch {
-      // Routing table inspection is best-effort; fall back to ranked live physical interfaces.
-    }
-
-    if (!chosen) {
-      const sorted = [...physical].sort(
-        (a, b) =>
-          rankFallbackPhysicalInterface(a.name, platform) -
-          rankFallbackPhysicalInterface(b.name, platform)
-      )
-      chosen = sorted[0]
-    }
-  }
+  const chosen = await selectPrimaryPhysicalInterface({
+    platform: opts.platform ?? process.platform,
+    physical,
+    runCmd: opts.execRouteCmd ?? defaultExecRouteCmd
+  })
 
   if (isDefaultCall) {
     cachedDetection = { result: chosen, at: Date.now() }

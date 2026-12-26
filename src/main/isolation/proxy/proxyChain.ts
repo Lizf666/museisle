@@ -3,6 +3,10 @@
  *
  * Supports HTTP CONNECT, HTTPS CONNECT, SOCKS5, and SOCKS5H (always sending
  * target hostnames via ATYP=0x03 so DNS resolution occurs on the exit proxy).
+ *
+ * Responsibility: negotiate raw TCP/TLS proxy hops over HTTP CONNECT or SOCKS5
+ * Features: per-account proxy chaining, Mainland relay proxy
+ * Depends on: node:net, node:tls, proxyUrl
  */
 
 import * as net from 'node:net'
@@ -218,6 +222,75 @@ function encodeIpv6(ip: string): Buffer {
   return buf
 }
 
+function buildSocks5ConnectPacket(target: ConnectTarget): Buffer {
+  let addrBuf: Buffer
+  let atyp: number
+  const ipVersion = net.isIP(target.host)
+  if (ipVersion === 4) {
+    atyp = 0x01
+    addrBuf = encodeIpv4(target.host)
+  } else if (ipVersion === 6) {
+    atyp = 0x04
+    addrBuf = encodeIpv6(target.host)
+  } else {
+    atyp = 0x03
+    const hostBytes = Buffer.from(target.host, 'utf8')
+    if (hostBytes.length > 255) {
+      throw new Error('SOCKS5 target hostname exceeds 255 bytes')
+    }
+    addrBuf = Buffer.concat([Buffer.from([hostBytes.length]), hostBytes])
+  }
+  const portBuf = Buffer.alloc(2)
+  portBuf.writeUInt16BE(target.port, 0)
+  return Buffer.concat([Buffer.from([0x05, 0x01, 0x00, atyp]), addrBuf, portBuf])
+}
+
+function buildSocks5UserPassPacket(cfg: UpstreamProxySpec): Buffer {
+  const userBytes = Buffer.from(cfg.username ?? '', 'utf8')
+  const passBytes = Buffer.from(cfg.password ?? '', 'utf8')
+  if (userBytes.length > 255 || passBytes.length > 255) {
+    throw new Error('SOCKS5 credentials exceed 255 bytes')
+  }
+  return Buffer.concat([
+    Buffer.from([0x01, userBytes.length]),
+    userBytes,
+    Buffer.from([passBytes.length]),
+    passBytes
+  ])
+}
+
+function parseSocks5ConnectReply(
+  buffer: Buffer,
+  label: string
+): { ready: boolean; remaining?: Buffer; error?: Error } {
+  if (buffer.length < 4) return { ready: false }
+  const ver = buffer[0]
+  const rep = buffer[1]
+  const atyp = buffer[3]
+  if (ver !== 0x05) {
+    return { ready: true, error: new Error(`Invalid SOCKS5 connect response version: ${ver}`) }
+  }
+  if (rep !== 0x00) {
+    return {
+      ready: true,
+      error: new Error(`${label} CONNECT failed with reply code 0x${rep?.toString(16)}`)
+    }
+  }
+  let needed = 0
+  if (atyp === 0x01) {
+    needed = 4 + 4 + 2
+  } else if (atyp === 0x04) {
+    needed = 4 + 16 + 2
+  } else if (atyp === 0x03) {
+    if (buffer.length < 5) return { ready: false }
+    needed = 4 + 1 + buffer[4]! + 2
+  } else {
+    return { ready: true, error: new Error(`Unknown SOCKS5 ATYP: ${atyp}`) }
+  }
+  if (buffer.length < needed) return { ready: false }
+  return { ready: true, remaining: buffer.subarray(needed) }
+}
+
 /**
  * Pure RFC 1928 + RFC 1929 SOCKS5 CONNECT handshake.
  * Sends domain names via ATYP=0x03 so DNS resolution ALWAYS happens remotely on the SOCKS5 proxy.
@@ -245,109 +318,68 @@ export function negotiateSocks5Connect(
 
     const sendConnectRequest = (): void => {
       stage = 'connect'
-      let addrBuf: Buffer
-      let atyp: number
-      const ipVersion = net.isIP(target.host)
-      if (ipVersion === 4) {
-        atyp = 0x01
-        addrBuf = encodeIpv4(target.host)
-      } else if (ipVersion === 6) {
-        atyp = 0x04
-        addrBuf = encodeIpv6(target.host)
-      } else {
-        atyp = 0x03
-        const hostBytes = Buffer.from(target.host, 'utf8')
-        if (hostBytes.length > 255) {
-          fail(new Error('SOCKS5 target hostname exceeds 255 bytes'))
-          return
-        }
-        addrBuf = Buffer.concat([Buffer.from([hostBytes.length]), hostBytes])
+      try {
+        socket.write(buildSocks5ConnectPacket(target))
+      } catch (err) {
+        fail(err instanceof Error ? err : new Error(String(err)))
       }
-      const portBuf = Buffer.alloc(2)
-      portBuf.writeUInt16BE(target.port, 0)
-      socket.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, atyp]), addrBuf, portBuf]))
+    }
+
+    const handleGreeting = (): void => {
+      if (buffer.length < 2) return
+      const ver = buffer[0]
+      const method = buffer[1]
+      buffer = buffer.subarray(2)
+      if (ver !== 0x05) {
+        fail(new Error(`Invalid SOCKS5 greeting version: ${ver}`))
+        return
+      }
+      if (method === 0x00) {
+        sendConnectRequest()
+        return
+      }
+      if (method === 0x02) {
+        try {
+          stage = 'auth'
+          socket.write(buildSocks5UserPassPacket(cfg))
+        } catch (err) {
+          fail(err instanceof Error ? err : new Error(String(err)))
+        }
+        return
+      }
+      fail(new Error(`${label} rejected authentication methods (0x${method?.toString(16)})`))
+    }
+
+    const handleAuth = (): void => {
+      if (buffer.length < 2) return
+      const authStatus = buffer[1]
+      buffer = buffer.subarray(2)
+      if (authStatus !== 0x00) {
+        fail(new Error(`${label} authentication rejected (invalid username or password)`))
+        return
+      }
+      sendConnectRequest()
     }
 
     const onData = (chunk: Buffer): void => {
       buffer = Buffer.concat([buffer, chunk])
-
       if (stage === 'greeting') {
-        if (buffer.length < 2) return
-        const ver = buffer[0]
-        const method = buffer[1]
-        buffer = buffer.subarray(2)
-        if (ver !== 0x05) {
-          fail(new Error(`Invalid SOCKS5 greeting version: ${ver}`))
-          return
-        }
-        if (method === 0x00) {
-          sendConnectRequest()
-          return
-        }
-        if (method === 0x02) {
-          const userBytes = Buffer.from(cfg.username ?? '', 'utf8')
-          const passBytes = Buffer.from(cfg.password ?? '', 'utf8')
-          if (userBytes.length > 255 || passBytes.length > 255) {
-            fail(new Error('SOCKS5 credentials exceed 255 bytes'))
-            return
-          }
-          stage = 'auth'
-          socket.write(
-            Buffer.concat([
-              Buffer.from([0x01, userBytes.length]),
-              userBytes,
-              Buffer.from([passBytes.length]),
-              passBytes
-            ])
-          )
-          return
-        }
-        fail(new Error(`${label} rejected authentication methods (0x${method?.toString(16)})`))
+        handleGreeting()
         return
       }
-
       if (stage === 'auth') {
-        if (buffer.length < 2) return
-        const authStatus = buffer[1]
-        buffer = buffer.subarray(2)
-        if (authStatus !== 0x00) {
-          fail(new Error(`${label} authentication rejected (invalid username or password)`))
-          return
-        }
-        sendConnectRequest()
+        handleAuth()
         return
       }
-
-      if (stage === 'connect') {
-        if (buffer.length < 4) return
-        const ver = buffer[0]
-        const rep = buffer[1]
-        const atyp = buffer[3]
-        if (ver !== 0x05) {
-          fail(new Error(`Invalid SOCKS5 connect response version: ${ver}`))
-          return
-        }
-        if (rep !== 0x00) {
-          fail(new Error(`${label} CONNECT failed with reply code 0x${rep?.toString(16)}`))
-          return
-        }
-        let needed = 0
-        if (atyp === 0x01) {
-          needed = 4 + 4 + 2
-        } else if (atyp === 0x04) {
-          needed = 4 + 16 + 2
-        } else if (atyp === 0x03) {
-          if (buffer.length < 5) return
-          needed = 4 + 1 + buffer[4]! + 2
-        } else {
-          fail(new Error(`Unknown SOCKS5 ATYP: ${atyp}`))
-          return
-        }
-        if (buffer.length < needed) return
-        socket.pause()
-        cleanup()
-        resolve(buffer.subarray(needed))
+      const reply = parseSocks5ConnectReply(buffer, label)
+      if (!reply.ready) return
+      if (reply.error) {
+        fail(reply.error)
+        return
       }
+      socket.pause()
+      cleanup()
+      resolve(reply.remaining!)
     }
 
     socket.on('data', onData)

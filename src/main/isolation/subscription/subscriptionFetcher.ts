@@ -9,8 +9,8 @@
 import * as net from 'node:net'
 import { normalizeProxyUrl } from '@shared/proxyUrl'
 import type { IsolationSettings } from '@shared/types'
-import { directFetch, directFetchWithDoH, proxyFetch } from '../proxyTransport'
-import { detectSystemProxy, resolveConfiguredRelayProxy } from '../systemProxy'
+import { directFetch, directFetchWithDoH, proxyFetch } from '../proxy/proxyTransport'
+import { detectSystemProxy, resolveConfiguredRelayProxy } from '../proxy/systemProxy'
 
 const FETCH_TIMEOUT_MS = 15_000
 const LOOPBACK_PROBE_TIMEOUT_MS = 180

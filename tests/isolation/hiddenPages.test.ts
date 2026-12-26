@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { LocalProxyBridgeManager } from '../../src/main/isolation/localProxyBridge'
+import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
 import type {
   BrowserWindowLike,
   WebContentsViewLike
@@ -28,7 +28,7 @@ async function createRuntime(accountCount = 1) {
     )
   }
 
-  const bridgeManager = new LocalProxyBridgeManager()
+  const bridgeManager = new LocalProxyBridge()
   vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:50000')
   vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
 

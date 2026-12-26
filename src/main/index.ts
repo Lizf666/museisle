@@ -6,7 +6,7 @@
  *    - `disable-quic` (prevents HTTP/3 UDP bypasses around local proxy bridges)
  *    - `host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1 , EXCLUDE ::1` (blocks local DNS leaks while allowing loopback dev/bridge hosts)
  * 2. Initialize persisted stores (`SecretStore`, `AppStore`, `MemoryStore`), isolated runtime
- *    (`LocalProxyBridgeManager`, `ElectronIsolatedRuntime`), team bridge (`MuseBridge`),
+ *    (`LocalProxyBridge`, `ElectronIsolatedRuntime`), team bridge (`MuseBridge`),
  *    staggered scheduler (`StaggeredTaskScheduler`), `OrchestratorEngine`, `DiarySummarizer`,
  *    `RoomEngine`, and loopback `MuseIsleMcpServer`.
  * 3. Wire push events (`IPC_CHANNELS.events.*`) and register all IPC handlers.
@@ -25,13 +25,13 @@ import {
   AVATAR_PROTOCOL_SCHEME,
   createAvatarProtocolHandler
 } from './isolation/accountAvatarService'
-import { LocalProxyBridgeManager } from './isolation/localProxyBridge'
+import { LocalProxyBridge } from './isolation/proxy/localProxyBridge'
 import { installSessionPermissionGuard, isSafeExternalHttpUrl } from './isolation/oauthGuard'
 import { ProxyCoreManager } from './isolation/proxyCoreManager'
-import { closeProxyDispatchers } from './isolation/proxyTransport'
+import { closeProxyDispatchers } from './isolation/proxy/proxyTransport'
 import type { BrowserWindowLike } from './isolation/runtimeProvider'
 import { SubscriptionService } from './isolation/subscription/subscriptionService'
-import { resolveConfiguredRelayProxy } from './isolation/systemProxy'
+import { resolveConfiguredRelayProxy } from './isolation/proxy/systemProxy'
 import { ElectronIsolatedRuntime } from './isolation/viewManager'
 import { MuseIsleMcpServer } from './mcp/mcpServer'
 import { DiarySummarizer } from './memory/diarySummarizer'
@@ -198,7 +198,7 @@ async function bootstrap(): Promise<void> {
     return wrote
   }
 
-  const bridgeManager = new LocalProxyBridgeManager()
+  const bridgeManager = new LocalProxyBridge()
   const coreManager = new ProxyCoreManager({
     userDataDir,
     resourceDirs: [

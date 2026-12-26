@@ -5,17 +5,17 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IsolationAlertEvent } from '../../src/shared/ipc'
 import type { IsolationSettings } from '../../src/shared/types'
-import { LocalProxyBridgeManager } from '../../src/main/isolation/localProxyBridge'
-import * as networkInterface from '../../src/main/isolation/networkInterface'
+import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
+import * as networkInterface from '../../src/main/isolation/proxy/networkInterface'
 import type { ProxyCoreManager } from '../../src/main/isolation/proxyCoreManager'
 import type { WebContentsViewLike } from '../../src/main/isolation/runtimeProvider'
-import { resolveSlotForRuntime } from '../../src/main/isolation/slotResolver'
+import { resolveSlotForRuntime } from '../../src/main/isolation/proxy/slotResolver'
 import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
 import { AppStore } from '../../src/main/store/appStore'
 
 const nic = vi.hoisted(() => ({ detected: 'eth0' as string | undefined }))
 
-vi.mock('../../src/main/isolation/networkInterface', async (importOriginal) => {
+vi.mock('../../src/main/isolation/proxy/networkInterface', async (importOriginal) => {
   const original = await importOriginal<typeof networkInterface>()
   return {
     ...original,
@@ -86,7 +86,7 @@ async function createRuntime(opts?: {
 
   const host = { nics: ['eth0', 'wlan0'], tun: undefined as string | undefined }
   const { core, tunnels } = createFakeCore(opts?.coreAvailable)
-  const bridgeManager = new LocalProxyBridgeManager()
+  const bridgeManager = new LocalProxyBridge()
   const upstreams = new Map<string, string>()
   vi.spyOn(bridgeManager, 'start').mockImplementation(async (accountId, url) => {
     upstreams.set(accountId, url)

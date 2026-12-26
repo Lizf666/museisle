@@ -5,15 +5,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IsolationAlertEvent } from '../../src/shared/ipc'
 import type { ProxySlot } from '../../src/shared/types'
 import { BLOCKING_PROXY_RULE } from '../../src/shared/proxyUrl'
-import { readCoreDialError, trackCoreDialErrors } from '../../src/main/isolation/coreDialErrors'
-import { LocalProxyBridgeManager } from '../../src/main/isolation/localProxyBridge'
+import { readCoreDialError, trackCoreDialErrors } from '../../src/main/isolation/proxy/coreDialErrors'
+import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
 import type { ProxyCoreManager } from '../../src/main/isolation/proxyCoreManager'
 import {
   checkProxyReachable,
   NODE_CONNECT_TIMEOUT_MS,
   probeProxyUrl,
   verifyAccountEgress
-} from '../../src/main/isolation/proxyHealthCheck'
+} from '../../src/main/isolation/proxy/proxyHealthCheck'
 import type { WebContentsViewLike } from '../../src/main/isolation/runtimeProvider'
 import { SubscriptionService } from '../../src/main/isolation/subscription/subscriptionService'
 import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
@@ -118,7 +118,7 @@ async function makeRuntime(opts: {
   const alive = new Set((opts.alive ?? []).map(hostOf))
   const leaked = new Set((opts.leaked ?? []).map(hostOf))
   const electron = makeElectron()
-  const bridgeManager = new LocalProxyBridgeManager()
+  const bridgeManager = new LocalProxyBridge()
   vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:51234')
   vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
   const alerts: IsolationAlertEvent[] = []
@@ -717,7 +717,7 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
         }) => Promise<{ ok: boolean; error?: string }>)
       | undefined
     const electron = makeElectron()
-    const bridgeManager = new LocalProxyBridgeManager()
+    const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:52001')
     vi.spyOn(bridgeManager, 'stop').mockResolvedValue()
     const runtime = new ElectronIsolatedRuntime({
