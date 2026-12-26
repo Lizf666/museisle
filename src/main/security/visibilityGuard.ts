@@ -7,8 +7,9 @@
  *    `Account not found` error as a nonexistent UUID.
  * 3. Room isolation: `standalone` accounts cannot join rooms and are stripped immediately upon switch.
  * 4. Memory & Diary zero collection: neither Track A nor Track B may read or write `standalone` data.
- * 5. Zero script injection: `canInjectMuseBridge` returns `false` for `standalone` accounts so no
- *    preload bridge or DOM observer is ever attached to their WebContentsView.
+ * 5. No collaboration script attachment: `canInjectMuseBridge` returns `false` for `standalone`
+ *    accounts so neither `museTeamPreload` nor the `museSiteAdapter` DOM observer is attached
+ *    (CDP fingerprint emulation still runs for all accounts, and read-only avatar sync runs for Muse).
  */
 
 import { providerSupportsTeamMode } from '@shared/siteProviders'
@@ -42,7 +43,7 @@ export function filterTeamAccounts(accounts: readonly MuseAccount[]): MuseAccoun
   return accounts.filter((account) => isTeamAccount(account))
 }
 
-/** Return only `standalone` accounts (including zero-injection multi-platform isolated accounts). */
+/** Return only `standalone` accounts (including standalone-only multi-platform isolated accounts). */
 export function filterStandaloneAccounts(accounts: readonly MuseAccount[]): MuseAccount[] {
   return accounts.filter((account) => isStandaloneAccount(account))
 }
@@ -77,7 +78,7 @@ export function assertTeamAccountFromMap(
 
 /**
  * Gate for attaching `museTeamPreload.ts` / `MuseBridge` to a WebContentsView.
- * Strictly `false` for `standalone` accounts (zero script injection).
+ * Strictly `false` for `standalone` accounts (no collaboration preload or adapter script).
  */
 export function canInjectMuseBridge(account: MuseAccount | undefined | null): boolean {
   return isTeamAccount(account)

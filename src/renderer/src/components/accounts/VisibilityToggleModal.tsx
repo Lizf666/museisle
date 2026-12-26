@@ -110,7 +110,7 @@ export function VisibilityToggleModal() {
                     <ul className="list-disc space-y-0.5 pl-4">
                       <li>从所有协作群聊成员列表中自动移出，群内 @ 无法触达；</li>
                       <li>内置协调者与本地 MCP 对该账号彻底隐身（直调统一返回 Account not found）；</li>
-                      <li>彻底移除页面内的 MuseBridge 桥接脚本（零脚本注入）；</li>
+                      <li>移除页面内的 MuseBridge 协作脚本（不挂载协作预加载与适配器）；</li>
                       <li>停止写入每日日记与 Muse 档案。</li>
                     </ul>
                   </div>

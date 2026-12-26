@@ -7,7 +7,7 @@
  *   missing, quarantined, unreadable, failing health probe, leaking direct IP, colliding with another
  *   account's exit IP, or when its loopback bridge crashes.
  * - Hard `VisibilityGuard` (`canInjectMuseBridge`): attaches `museTeamPreload` ONLY to `team` accounts;
- *   `standalone` accounts ALWAYS get `preload: undefined` (zero injection). Switching visibility tears
+ *   `standalone` accounts ALWAYS get `preload: undefined` (no collaboration preload/adapter script). Switching visibility tears
  *   down and recreates the view so preload state is guaranteed accurate.
  * - Warm keep-alive pool (`settings.isolation.warmPoolSize`, default 4) with `pinned` / active-slot /
  *   busy-task protection and dual split-view layout support.
@@ -1774,11 +1774,14 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
 
       if (switchedFromLabel && assignedSlot) {
         const nextLabel = assignedSlot.label || `${assignedSlot.host}:${assignedSlot.port}`
+        const enforceCnLeakCopy = providerEnforcesCnLeakBlock(account)
         this.emitIsolationAlert({
           severity: 'warning',
           accountId: account.id,
           code: 'proxy_failover_switched',
-          message: `原节点「${switchedFromLabel}」不可用或送中，已自动切换至同代理池「${activeFailoverPolicy.poolName ?? activeFailoverPolicy.poolId ?? '默认代理池'}」的未送中节点「${nextLabel}」`,
+          message: enforceCnLeakCopy
+            ? `原节点「${switchedFromLabel}」不可用或送中，已自动切换至同代理池「${activeFailoverPolicy.poolName ?? activeFailoverPolicy.poolId ?? '默认代理池'}」的未送中节点「${nextLabel}」`
+            : `原节点「${switchedFromLabel}」不可用，已自动切换至同代理池「${activeFailoverPolicy.poolName ?? activeFailoverPolicy.poolId ?? '默认代理池'}」的可用节点「${nextLabel}」`,
           detail: {
             fromSlotLabel: switchedFromLabel,
             toSlotId: assignedSlot.id,
@@ -2348,12 +2351,15 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     // The failover may have closed or blocked the account, which reports itself.
     if (!firstReport || !this.states.get(account.id)?.nodeUnreachable) return
     const label = slot?.label || (slot ? `${slot.host}:${slot.port}` : account.proxySlotId)
+    const failoverTargetDesc = providerEnforcesCnLeakBlock(account)
+      ? '可连通的未送中节点'
+      : '可连通的备用节点'
     this.emitIsolationAlert({
       severity: 'warning',
       accountId: account.id,
       code: 'proxy_node_unreachable',
       message: policy.enabled
-        ? `节点「${label}」无响应（${cause}），同代理池内也没有可连通的未送中节点，本机可能已断网。账号仍绑定原节点，不会改走本机网络，恢复后自动继续`
+        ? `节点「${label}」无响应（${cause}），同代理池内也没有${failoverTargetDesc}，本机可能已断网。账号仍绑定原节点，不会改走本机网络，恢复后自动继续`
         : `节点「${label}」无响应：${cause}。账号不会改走本机网络，节点恢复后自动继续；也可以更换节点，或开启同池自动切换`,
       detail: { proxySlotId: account.proxySlotId, error },
       timestamp: Date.now()

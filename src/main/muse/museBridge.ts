@@ -182,7 +182,7 @@ export class MuseBridge {
 
   /**
    * Bind a newly loaded `team` account WebContents and inject `museSiteAdapter`.
-   * Strictly rejects `standalone` or unknown accounts (zero injection).
+   * Strictly rejects `standalone` or unknown accounts (no collaboration script attached).
    */
   async attachTeamWebContents(accountId: string, webContents: WebContentsLike): Promise<boolean> {
     const account = this.store.getAccount(accountId)

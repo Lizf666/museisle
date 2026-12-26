@@ -734,7 +734,7 @@ export function Sidebar() {
                     </span>
                     {!spec.supportsTeamMode && (
                       <span
-                        title="纯强隔离 · 零脚本注入 · 不参与协作与 MCP"
+                        title="独立隔离 · 不挂载协作脚本 · 不参与协作与 MCP"
                         className="rounded bg-sunken px-1 py-0.5 text-[9px] font-medium leading-none text-ink-faint"
                       >
                         纯隔离

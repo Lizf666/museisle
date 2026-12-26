@@ -833,9 +833,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       tone: 'success',
       title: `已创建 ${createdSpec.name} 账号「${created.name}」`,
       detail: !createdSpec.supportsTeamMode
-        ? '已启用纯强隔离模式（零脚本注入 · 独立代理与指纹）'
+        ? '已启用独立隔离模式（不挂载协作脚本 · 独立代理与指纹）'
         : created.visibility === 'standalone'
-          ? '已启用独立不可见隔离模式（零脚本注入）'
+          ? '已启用独立不可见隔离模式（不挂载协作脚本）'
           : '已加入协作团队'
     })
     return created

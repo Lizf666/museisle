@@ -571,7 +571,7 @@ export function MuseViewportHeader({
           </button>
         ) : (
           <span
-            title={`${providerSpec.name} 纯强隔离模式 · 零脚本注入 · 不参与协作与 MCP`}
+            title={`${providerSpec.name} 独立隔离模式 · 不挂载协作脚本 · 不参与协作与 MCP`}
             className="inline-flex h-[26px] items-center gap-1 rounded-[7px] border border-[var(--color-standalone-border)] bg-[var(--color-standalone-bg)] px-2 text-[11.5px] font-medium text-[var(--color-standalone-ink)]"
           >
             <Lock className="size-3" />

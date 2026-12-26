@@ -6,8 +6,8 @@
  * permission & OAuth popup confinement stack.
  *
  * - `muse`: supports both collaborative `'team'` mode and `'standalone'` airgapped mode.
- * - `hark` / `heymomo`: strictly `'standalone'` zero-injection isolated browsers (never exposed
- *   to Orchestrator, Rooms, Memory, or MCP, and never injected with `museTeamPreload`).
+ * - `hark` / `heymomo`: strictly `'standalone'` isolated browsers (never attached with collaboration
+ *   preload/adapter scripts, and never exposed to Orchestrator, Rooms, Memory, or MCP).
  */
 
 import type { AccountProvider, AccountVisibility, MuseAccount } from './types'
@@ -66,7 +66,7 @@ export const SITE_PROVIDERS: Readonly<Record<AccountProvider, SiteProviderSpec>>
     displayHost: 'app.hark.com',
     supportsTeamMode: false,
     enforcesCnLeakBlock: false,
-    tagline: 'Hark Pro 云端助手 · 纯强隔离多开（零脚本注入）',
+    tagline: 'Hark Pro 云端助手 · 独立隔离多开（不挂载协作脚本）',
     defaultAccountPrefix: 'Hark',
     ownDomainSuffixes: ['hark.com', 'hark.ai'],
     confinedDomainSuffixes: [
@@ -88,7 +88,7 @@ export const SITE_PROVIDERS: Readonly<Record<AccountProvider, SiteProviderSpec>>
     displayHost: 'hey-momo.com',
     supportsTeamMode: false,
     enforcesCnLeakBlock: false,
-    tagline: 'Hey Momo 个人助手 · 纯强隔离多开（零脚本注入）',
+    tagline: 'Hey Momo 个人助手 · 独立隔离多开（不挂载协作脚本）',
     defaultAccountPrefix: 'Momo',
     ownDomainSuffixes: ['hey-momo.com'],
     confinedDomainSuffixes: ['hey-momo.com']

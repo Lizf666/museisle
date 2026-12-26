@@ -606,7 +606,7 @@ export function AccountModal() {
                     </div>
                   </div>
                   <span className="rounded-md border border-line bg-surface px-2 py-0.5 text-[10.5px] text-ink-secondary">
-                    {supportsTeamMode ? '支持协作 / 独立隔离' : '纯强隔离 · 零脚本注入'}
+                    {supportsTeamMode ? '支持协作 / 独立隔离' : '独立隔离 · 不挂载协作脚本'}
                   </span>
                 </div>
               ) : (
@@ -760,7 +760,7 @@ export function AccountModal() {
                       <span>🔒 独立空间</span>
                     </div>
                     <p className="mt-1 text-[11.5px] leading-4 text-ink-secondary">
-                      对协调者 / 群聊 / MCP / 日记彻底不可见，且零脚本注入。
+                      对协调者 / 群聊 / MCP / 日记彻底不可见，不挂载协作脚本。
                     </p>
                   </button>
                 </div>
@@ -769,11 +769,11 @@ export function AccountModal() {
                   <Lock className="mt-0.5 size-4 shrink-0 text-[var(--color-standalone-ink)]" />
                   <div className="min-w-0 flex-1">
                     <div className="text-[12.5px] font-semibold text-ink">
-                      纯强隔离独立空间（零脚本注入）
+                      独立隔离空间（不挂载协作脚本）
                     </div>
                     <p className="mt-0.5 text-[11.5px] leading-4 text-ink-secondary">
                       {providerSpec.name} 账号复用与 Muse 完全一致的独立分区、专属代理桥接、TUN
-                      绕过、防送中与设备指纹；始终不注入任何页面脚本，对协调者、协作群聊、记忆与本地
+                      绕过与设备指纹（送中拦截仅对 Muse 生效）；不挂载协作预加载与适配器脚本，对协调者、协作群聊、记忆与本地
                       MCP 完全不可见。
                     </p>
                   </div>
