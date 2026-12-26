@@ -58,7 +58,7 @@ import {
   installSessionPermissionGuard,
   type SessionPermissionGuardOptions
 } from './oauthGuard'
-import type { ProxyCoreManager } from './proxyCoreManager'
+import type { MihomoCore } from './proxy/mihomoCore'
 import {
   checkProxyReachable,
   verifyAccountEgress,
@@ -97,7 +97,7 @@ export interface ElectronIsolatedRuntimeOptions {
   store: AppStore
   secretStore?: SecretStore
   /** Built-in proxy core manager (`mihomo`) for VLESS+REALITY, Hysteria2, AnyTLS, OpenVPN, etc. */
-  coreManager?: ProxyCoreManager
+  coreManager?: MihomoCore
   /** Absolute path to compiled `museTeamPreload.js` (attached ONLY when `canInjectMuseBridge` is true). */
   teamPreloadPath?: string
   bridgeManager?: LocalProxyBridge
@@ -315,7 +315,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
 
   private readonly store: AppStore
   private readonly secretStore?: SecretStore
-  private readonly coreManager?: ProxyCoreManager
+  private readonly coreManager?: MihomoCore
   private readonly teamPreloadPath: string
   private readonly bridgeManager: LocalProxyBridge
   private readonly deps: ElectronRuntimeDependencies

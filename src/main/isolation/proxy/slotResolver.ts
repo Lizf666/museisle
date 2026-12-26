@@ -15,7 +15,7 @@ import {
 } from '@shared/proxyUrl'
 import type { IsolationSettings, ProxySlot, TunBypassIssueReason } from '@shared/types'
 import type { SecretStore } from '../../store/secretStore'
-import type { ProxyCoreManager } from '../proxyCoreManager'
+import type { MihomoCore } from './mihomoCore'
 import { resolveOutboundBypassInterface } from './networkInterface'
 import { resolveConfiguredRelayProxy } from './systemProxy'
 
@@ -139,7 +139,7 @@ export function buildMihomoNodeFromStandardUrl(
 async function resolveCoreManagedSlot(params: {
   slot: ProxySlot
   secretStore?: SecretStore
-  coreManager?: ProxyCoreManager
+  coreManager?: MihomoCore
   isolation?: IsolationSettings
   onTunnelError?: (slotId: string, error: Error) => void
 }): Promise<ResolvedSlotTransport> {
@@ -180,7 +180,7 @@ async function resolveStandardSlotWithBypass(params: {
   slot: ProxySlot
   proxyUrl: string
   relayProxyUrl?: string
-  coreManager?: ProxyCoreManager
+  coreManager?: MihomoCore
   isolation?: IsolationSettings
   onTunnelError?: (slotId: string, error: Error) => void
 }): Promise<ResolvedSlotTransport> {
@@ -235,7 +235,7 @@ async function resolveStandardSlotWithBypass(params: {
 export async function resolveSlotForRuntime(params: {
   slot: ProxySlot
   secretStore?: SecretStore
-  coreManager?: ProxyCoreManager
+  coreManager?: MihomoCore
   isolation?: IsolationSettings
   onTunnelError?: (slotId: string, error: Error) => void
 }): Promise<ResolvedSlotTransport> {

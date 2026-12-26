@@ -43,7 +43,7 @@ import type {
 } from '@shared/types'
 import type { AccountAvatarService } from '../isolation/accountAvatarService'
 import { resolveOutboundBypassInterface } from '../isolation/proxy/networkInterface'
-import type { ProxyCoreManager } from '../isolation/proxyCoreManager'
+import type { MihomoCore } from '../isolation/proxy/mihomoCore'
 import {
   NODE_CONNECT_TIMEOUT_MS,
   probeProxyUrl,
@@ -72,7 +72,7 @@ export interface IpcHandlerDependencies {
   appStore: AppStore
   secretStore: SecretStore
   runtime: ElectronIsolatedRuntime
-  coreManager?: ProxyCoreManager
+  coreManager?: MihomoCore
   subscriptionService?: SubscriptionService
   avatarService?: AccountAvatarService
   museBridge: MuseBridge
@@ -179,7 +179,7 @@ async function probeAndPersistSlot(
   secretStore: SecretStore,
   runtime: ElectronIsolatedRuntime,
   emitAccountUpdated: (account: MuseAccount) => void,
-  coreManager?: ProxyCoreManager,
+  coreManager?: MihomoCore,
   preboundLocalUrl?: string
 ): Promise<ProxyProbeResult> {
   const isolation = appStore.getSettings().isolation

@@ -621,7 +621,7 @@ describe('ElectronIsolatedRuntime: Fail-Closed, collision rejection, standalone 
         stoppedSlots.push(slotId)
       },
       closeAll: async () => undefined
-    } as unknown as import('../../src/main/isolation/proxyCoreManager').ProxyCoreManager
+    } as unknown as import('../../src/main/isolation/proxy/mihomoCore').MihomoCore
 
     const bridgeManager = new LocalProxyBridge()
     vi.spyOn(bridgeManager, 'start').mockResolvedValue('http://127.0.0.1:45557')

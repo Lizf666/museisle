@@ -27,7 +27,7 @@ import {
 } from './isolation/accountAvatarService'
 import { LocalProxyBridge } from './isolation/proxy/localProxyBridge'
 import { installSessionPermissionGuard, isSafeExternalHttpUrl } from './isolation/oauthGuard'
-import { ProxyCoreManager } from './isolation/proxyCoreManager'
+import { MihomoCore } from './isolation/proxy/mihomoCore'
 import { closeProxyDispatchers } from './isolation/proxy/proxyTransport'
 import type { BrowserWindowLike } from './isolation/runtimeProvider'
 import { SubscriptionService } from './isolation/subscription/subscriptionService'
@@ -199,7 +199,7 @@ async function bootstrap(): Promise<void> {
   }
 
   const bridgeManager = new LocalProxyBridge()
-  const coreManager = new ProxyCoreManager({
+  const coreManager = new MihomoCore({
     userDataDir,
     resourceDirs: [
       join(process.resourcesPath, 'resources'),

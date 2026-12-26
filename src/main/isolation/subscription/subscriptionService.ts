@@ -19,7 +19,7 @@ import type {
 } from '@shared/types'
 import type { AppStore } from '../../store/appStore'
 import type { SecretStore } from '../../store/secretStore'
-import type { ProxyCoreManager } from '../proxyCoreManager'
+import type { MihomoCore } from '../proxy/mihomoCore'
 import {
   fetchSubscriptionText,
   safeHostnameLabel,
@@ -47,7 +47,7 @@ const SESSION_TTL_MS = 30 * 60 * 1_000
 export interface SubscriptionServiceOptions {
   appStore: AppStore
   secretStore: SecretStore
-  coreManager: ProxyCoreManager
+  coreManager: MihomoCore
   fetchImpl?: SubscriptionFetchFn
   fallbackResolvers?: SubscriptionFetchFallbackResolvers
 }

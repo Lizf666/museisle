@@ -19,10 +19,10 @@ import {
   DEFAULT_MIHOMO_VERSION,
   extractBinaryFromZip,
   getMihomoExecutableName,
-  ProxyCoreManager,
+  MihomoCore,
   resolveMihomoReleaseAsset,
   verifyArchiveSha256
-} from '../../src/main/isolation/proxyCoreManager'
+} from '../../src/main/isolation/proxy/mihomoCore'
 import {
   clearDirectExitIpCache,
   INSTAGRAM_CN_LEAK_UA,
@@ -470,7 +470,7 @@ describe('SubscriptionService: preview, batch check, CN-leak filtering, and encr
     const dir = makeTempDir()
     const appStore = new AppStore(dir)
     const secretStore = makeMemorySecretStore(dir)
-    const coreManager = new ProxyCoreManager({ userDataDir: dir })
+    const coreManager = new MihomoCore({ userDataDir: dir })
 
     // Mock withTempListeners to assign deterministic fake loopback URLs per node key.
     coreManager.withTempListeners = async (items, fn) => {
@@ -624,7 +624,7 @@ proxies:
         decryptString: () => ''
       }
     })
-    const coreManager = new ProxyCoreManager({ userDataDir: dir })
+    const coreManager = new MihomoCore({ userDataDir: dir })
     const service = new SubscriptionService({
       appStore,
       secretStore: failingSecretStore,
@@ -829,7 +829,7 @@ proxy-groups:
     mkdirSync(join(dir, 'bin'), { recursive: true })
     writeFileSync(fakeBin, '#!/bin/sh\nexit 0\n', 'utf8')
 
-    const coreManager = new ProxyCoreManager({ userDataDir: dir })
+    const coreManager = new MihomoCore({ userDataDir: dir })
 
     // Simulate Mihomo failing whenever the YAML contains the bad server `bad.invalid`
     const fakeChild = {
@@ -893,7 +893,7 @@ proxy-groups:
     mkdirSync(join(dir, 'bin'), { recursive: true })
     writeFileSync(bundledPath, 'bundled', 'utf8')
 
-    const coreManager = new ProxyCoreManager({ userDataDir: dir, resourceDirs: [resDir] })
+    const coreManager = new MihomoCore({ userDataDir: dir, resourceDirs: [resDir] })
 
     // 1. Fresh packaged install without userData -> resolves bundled
     expect(coreManager.resolveCoreBinary()).toEqual({ binaryPath: bundledPath, source: 'bundled' })
@@ -1088,7 +1088,7 @@ Network Destination        Netmask          Gateway       Interface  Metric
     const dir = makeTempDir()
     const appStore = new AppStore(dir)
     const secretStore = makeMemorySecretStore(dir)
-    const coreManager = new ProxyCoreManager({ userDataDir: dir })
+    const coreManager = new MihomoCore({ userDataDir: dir })
 
     const sampleYaml = `
 proxies:
@@ -1122,7 +1122,7 @@ proxies:
     const dir = makeTempDir()
     const appStore = new AppStore(dir)
     const secretStore = makeMemorySecretStore(dir)
-    const coreManager = new ProxyCoreManager({ userDataDir: dir })
+    const coreManager = new MihomoCore({ userDataDir: dir })
 
     const validYaml = `
 proxies:

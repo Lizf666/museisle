@@ -7,7 +7,7 @@ import type { ProxySlot } from '../../src/shared/types'
 import { BLOCKING_PROXY_RULE } from '../../src/shared/proxyUrl'
 import { readCoreDialError, trackCoreDialErrors } from '../../src/main/isolation/proxy/coreDialErrors'
 import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
-import type { ProxyCoreManager } from '../../src/main/isolation/proxyCoreManager'
+import type { MihomoCore } from '../../src/main/isolation/proxy/mihomoCore'
 import {
   checkProxyReachable,
   NODE_CONNECT_TIMEOUT_MS,
@@ -547,7 +547,7 @@ describe('subscription refresh', () => {
     const service = new SubscriptionService({
       appStore: store,
       secretStore,
-      coreManager: { stopSlotTunnel: async () => undefined } as unknown as ProxyCoreManager,
+      coreManager: { stopSlotTunnel: async () => undefined } as unknown as MihomoCore,
       fetchImpl: async () => new Response(feed.body, { status: 200 })
     })
     return { store, secretStore, feed, service }
@@ -743,7 +743,7 @@ describe('core tunnel crash and credential refresh for open accounts', () => {
           stoppedSlotIds.push(slotId)
         },
         closeAll: async () => undefined
-      } as unknown as ProxyCoreManager,
+      } as unknown as MihomoCore,
       verifyEgress: async () => ({
         ok: true,
         probe: {

@@ -6,7 +6,7 @@ import type { IsolationAlertEvent } from '../../src/shared/ipc'
 import { DEFAULT_PROXY_POOL_ID, normalizeSlotPoolId } from '../../src/shared/proxyPool'
 import { BLOCKING_PROXY_RULE } from '../../src/shared/proxyUrl'
 import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
-import type { ProxyCoreManager } from '../../src/main/isolation/proxyCoreManager'
+import type { MihomoCore } from '../../src/main/isolation/proxy/mihomoCore'
 import type { WebContentsViewLike } from '../../src/main/isolation/runtimeProvider'
 import { SubscriptionService } from '../../src/main/isolation/subscription/subscriptionService'
 import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
@@ -235,7 +235,7 @@ describe('SubscriptionService multi-pool import & one-click pool sync', () => {
     const fakeCore = {
       stopSlotTunnel: vi.fn(async () => undefined),
       withTempListeners: vi.fn()
-    } as unknown as ProxyCoreManager
+    } as unknown as MihomoCore
 
     let remoteYaml = `
 proxies:
@@ -611,7 +611,7 @@ describe('ElectronIsolatedRuntime pool binding & optional non-CN auto-failover',
       getSlotTunnelRoute: () => undefined,
       stopSlotTunnel: vi.fn(async () => undefined),
       closeAll: vi.fn(async () => undefined)
-    } as unknown as ProxyCoreManager
+    } as unknown as MihomoCore
 
     const mockElectron = createMockElectronDeps()
     const bridgeManager = new LocalProxyBridge()

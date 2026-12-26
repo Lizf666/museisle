@@ -26,7 +26,7 @@ import type {
 import type { AppStore } from '../../store/appStore'
 import type { SecretStore } from '../../store/secretStore'
 import { resolveOutboundBypassInterface } from '../proxy/networkInterface'
-import type { ProxyCoreManager } from '../proxyCoreManager'
+import type { MihomoCore } from '../proxy/mihomoCore'
 import { NODE_CONNECT_TIMEOUT_MS, probeProxyUrl, runWithConcurrency } from '../proxy/proxyHealthCheck'
 import { buildMihomoNodeFromStandardUrl } from '../proxy/slotResolver'
 import { resolveConfiguredRelayProxy } from '../proxy/systemProxy'
@@ -55,7 +55,7 @@ export interface PreviewSession {
 export interface SubscriptionStoreDeps {
   appStore: AppStore
   secretStore: SecretStore
-  coreManager: ProxyCoreManager
+  coreManager: MihomoCore
   fetchImpl?: SubscriptionFetchFn
 }
 
@@ -109,7 +109,7 @@ export async function persistAddedSlotSecrets(params: {
 }
 
 async function probeCoreListenerBatch(params: {
-  coreManager: ProxyCoreManager
+  coreManager: MihomoCore
   items: ReadonlyArray<{ tempId: string; coreNode: Record<string, unknown> }>
   session: PreviewSession
   results: Record<string, ProxyProbeResult>

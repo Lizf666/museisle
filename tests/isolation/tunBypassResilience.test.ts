@@ -7,7 +7,7 @@ import type { IsolationAlertEvent } from '../../src/shared/ipc'
 import type { IsolationSettings } from '../../src/shared/types'
 import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
 import * as networkInterface from '../../src/main/isolation/proxy/networkInterface'
-import type { ProxyCoreManager } from '../../src/main/isolation/proxyCoreManager'
+import type { MihomoCore } from '../../src/main/isolation/proxy/mihomoCore'
 import type { WebContentsViewLike } from '../../src/main/isolation/runtimeProvider'
 import { resolveSlotForRuntime } from '../../src/main/isolation/proxy/slotResolver'
 import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
@@ -35,7 +35,7 @@ function ipv4(address: string): NetworkInterfaceInfo[] {
   return [{ address, family: 'IPv4', internal: false } as NetworkInterfaceInfo]
 }
 
-/** In-memory stand-in for ProxyCoreManager: a new NIC rebuilds the slot tunnel on a new port. */
+/** In-memory stand-in for MihomoCore: a new NIC rebuilds the slot tunnel on a new port. */
 function createFakeCore(available = true) {
   let nextPort = 40_000
   const tunnels = new Map<string, { localUrl: string; outboundInterface?: string }>()
@@ -59,7 +59,7 @@ function createFakeCore(available = true) {
       tunnels.clear()
     }
   }
-  return { core: core as unknown as ProxyCoreManager, tunnels }
+  return { core: core as unknown as MihomoCore, tunnels }
 }
 
 async function createRuntime(opts?: {
