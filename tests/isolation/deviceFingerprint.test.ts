@@ -37,7 +37,7 @@ import {
   isSafeExternalHttpUrl,
   shouldBlockLoopbackProbe,
   type BeforeRequestDetailsLike
-} from '../../src/main/isolation/oauthGuard'
+} from '../../src/main/isolation/views/oauthGuard'
 import { AppStore, createDeterministicFingerprint } from '../../src/main/store/appStore'
 
 const tempDirs: string[] = []

@@ -7,7 +7,7 @@ import type { MuseBridgeActivityEvent, TaskRecord } from '@shared/types'
 import type {
   AccountRuntimeProvider,
   WebContentsLike
-} from '../../src/main/isolation/runtimeProvider'
+} from '../../src/main/isolation/views/runtimeProvider'
 import { MuseBridge, type IpcMainLike } from '../../src/main/muse/museBridge'
 import type { MuseReplyResult } from '../../src/main/muse/museSiteAdapter'
 import {

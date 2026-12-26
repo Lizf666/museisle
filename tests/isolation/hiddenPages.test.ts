@@ -6,7 +6,7 @@ import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridg
 import type {
   BrowserWindowLike,
   WebContentsViewLike
-} from '../../src/main/isolation/runtimeProvider'
+} from '../../src/main/isolation/views/runtimeProvider'
 import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
 import { AppStore } from '../../src/main/store/appStore'
 

@@ -9,7 +9,7 @@ import {
   type PopupGuardWebContentsLike,
   type SessionHeaderGuardTarget,
   type SessionPermissionGuardOptions
-} from '../../src/main/isolation/oauthGuard'
+} from '../../src/main/isolation/views/oauthGuard'
 import {
   ElectronIsolatedRuntime,
   type ElectronRuntimeDependencies

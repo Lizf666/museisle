@@ -8,7 +8,7 @@ import type {
   SessionLike,
   WebContentsLike,
   WebContentsViewLike
-} from '../../src/main/isolation/runtimeProvider'
+} from '../../src/main/isolation/views/runtimeProvider'
 import {
   ElectronIsolatedRuntime,
   getAccountPartition,

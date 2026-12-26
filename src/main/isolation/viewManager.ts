@@ -57,7 +57,7 @@ import {
   installSessionHeaderGuard,
   installSessionPermissionGuard,
   type SessionPermissionGuardOptions
-} from './oauthGuard'
+} from './views/oauthGuard'
 import type { MihomoCore } from './proxy/mihomoCore'
 import {
   checkProxyReachable,
@@ -73,7 +73,7 @@ import type {
   SessionLike,
   WebContentsLike,
   WebContentsViewLike
-} from './runtimeProvider'
+} from './views/runtimeProvider'
 
 export const MUSE_ENTRY_URL = 'https://muse.ai'
 

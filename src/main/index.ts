@@ -24,12 +24,12 @@ import {
   AccountAvatarService,
   AVATAR_PROTOCOL_SCHEME,
   createAvatarProtocolHandler
-} from './isolation/accountAvatarService'
+} from './isolation/views/accountAvatarService'
 import { LocalProxyBridge } from './isolation/proxy/localProxyBridge'
-import { installSessionPermissionGuard, isSafeExternalHttpUrl } from './isolation/oauthGuard'
+import { installSessionPermissionGuard, isSafeExternalHttpUrl } from './isolation/views/oauthGuard'
 import { MihomoCore } from './isolation/proxy/mihomoCore'
 import { closeProxyDispatchers } from './isolation/proxy/proxyTransport'
-import type { BrowserWindowLike } from './isolation/runtimeProvider'
+import type { BrowserWindowLike } from './isolation/views/runtimeProvider'
 import { SubscriptionService } from './isolation/subscription/subscriptionService'
 import { resolveConfiguredRelayProxy } from './isolation/proxy/systemProxy'
 import { ElectronIsolatedRuntime } from './isolation/viewManager'

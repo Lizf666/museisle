@@ -18,7 +18,7 @@ import type {
   MuseTeamBridgeCommand,
   MuseTeamBridgeCommandResult
 } from '../../preload/museTeamPreload'
-import type { AccountRuntimeProvider, WebContentsLike } from '../isolation/runtimeProvider'
+import type { AccountRuntimeProvider, WebContentsLike } from '../isolation/views/runtimeProvider'
 import { assertTeamAccount, canInjectMuseBridge } from '../security/visibilityGuard'
 import type { AppStore } from '../store/appStore'
 import {

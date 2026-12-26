@@ -41,7 +41,7 @@ import type {
   UpdateProxyPoolInput,
   ViewBounds
 } from '@shared/types'
-import type { AccountAvatarService } from '../isolation/accountAvatarService'
+import type { AccountAvatarService } from '../isolation/views/accountAvatarService'
 import { resolveOutboundBypassInterface } from '../isolation/proxy/networkInterface'
 import type { MihomoCore } from '../isolation/proxy/mihomoCore'
 import {

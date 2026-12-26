@@ -9,8 +9,8 @@ import {
   detectAvatarMediaType,
   isMuseOriginUrl,
   type ExtractedAvatarPayload
-} from '../../src/main/isolation/accountAvatarService'
-import type { WebContentsLike } from '../../src/main/isolation/runtimeProvider'
+} from '../../src/main/isolation/views/accountAvatarService'
+import type { WebContentsLike } from '../../src/main/isolation/views/runtimeProvider'
 import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
 import { AppStore } from '../../src/main/store/appStore'
 

@@ -20,7 +20,7 @@ import type {
   TaskSource,
   TaskStatus
 } from '@shared/types'
-import type { AccountRuntimeProvider } from '../isolation/runtimeProvider'
+import type { AccountRuntimeProvider } from '../isolation/views/runtimeProvider'
 import { assertTeamAccount, filterTeamTasks, isTeamAccount } from '../security/visibilityGuard'
 import type { AppStore } from '../store/appStore'
 import type { MuseBridge } from './museBridge'

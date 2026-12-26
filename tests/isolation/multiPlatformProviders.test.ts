@@ -8,14 +8,14 @@ import {
   resolveAccountProvider
 } from '@shared/siteProviders'
 import type { MuseAccount } from '@shared/types'
-import { AccountAvatarService } from '../../src/main/isolation/accountAvatarService'
+import { AccountAvatarService } from '../../src/main/isolation/views/accountAvatarService'
 import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
-import { evaluatePopupOpenRequest, isConfinedPopupUrl } from '../../src/main/isolation/oauthGuard'
+import { evaluatePopupOpenRequest, isConfinedPopupUrl } from '../../src/main/isolation/views/oauthGuard'
 import type {
   BrowserWindowLike,
   WebContentsLike,
   WebContentsViewLike
-} from '../../src/main/isolation/runtimeProvider'
+} from '../../src/main/isolation/views/runtimeProvider'
 import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
 import { MemoryStore } from '../../src/main/memory/memoryStore'
 import {

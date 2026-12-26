@@ -15,7 +15,7 @@ import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridg
 import {
   evaluatePopupOpenRequest,
   installSessionHeaderGuard
-} from '../../src/main/isolation/oauthGuard'
+} from '../../src/main/isolation/views/oauthGuard'
 import {
   clearDirectExitIpCache,
   isLoopbackProxyUrl,
@@ -33,7 +33,7 @@ import type {
   SessionLike,
   WebContentsLike,
   WebContentsViewLike
-} from '../../src/main/isolation/runtimeProvider'
+} from '../../src/main/isolation/views/runtimeProvider'
 import {
   ElectronIsolatedRuntime,
   MUSE_ENTRY_URL,

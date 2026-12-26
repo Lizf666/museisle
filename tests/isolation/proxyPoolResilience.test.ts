@@ -14,7 +14,7 @@ import {
   probeProxyUrl,
   verifyAccountEgress
 } from '../../src/main/isolation/proxy/proxyHealthCheck'
-import type { WebContentsViewLike } from '../../src/main/isolation/runtimeProvider'
+import type { WebContentsViewLike } from '../../src/main/isolation/views/runtimeProvider'
 import { SubscriptionService } from '../../src/main/isolation/subscription/subscriptionService'
 import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
 import { AppStore } from '../../src/main/store/appStore'

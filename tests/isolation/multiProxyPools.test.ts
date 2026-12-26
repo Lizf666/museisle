@@ -7,7 +7,7 @@ import { DEFAULT_PROXY_POOL_ID, normalizeSlotPoolId } from '../../src/shared/pro
 import { BLOCKING_PROXY_RULE } from '../../src/shared/proxyUrl'
 import { LocalProxyBridge } from '../../src/main/isolation/proxy/localProxyBridge'
 import type { MihomoCore } from '../../src/main/isolation/proxy/mihomoCore'
-import type { WebContentsViewLike } from '../../src/main/isolation/runtimeProvider'
+import type { WebContentsViewLike } from '../../src/main/isolation/views/runtimeProvider'
 import { SubscriptionService } from '../../src/main/isolation/subscription/subscriptionService'
 import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
 import { AppStore } from '../../src/main/store/appStore'

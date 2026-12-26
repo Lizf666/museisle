@@ -1,10 +1,14 @@
 /**
- * Pluggable runtime provider contract for isolated Muse accounts.
+ * Pluggable runtime provider contract for isolated account views.
  *
  * Wave 2 implements `ElectronIsolatedRuntime` (`kind: 'electron-isolated'`).
  * Future external browser kernels (e.g. Camoufox / Playwright-backed containers)
  * can implement `AccountRuntimeProvider` (`kind: 'external-browser'`) without
  * changing Orchestrator, Rooms, Memory, or MCP layers.
+ *
+ * Responsibility: define narrow Electron/browser interfaces for isolated account runtime providers
+ * Features: multi-account runtime abstraction, unit-testability
+ * Depends on: fingerprintProfile, oauthGuard
  */
 
 import type {
@@ -18,7 +22,7 @@ import type {
   SplitViewLayout,
   ViewBounds
 } from '@shared/types'
-import type { CdpDebuggerLike } from './views/fingerprintProfile'
+import type { CdpDebuggerLike } from './fingerprintProfile'
 import type { SessionHeaderGuardTarget, WindowOpenHandlerResult } from './oauthGuard'
 
 export type RuntimeProviderKind = 'electron-isolated' | 'external-browser'
