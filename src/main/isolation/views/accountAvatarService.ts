@@ -241,9 +241,11 @@ export class AccountAvatarService {
           this.handleViewDestroyed(accountId)
           return
         }
-        void this.syncFromWebContents(accountId, webContents).then((res) => {
-          if (res.found) this.clearRetryTimers(accountId)
-        })
+        void this.syncFromWebContents(accountId, webContents)
+          .then((res) => {
+            if (res.found) this.clearRetryTimers(accountId)
+          })
+          .catch(() => undefined)
       }, delayMs)
       timer.unref?.()
       timers.push(timer)
@@ -263,7 +265,7 @@ export class AccountAvatarService {
         return
       }
       if (!isMuseOriginUrl(webContents.getURL())) return
-      void this.syncFromWebContents(accountId, webContents)
+      void this.syncFromWebContents(accountId, webContents).catch(() => undefined)
     }, this.pollIntervalMs)
     timer.unref?.()
     this.pollTimers.set(accountId, timer)
@@ -319,14 +321,14 @@ export class AccountAvatarService {
   private async extractFromPage(
     webContents: WebContentsLike,
     skipSourceUrl?: string
-  ): Promise<ExtractedAvatarPayload | null> {
+  ): Promise<{ ok: true; payload: ExtractedAvatarPayload | null | undefined } | { ok: false }> {
     try {
-      return await webContents.executeJavaScript<ExtractedAvatarPayload>(
-        buildAvatarExtractionScript(MAX_AVATAR_BYTES, skipSourceUrl),
-        false
-      )
+      const payload = await webContents.executeJavaScript<
+        ExtractedAvatarPayload | null | undefined
+      >(buildAvatarExtractionScript(MAX_AVATAR_BYTES, skipSourceUrl), false)
+      return { ok: true, payload }
     } catch {
-      return null
+      return { ok: false }
     }
   }
 
@@ -388,19 +390,21 @@ export class AccountAvatarService {
     }
 
     const skipSourceUrl = this.resolveSkipSourceUrl(accountId, account, webContents.id, force)
-    const extracted = await this.extractFromPage(webContents, skipSourceUrl)
-    if (extracted === null) {
+    const extraction = await this.extractFromPage(webContents, skipSourceUrl)
+    if (!extraction.ok) {
       return { found: false, updated: false, account, reason: 'execute_js_failed' }
     }
-    if (extracted.found && extracted.unchangedSource) {
+    // A page that reloads or navigates mid-script yields no payload at all.
+    const extracted = extraction.payload
+    if (extracted?.found && extracted.unchangedSource) {
       return { found: true, updated: false, account }
     }
-    if (!extracted.found) {
+    if (!extracted?.found) {
       return {
         found: false,
         updated: false,
         account,
-        reason: extracted.reason ?? 'avatar_not_found'
+        reason: extracted?.reason ?? 'avatar_not_found'
       }
     }
 

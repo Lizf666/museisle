@@ -34,18 +34,19 @@ export interface DetectedMediaType {
   kind: AccountAvatarKind
 }
 
-const REPORTED_MIME_MAP: Readonly<Record<string, DetectedMediaType>> = {
-  'video/webm': { mimeType: 'video/webm', ext: 'webm', kind: 'video' },
-  'video/mp4': { mimeType: 'video/mp4', ext: 'mp4', kind: 'video' },
-  'video/quicktime': { mimeType: 'video/mp4', ext: 'mp4', kind: 'video' },
-  'video/ogg': { mimeType: 'video/ogg', ext: 'ogv', kind: 'video' },
-  'image/png': { mimeType: 'image/png', ext: 'png', kind: 'image' },
-  'image/jpeg': { mimeType: 'image/jpeg', ext: 'jpg', kind: 'image' },
-  'image/jpg': { mimeType: 'image/jpeg', ext: 'jpg', kind: 'image' },
-  'image/webp': { mimeType: 'image/webp', ext: 'webp', kind: 'image' },
-  'image/gif': { mimeType: 'image/gif', ext: 'gif', kind: 'image' },
-  'image/avif': { mimeType: 'image/avif', ext: 'avif', kind: 'image' }
-}
+// A Map, not a plain object: the type is reported by the page and may be `constructor`.
+const REPORTED_MIME_TYPES: ReadonlyMap<string, DetectedMediaType> = new Map([
+  ['video/webm', { mimeType: 'video/webm', ext: 'webm', kind: 'video' }],
+  ['video/mp4', { mimeType: 'video/mp4', ext: 'mp4', kind: 'video' }],
+  ['video/quicktime', { mimeType: 'video/mp4', ext: 'mp4', kind: 'video' }],
+  ['video/ogg', { mimeType: 'video/ogg', ext: 'ogv', kind: 'video' }],
+  ['image/png', { mimeType: 'image/png', ext: 'png', kind: 'image' }],
+  ['image/jpeg', { mimeType: 'image/jpeg', ext: 'jpg', kind: 'image' }],
+  ['image/jpg', { mimeType: 'image/jpeg', ext: 'jpg', kind: 'image' }],
+  ['image/webp', { mimeType: 'image/webp', ext: 'webp', kind: 'image' }],
+  ['image/gif', { mimeType: 'image/gif', ext: 'gif', kind: 'image' }],
+  ['image/avif', { mimeType: 'image/avif', ext: 'avif', kind: 'image' }]
+])
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const WEBM_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3])
@@ -108,7 +109,7 @@ export function detectAvatarMediaType(
   const byMagic = detectMagicBytesMediaType(buffer)
   if (byMagic) return byMagic
   const normalizedMime = (reportedMimeType ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
-  return REPORTED_MIME_MAP[normalizedMime] ?? null
+  return REPORTED_MIME_TYPES.get(normalizedMime) ?? null
 }
 
 export function sanitizeAccountFileStem(accountId: string): string {
