@@ -20,6 +20,40 @@ export interface StdioBridgeConfig {
   fetchImpl?: typeof fetch
 }
 
+function buildHttpErrorJsonRpcLine(rawLine: string, status: number, text: string): string[] {
+  let id: unknown = null
+  try {
+    const parsed = JSON.parse(rawLine) as { id?: unknown }
+    if ('id' in parsed) id = parsed.id
+  } catch {
+    /* ignore */
+  }
+  if (id === null || id === undefined) return []
+  return [
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32000,
+        message: `MuseIsle MCP HTTP ${status}: ${text.slice(0, 300)}`
+      }
+    })
+  ]
+}
+
+function parseSseResponseLines(text: string): string[] {
+  const messages: string[] = []
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('data:')) continue
+    const payload = trimmed.slice(5).trim()
+    if (payload && payload !== '[DONE]') {
+      messages.push(payload)
+    }
+  }
+  return messages
+}
+
 /**
  * Forward one JSON-RPC line to MuseIsle's loopback MCP HTTP endpoint and return any JSON-RPC response lines.
  */
@@ -46,37 +80,11 @@ export async function forwardJsonRpcMessage(
   const text = await res.text()
 
   if (!res.ok) {
-    let id: unknown = null
-    try {
-      const parsed = JSON.parse(rawLine) as { id?: unknown }
-      if ('id' in parsed) id = parsed.id
-    } catch {
-      /* ignore */
-    }
-    if (id === null || id === undefined) return []
-    return [
-      JSON.stringify({
-        jsonrpc: '2.0',
-        id,
-        error: {
-          code: -32000,
-          message: `MuseIsle MCP HTTP ${res.status}: ${text.slice(0, 300)}`
-        }
-      })
-    ]
+    return buildHttpErrorJsonRpcLine(rawLine, res.status, text)
   }
 
   if (contentType.includes('text/event-stream')) {
-    const messages: string[] = []
-    for (const line of text.split(/\r?\n/)) {
-      const trimmed = line.trim()
-      if (!trimmed.startsWith('data:')) continue
-      const payload = trimmed.slice(5).trim()
-      if (payload && payload !== '[DONE]') {
-        messages.push(payload)
-      }
-    }
-    return messages
+    return parseSseResponseLines(text)
   }
 
   const trimmed = text.trim()
