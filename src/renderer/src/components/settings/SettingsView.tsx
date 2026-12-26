@@ -1994,7 +1994,7 @@ export function SettingsView() {
                   </label>
 
                   <p className="text-[11px] leading-4 text-ink-muted">
-                    流量路径：Muse 隔离容器 → 本机回环桥接 → 内置 Mihomo 核心（默认绑定物理网卡绕过宿主机 TUN，或经可选前置中转）→ 账号专属节点 → muse.ai。
+                    流量路径：账号隔离容器 → 本机回环桥接 → 内置 Mihomo 核心（默认绑定物理网卡绕过宿主机 TUN，或经可选前置中转）→ 账号专属节点 → 目标站点（Muse / Hark / Hey Momo）。
                     仅当节点本身在大陆直连不通、必须先过本机梯子前置中转时才需要开启此项；启用后若地址不可用，将严格触发 Fail-Closed 断网保护，绝不静默直连。
                   </p>
 

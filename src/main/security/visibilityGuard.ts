@@ -11,6 +11,7 @@
  *    preload bridge or DOM observer is ever attached to their WebContentsView.
  */
 
+import { providerSupportsTeamMode } from '@shared/siteProviders'
 import type { MuseAccount, Room, TaskRecord } from '@shared/types'
 
 export const UNIFORM_NOT_FOUND_MESSAGE = 'Account not found'
@@ -27,23 +28,23 @@ export class AccountNotFoundError extends Error {
 }
 
 export function isTeamAccount(account: MuseAccount | undefined | null): account is MuseAccount {
-  return Boolean(account && account.visibility === 'team')
+  return Boolean(account && providerSupportsTeamMode(account) && account.visibility === 'team')
 }
 
 export function isStandaloneAccount(
   account: MuseAccount | undefined | null
 ): account is MuseAccount {
-  return Boolean(account && account.visibility === 'standalone')
+  return Boolean(account && !isTeamAccount(account))
 }
 
 /** Return only `team` accounts (used for Orchestrator, Rooms, Memory, and MCP). */
 export function filterTeamAccounts(accounts: readonly MuseAccount[]): MuseAccount[] {
-  return accounts.filter((account) => account.visibility === 'team')
+  return accounts.filter((account) => isTeamAccount(account))
 }
 
-/** Return only `standalone` accounts (for the local user's private sidebar section). */
+/** Return only `standalone` accounts (including zero-injection multi-platform isolated accounts). */
 export function filterStandaloneAccounts(accounts: readonly MuseAccount[]): MuseAccount[] {
-  return accounts.filter((account) => account.visibility === 'standalone')
+  return accounts.filter((account) => isStandaloneAccount(account))
 }
 
 /**

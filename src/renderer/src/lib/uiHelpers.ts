@@ -1,6 +1,13 @@
+import {
+  SITE_PROVIDER_IDS,
+  getSiteProviderSpec,
+  providerSupportsTeamMode,
+  resolveAccountProvider
+} from '@shared/siteProviders'
 import type {
   AccountHealth,
   AccountLiveState,
+  AccountProvider,
   AccountRuntimeSnapshot,
   MuseAccount,
   NetworkAuditSnapshot,
@@ -15,42 +22,74 @@ export interface PartitionedAccounts {
   standalone: MuseAccount[]
 }
 
+export interface ProviderAccountGroup {
+  provider: AccountProvider
+  accounts: MuseAccount[]
+}
+
+function sortAccountsStable(a: MuseAccount, b: MuseAccount): number {
+  if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+  return a.createdAt - b.createdAt
+}
+
 /**
- * Partition accounts into `team` (collaborative) and `standalone` (airgapped) groups.
+ * Partition accounts into `team` (collaborative Muse accounts only) and `standalone` (airgapped
+ * Muse accounts plus all Hark / Hey Momo isolated accounts).
  * Within each group, pinned accounts appear first, followed by creation time ascending.
  */
 export function partitionAccounts(accounts: MuseAccount[]): PartitionedAccounts {
-  const sortFn = (a: MuseAccount, b: MuseAccount): number => {
-    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
-    return a.createdAt - b.createdAt
-  }
-
   const team: MuseAccount[] = []
   const standalone: MuseAccount[] = []
 
   for (const account of accounts) {
-    if (account.visibility === 'standalone') {
+    if (!providerSupportsTeamMode(account) || account.visibility === 'standalone') {
       standalone.push(account)
     } else {
       team.push(account)
     }
   }
 
-  team.sort(sortFn)
-  standalone.sort(sortFn)
+  team.sort(sortAccountsStable)
+  standalone.sort(sortAccountsStable)
   return { team, standalone }
 }
 
 /**
- * Filter accounts by name, manual `roleNote`, exit country, or IP.
+ * Group accounts by platform in canonical display order (`muse` -> `hark` -> `heymomo`),
+ * sorting pinned accounts first and then by creation time ascending inside each group.
+ */
+export function groupAccountsByProvider(accounts: MuseAccount[]): ProviderAccountGroup[] {
+  const buckets: Record<AccountProvider, MuseAccount[]> = {
+    muse: [],
+    hark: [],
+    heymomo: []
+  }
+
+  for (const account of accounts) {
+    buckets[resolveAccountProvider(account)].push(account)
+  }
+
+  return SITE_PROVIDER_IDS.map((provider) => ({
+    provider,
+    accounts: buckets[provider].slice().sort(sortAccountsStable)
+  }))
+}
+
+/**
+ * Filter accounts by name, platform label/host, manual `roleNote`, exit country, or IP.
  */
 export function filterAccountsByQuery(accounts: MuseAccount[], query: string): MuseAccount[] {
   const q = query.trim().toLowerCase()
   if (!q) return accounts
   return accounts.filter((acc) => {
+    const spec = getSiteProviderSpec(acc)
     return (
       acc.name.toLowerCase().includes(q) ||
       acc.roleNote.toLowerCase().includes(q) ||
+      spec.id.includes(q) ||
+      spec.name.toLowerCase().includes(q) ||
+      spec.shortName.toLowerCase().includes(q) ||
+      spec.displayHost.toLowerCase().includes(q) ||
       (acc.lastVerifiedCountry ?? '').toLowerCase().includes(q) ||
       (acc.lastVerifiedExitIp ?? '').toLowerCase().includes(q)
     )
@@ -227,8 +266,11 @@ export interface NetworkNotice {
   text: string
 }
 
-/** Why an account cannot use Muse right now, in words the user can act on. */
-export function getNetworkNotice(runtime?: AccountRuntimeSnapshot): NetworkNotice | undefined {
+/** Why an account cannot use its platform right now, in words the user can act on. */
+export function getNetworkNotice(
+  runtime?: AccountRuntimeSnapshot,
+  platformName = 'Muse'
+): NetworkNotice | undefined {
   const network = runtime?.network
   if (!network) return undefined
   if (network.nodeUnreachable) {
@@ -243,11 +285,11 @@ export function getNetworkNotice(runtime?: AccountRuntimeSnapshot): NetworkNotic
   if (network.pageLoadError) {
     const { message, nodeOk } = network.pageLoadError
     const hint = nodeOk
-      ? '节点本身能联网，可能是节点到 Muse 的线路问题，可以重新加载或更换节点。'
+      ? `节点本身能联网，可能是节点到 ${platformName} 的线路问题，可以重新加载或更换节点。`
       : network.proxyStatus === 'connected'
         ? '正在检查节点是否可用…'
         : '请检查网络后重新加载。'
-    return { tone: 'warning', text: `Muse 页面没有打开（${message}）。${hint}` }
+    return { tone: 'warning', text: `${platformName} 页面没有打开（${message}）。${hint}` }
   }
   return undefined
 }
@@ -255,16 +297,17 @@ export function getNetworkNotice(runtime?: AccountRuntimeSnapshot): NetworkNotic
 /** Toast content for the network audit of one account. */
 export function describeNetworkAudit(
   audit: NetworkAuditSnapshot,
-  sharedCount: number
+  sharedCount: number,
+  platformName = 'Muse'
 ): { tone: 'success' | 'warning' | 'error'; detail: string } {
-  const notice = getNetworkNotice({ network: audit } as AccountRuntimeSnapshot)
+  const notice = getNetworkNotice({ network: audit } as AccountRuntimeSnapshot, platformName)
   if (notice) return { tone: notice.tone, detail: notice.text }
   if (audit.proxyStatus !== 'connected') {
     return {
       tone: 'warning',
       detail:
         audit.proxyStatus === 'direct'
-          ? '当前为直连模式，Muse 看到的是本机网络出口'
+          ? `当前为直连模式，${platformName} 看到的是本机网络出口`
           : '账号还没有连接节点，打开账号后再体检'
     }
   }
@@ -360,7 +403,7 @@ export function getLiveStateMeta(
 
 /**
  * Parse `@name` mentions in a group room message.
- * Strictly ignores any `standalone` accounts even if passed in the input list.
+ * Strictly ignores any `standalone` or non-Muse accounts even if passed in the input list.
  */
 export function parseMentions(text: string, accounts: MuseAccount[]): MuseAccount[] {
   if (!text || accounts.length === 0) return []
@@ -395,7 +438,7 @@ export function parseMentions(text: string, accounts: MuseAccount[]): MuseAccoun
       if (!validBoundary) continue
 
       consumedLength = token.length
-      if (acc.visibility === 'team' && !matchedIds.has(acc.id)) {
+      if (providerSupportsTeamMode(acc) && acc.visibility === 'team' && !matchedIds.has(acc.id)) {
         matchedIds.add(acc.id)
         matched.push(acc)
       }

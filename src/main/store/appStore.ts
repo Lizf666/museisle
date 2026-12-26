@@ -44,6 +44,11 @@ import {
   unquarantinePoolSlot
 } from '@shared/proxyPool'
 import { parseProxyLine, proxyEndpointIdentity } from '@shared/proxyUrl'
+import {
+  getSiteProviderSpec,
+  normalizeAccountVisibilityForProvider,
+  resolveAccountProvider
+} from '@shared/siteProviders'
 import type {
   AppSettings,
   CreateAccountInput,
@@ -713,11 +718,22 @@ export class AppStore {
         usedPresetCounts.set(pid, (usedPresetCounts.get(pid) ?? 0) + 1)
       }
 
+      const provider = resolveAccountProvider(input.provider)
+      const providerSpec = getSiteProviderSpec(provider)
+      const sameProviderCount = accounts.filter(
+        (existing) => resolveAccountProvider(existing) === provider
+      ).length
+      const visibility = normalizeAccountVisibilityForProvider(
+        provider,
+        input.visibility ?? (providerSpec.supportsTeamMode ? 'team' : 'standalone')
+      )
+
       const account: MuseAccount = {
         id,
-        name: input.name.trim() || `Muse ${accounts.length + 1}`,
+        provider,
+        name: input.name.trim() || `${providerSpec.defaultAccountPrefix} ${sameProviderCount + 1}`,
         roleNote: input.roleNote?.trim() ?? '',
-        visibility: input.visibility ?? 'team',
+        visibility,
         pinned: Boolean(input.pinned),
         proxySlotId,
         ...(rawPoolId ? { proxyPoolId: rawPoolId } : {}),
@@ -867,11 +883,18 @@ export class AppStore {
             ? undefined
             : Boolean(patch.autoFailoverInPool)
 
+      const provider = resolveAccountProvider(prev)
+      const nextVisibility = normalizeAccountVisibilityForProvider(
+        provider,
+        patch.visibility ?? prev.visibility
+      )
+
       const updated: MuseAccount = {
         ...prev,
+        provider,
         name: patch.name !== undefined ? patch.name.trim() || prev.name : prev.name,
         roleNote: patch.roleNote !== undefined ? patch.roleNote.trim() : prev.roleNote,
-        visibility: patch.visibility ?? prev.visibility,
+        visibility: nextVisibility,
         pinned: patch.pinned ?? prev.pinned,
         proxySlotId: nextProxySlotId,
         proxyPoolId: nextProxyPoolId,

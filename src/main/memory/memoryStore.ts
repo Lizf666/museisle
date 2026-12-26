@@ -35,6 +35,7 @@ import {
   AccountNotFoundError,
   assertTeamAccount,
   canRecordMemory,
+  filterStandaloneAccounts,
   filterTeamAccounts
 } from '../security/visibilityGuard'
 import type { MuseLiveStateView } from '../orchestrator/dispatcherPort'
@@ -561,9 +562,7 @@ export class MemoryStore {
 
     // Hard airgap: only visible `team` accounts ever enter the Orchestrator context
     const teamAccounts = filterTeamAccounts(accounts)
-    const hiddenAccountIds = new Set(
-      accounts.filter((a) => a.visibility !== 'team').map((a) => a.id)
-    )
+    const hiddenAccountIds = new Set(filterStandaloneAccounts(accounts).map((a) => a.id))
 
     const stripHiddenLines = (md: string): string => {
       if (hiddenAccountIds.size === 0) return md
@@ -640,9 +639,7 @@ export class MemoryStore {
    */
   getWorkspaceBrief(days = 3, accounts?: readonly MuseAccount[], now = new Date()): string {
     const safeDays = Math.max(1, Math.min(14, Math.round(days)))
-    const hiddenIds = new Set(
-      (accounts ?? []).filter((a) => a.visibility !== 'team').map((a) => a.id)
-    )
+    const hiddenIds = new Set(filterStandaloneAccounts(accounts ?? []).map((a) => a.id))
     const clean = (text: string): string => {
       if (hiddenIds.size === 0) return text
       return text
@@ -698,7 +695,7 @@ export class MemoryStore {
       ? new Set(filterTeamAccounts(opts.accounts).map((a) => a.id))
       : null
     const hiddenIds = opts?.accounts
-      ? new Set(opts.accounts.filter((a) => a.visibility !== 'team').map((a) => a.id))
+      ? new Set(filterStandaloneAccounts(opts.accounts).map((a) => a.id))
       : new Set<string>()
 
     interface SearchDoc {

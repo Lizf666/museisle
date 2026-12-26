@@ -36,7 +36,14 @@ import {
   normalizeSlotPoolId,
   pickBestSlotInPool
 } from '@shared/proxyPool'
+import {
+  SITE_PROVIDER_IDS,
+  SITE_PROVIDERS,
+  getSiteProviderSpec,
+  resolveAccountProvider
+} from '@shared/siteProviders'
 import type {
+  AccountProvider,
   AccountVisibility,
   DeviceOsFamily,
   DeviceOsPreference,
@@ -44,6 +51,7 @@ import type {
   MuseAccount,
   ProxySlot
 } from '@shared/types'
+import { ProviderIcon } from '@/components/common/BrandIcons'
 import { cn } from '@/lib/cn'
 import { getMuseIsleApi } from '@/lib/ipcClient'
 import { useAppStore } from '@/store/useAppStore'
@@ -221,6 +229,7 @@ export function AccountModal() {
     getMuseIsleApi()?.platform ?? (typeof navigator !== 'undefined' ? navigator.platform : undefined)
   )
 
+  const [provider, setProvider] = useState<AccountProvider>('muse')
   const [name, setName] = useState('')
   const [roleNote, setRoleNote] = useState('')
   const [visibility, setVisibility] = useState<AccountVisibility>('team')
@@ -246,9 +255,13 @@ export function AccountModal() {
     setChosenProxySelection(null)
 
     if (editingAccount) {
+      const resolvedProvider = resolveAccountProvider(editingAccount)
+      setProvider(resolvedProvider)
       setName(editingAccount.name)
       setRoleNote(editingAccount.roleNote)
-      setVisibility(editingAccount.visibility)
+      setVisibility(
+        SITE_PROVIDERS[resolvedProvider].supportsTeamMode ? editingAccount.visibility : 'standalone'
+      )
       setAutoFailoverOverride(
         editingAccount.autoFailoverInPool !== undefined
           ? Boolean(editingAccount.autoFailoverInPool)
@@ -265,9 +278,14 @@ export function AccountModal() {
       )
       setDeviceOs(inferDeviceOsFromFingerprint(editingAccount.fingerprint))
     } else {
+      const initialProvider = resolveAccountProvider(accountModal.defaultProvider)
+      const spec = SITE_PROVIDERS[initialProvider]
+      setProvider(initialProvider)
       setName('')
       setRoleNote('')
-      setVisibility(accountModal.defaultVisibility ?? 'team')
+      setVisibility(
+        spec.supportsTeamMode ? (accountModal.defaultVisibility ?? 'team') : 'standalone'
+      )
       setAutoFailoverOverride(null)
       setStrictProxyOnly(true)
       setPinned(false)
@@ -289,6 +307,13 @@ export function AccountModal() {
   }, [accountModal.open, closeAccountModal])
 
   if (!accountModal.open) return null
+
+  const effectiveProvider: AccountProvider = editingAccount
+    ? resolveAccountProvider(editingAccount)
+    : provider
+  const providerSpec = getSiteProviderSpec(effectiveProvider)
+  const supportsTeamMode = providerSpec.supportsTeamMode
+  const effectiveVisibility: AccountVisibility = supportsTeamMode ? visibility : 'standalone'
 
   const proxySelection =
     chosenProxySelection ??
@@ -446,7 +471,7 @@ export function AccountModal() {
         await updateAccount(editingAccount.id, {
           name: trimmedName,
           roleNote: roleNote.trim(),
-          visibility,
+          visibility: effectiveVisibility,
           ...(isPoolBindingSelection
             ? {
                 proxyPoolId: selectedPoolIdForBinding,
@@ -483,9 +508,10 @@ export function AccountModal() {
         })
       } else {
         await createAccount({
+          provider: effectiveProvider,
           name: trimmedName,
           roleNote: roleNote.trim(),
-          visibility,
+          visibility: effectiveVisibility,
           ...(isPoolBindingSelection
             ? {
                 proxyPoolId: selectedPoolIdForBinding,
@@ -525,7 +551,9 @@ export function AccountModal() {
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <div>
             <h2 className="text-[15px] font-semibold text-ink">
-              {editingAccount ? '编辑 Muse 账号与防连坐配置' : '添加 Muse 独立账号'}
+              {editingAccount
+                ? `编辑 ${providerSpec.name} 账号与防连坐配置`
+                : `添加 ${providerSpec.name} 独立账号`}
             </h2>
             <p className="mt-0.5 text-[12px] text-ink-muted">
               独立会话分区 ·{' '}
@@ -549,6 +577,78 @@ export function AccountModal() {
         {/* Form Body */}
         <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col">
           <div className="space-y-4 overflow-y-auto px-5 py-4">
+            {/* Platform Selector (create) or Locked Badge (edit) */}
+            <div>
+              <label className="mb-1.5 block text-[12.5px] font-medium text-ink">
+                目标平台
+              </label>
+              {editingAccount ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-sunken/70 px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <ProviderIcon provider={effectiveProvider} size={18} />
+                    <div>
+                      <div className="text-[12.5px] font-semibold text-ink">
+                        {providerSpec.name}
+                      </div>
+                      <div className="font-mono text-[11px] text-ink-muted">
+                        {providerSpec.displayHost}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="rounded-md border border-line bg-surface px-2 py-0.5 text-[10.5px] text-ink-secondary">
+                    {supportsTeamMode ? '支持协作 / 独立隔离' : '纯强隔离 · 零脚本注入'}
+                  </span>
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-2">
+                  {SITE_PROVIDER_IDS.map((pid) => {
+                    const spec = SITE_PROVIDERS[pid]
+                    const active = effectiveProvider === pid
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        onClick={() => {
+                          setProvider(pid)
+                          if (!spec.supportsTeamMode) {
+                            setVisibility('standalone')
+                          } else {
+                            setVisibility(accountModal.defaultVisibility ?? 'team')
+                          }
+                        }}
+                        className={cn(
+                          'press flex flex-col items-start rounded-xl border px-2.5 py-2.5 text-left transition-colors',
+                          active
+                            ? 'border-accent-500 bg-accent-50/70'
+                            : 'border-line bg-main hover:border-line-strong'
+                        )}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <ProviderIcon provider={pid} size={18} />
+                          <span
+                            className={cn(
+                              'rounded px-1.5 py-0.5 text-[9.5px] font-medium leading-none',
+                              spec.supportsTeamMode
+                                ? 'bg-accent-500/12 text-accent-600'
+                                : 'bg-sunken text-ink-muted'
+                            )}
+                          >
+                            {spec.supportsTeamMode ? '协作/隔离' : '纯隔离'}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 text-[12.5px] font-semibold text-ink">
+                          {spec.name}
+                        </div>
+                        <div className="truncate font-mono text-[10.5px] text-ink-muted">
+                          {spec.displayHost}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
             {/* Account Name */}
             <div>
               <label className="mb-1.5 block text-[12.5px] font-medium text-ink">
@@ -557,7 +657,13 @@ export function AccountModal() {
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="例如：Muse · 架构审查"
+                placeholder={
+                  effectiveProvider === 'hark'
+                    ? '例如：Hark · 调研主号'
+                    : effectiveProvider === 'heymomo'
+                      ? '例如：Hey Momo · 日常号'
+                      : '例如：Muse · 架构审查'
+                }
                 autoFocus
                 className="w-full rounded-xl border border-line-strong bg-main px-3 py-2 text-[13px] text-ink placeholder:text-ink-faint focus:border-accent-500"
               />
@@ -570,75 +676,99 @@ export function AccountModal() {
                   身份备注 (Role Note)
                 </label>
                 <span className="text-[11px] text-ink-muted">
-                  协调者选人与 MCP 路由的第一依据
+                  {supportsTeamMode
+                    ? '协调者选人与 MCP 路由的第一依据'
+                    : '仅用于侧边栏与搜索辨识，不暴露给协作'}
                 </span>
               </div>
               <textarea
                 rows={2}
                 value={roleNote}
                 onChange={(e) => setRoleNote(e.target.value)}
-                placeholder="例如：负责代码审查与架构拆解、擅长 TypeScript / Rust 系统设计"
+                placeholder={
+                  supportsTeamMode
+                    ? '例如：负责代码审查与架构拆解、擅长 TypeScript / Rust 系统设计'
+                    : `例如：${providerSpec.name} 主号 / 独立测试环境`
+                }
                 className="w-full resize-none rounded-xl border border-line-strong bg-main px-3 py-2 text-[13px] text-ink placeholder:text-ink-faint focus:border-accent-500"
               />
-              <div className="mt-1.5 flex flex-wrap gap-1">
-                {ROLE_NOTE_EXAMPLES.map((example) => (
-                  <button
-                    key={example}
-                    type="button"
-                    onClick={() => setRoleNote(example)}
-                    className="rounded-md border border-line bg-sunken px-2 py-0.5 text-[11px] text-ink-secondary hover:border-line-strong hover:text-ink"
-                  >
-                    <Sparkles className="mr-1 inline size-2.5 text-accent-500" />
-                    {example.slice(0, 14)}…
-                  </button>
-                ))}
-              </div>
+              {supportsTeamMode && (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {ROLE_NOTE_EXAMPLES.map((example) => (
+                    <button
+                      key={example}
+                      type="button"
+                      onClick={() => setRoleNote(example)}
+                      className="rounded-md border border-line bg-sunken px-2 py-0.5 text-[11px] text-ink-secondary hover:border-line-strong hover:text-ink"
+                    >
+                      <Sparkles className="mr-1 inline size-2.5 text-accent-500" />
+                      {example.slice(0, 14)}…
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Visibility Mode Selector */}
+            {/* Visibility Mode Selector (Muse only; Hark / Hey Momo are strictly pure isolated standalone) */}
             <div>
               <label className="mb-1.5 block text-[12.5px] font-medium text-ink">
                 协作可见性模式
               </label>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setVisibility('team')}
-                  className={cn(
-                    'press flex flex-col items-start rounded-xl border p-3 text-left transition-colors',
-                    visibility === 'team'
-                      ? 'border-accent-500 bg-accent-50/70'
-                      : 'border-line bg-main hover:border-line-strong'
-                  )}
-                >
-                  <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
-                    <Users className="size-4 text-accent-500" />
-                    <span>👥 协作团队（默认）</span>
-                  </div>
-                  <p className="mt-1 text-[11.5px] leading-4 text-ink-secondary">
-                    可被内置协调者、协作群聊与本地 MCP 发现并按需派发任务。
-                  </p>
-                </button>
+              {supportsTeamMode ? (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setVisibility('team')}
+                    className={cn(
+                      'press flex flex-col items-start rounded-xl border p-3 text-left transition-colors',
+                      visibility === 'team'
+                        ? 'border-accent-500 bg-accent-50/70'
+                        : 'border-line bg-main hover:border-line-strong'
+                    )}
+                  >
+                    <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+                      <Users className="size-4 text-accent-500" />
+                      <span>👥 协作团队（默认）</span>
+                    </div>
+                    <p className="mt-1 text-[11.5px] leading-4 text-ink-secondary">
+                      可被内置协调者、协作群聊与本地 MCP 发现并按需派发任务。
+                    </p>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setVisibility('standalone')}
-                  className={cn(
-                    'press flex flex-col items-start rounded-xl border p-3 text-left transition-colors',
-                    visibility === 'standalone'
-                      ? 'border-[var(--color-standalone-ink)] bg-[var(--color-standalone-bg)]'
-                      : 'border-line bg-main hover:border-line-strong'
-                  )}
-                >
-                  <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
-                    <Lock className="size-4 text-[var(--color-standalone-ink)]" />
-                    <span>🔒 独立空间</span>
+                  <button
+                    type="button"
+                    onClick={() => setVisibility('standalone')}
+                    className={cn(
+                      'press flex flex-col items-start rounded-xl border p-3 text-left transition-colors',
+                      visibility === 'standalone'
+                        ? 'border-[var(--color-standalone-ink)] bg-[var(--color-standalone-bg)]'
+                        : 'border-line bg-main hover:border-line-strong'
+                    )}
+                  >
+                    <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+                      <Lock className="size-4 text-[var(--color-standalone-ink)]" />
+                      <span>🔒 独立空间</span>
+                    </div>
+                    <p className="mt-1 text-[11.5px] leading-4 text-ink-secondary">
+                      对协调者 / 群聊 / MCP / 日记彻底不可见，且零脚本注入。
+                    </p>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2.5 rounded-xl border border-[var(--color-standalone-border)] bg-[var(--color-standalone-bg)] p-3">
+                  <Lock className="mt-0.5 size-4 shrink-0 text-[var(--color-standalone-ink)]" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12.5px] font-semibold text-ink">
+                      纯强隔离独立空间（零脚本注入）
+                    </div>
+                    <p className="mt-0.5 text-[11.5px] leading-4 text-ink-secondary">
+                      {providerSpec.name} 账号复用与 Muse 完全一致的独立分区、专属代理桥接、TUN
+                      绕过、防送中与设备指纹；始终不注入任何页面脚本，对协调者、协作群聊、记忆与本地
+                      MCP 完全不可见。
+                    </p>
                   </div>
-                  <p className="mt-1 text-[11.5px] leading-4 text-ink-secondary">
-                    对协调者 / 群聊 / MCP / 日记彻底不可见，且零脚本注入。
-                  </p>
-                </button>
-              </div>
+                </div>
+              )}
             </div>
 
             {/* Proxy Pool Selector */}

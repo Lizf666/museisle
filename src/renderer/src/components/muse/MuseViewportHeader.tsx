@@ -17,8 +17,9 @@ import {
   getSlotAssignedAccountIds,
   normalizeSlotPoolId
 } from '@shared/proxyPool'
+import { getSiteProviderSpec, providerSupportsTeamMode } from '@shared/siteProviders'
 import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/types'
-import { MuseAvatar } from '@/components/common/BrandIcons'
+import { MuseAvatar, ProviderIcon } from '@/components/common/BrandIcons'
 import { cn } from '@/lib/cn'
 import { getMuseIsleApi } from '@/lib/ipcClient'
 import {
@@ -101,9 +102,11 @@ export function MuseViewportHeader({
     }
   }, [netPopoverOpen])
 
+  const providerSpec = getSiteProviderSpec(account)
+  const supportsTeamMode = providerSupportsTeamMode(account)
   const liveMeta = getLiveStateMeta(runtime?.liveState, account.health)
   const proxyBadge = formatProxyBadge(account, proxySlot, runtime)
-  const isStandalone = account.visibility === 'standalone'
+  const isStandalone = !supportsTeamMode || account.visibility === 'standalone'
   const maxAccountsPerProxy = clampMaxAccountsPerProxy(settings.isolation.maxAccountsPerProxy)
   const slotAssignedCount = proxySlot ? getSlotAssignedAccountIds(proxySlot).length : 0
   const ipUsage = getAccountIpUsage(account, accounts, proxies, runtimeStatus?.accounts)
@@ -123,7 +126,7 @@ export function MuseViewportHeader({
     runtime?.network.relayEndpoint ||
     (settings.isolation.relayProxyEnabled ? settings.isolation.relayProxyUrl?.trim() : undefined)
 
-  const networkNotice = getNetworkNotice(runtime)
+  const networkNotice = getNetworkNotice(runtime, providerSpec.name)
   // Without a working connection, stored results describe the past and must not look current.
   const networkLive = isNetworkLive(runtime)
   const pastPrefix = networkLive ? '' : '上次 '
@@ -159,7 +162,11 @@ export function MuseViewportHeader({
       const snapshot = await api.accounts.networkAudit(account.id)
       pushToast({
         title: `防泄漏体检 · ${account.name}`,
-        ...describeNetworkAudit(snapshot, snapshot.ipSharedAccountCount ?? ipSharedCount)
+        ...describeNetworkAudit(
+          snapshot,
+          snapshot.ipSharedAccountCount ?? ipSharedCount,
+          providerSpec.name
+        )
       })
     } catch (err) {
       pushToast({
@@ -183,11 +190,12 @@ export function MuseViewportHeader({
 
   return (
     <div className="relative z-10 flex h-[46px] shrink-0 items-center justify-between gap-2.5 border-b border-line bg-surface/95 px-3.5 backdrop-blur-md select-none">
-      {/* Left: Avatar + Account Name + Hairline Divider + Inline Editable Role Note */}
+      {/* Left: Avatar + Account Name + Optional Platform Pill + Hairline Divider + Inline Editable Role Note */}
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <MuseAvatar
           accountId={account.id}
           name={account.name}
+          provider={account.provider}
           avatar={account.avatar}
           size={24}
           statusDotClass={liveMeta.dotClass}
@@ -198,6 +206,16 @@ export function MuseViewportHeader({
         <span className="max-w-[148px] shrink-0 truncate text-[13.5px] font-semibold tracking-[-0.01em] text-ink">
           {account.name}
         </span>
+
+        {!supportsTeamMode && (
+          <span
+            title={`${providerSpec.name} (${providerSpec.displayHost})`}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line bg-sunken px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-ink-secondary"
+          >
+            <ProviderIcon provider={providerSpec.id} size={11} />
+            <span>{providerSpec.shortName}</span>
+          </span>
+        )}
 
         <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-line-strong" />
 
@@ -218,7 +236,11 @@ export function MuseViewportHeader({
                 }
               }}
               onBlur={() => void commitNote()}
-              placeholder="添加角色分工备注（协调者选人依据）…"
+              placeholder={
+                supportsTeamMode
+                  ? '添加角色分工备注（协调者选人依据）…'
+                  : `添加 ${providerSpec.name} 账号备注…`
+              }
               className="min-w-0 flex-1 rounded-[6px] border border-line-strong bg-surface px-2 py-0.5 text-[12px] text-ink shadow-hairline placeholder:text-ink-faint"
             />
             <button
@@ -238,7 +260,7 @@ export function MuseViewportHeader({
               setDraftNote(account.roleNote)
               setEditingNote(true)
             }}
-            title={account.roleNote || '点击添加该 Muse 的身份备注'}
+            title={account.roleNote || `点击添加该 ${providerSpec.name} 账号的备注`}
             className="group/note flex min-w-0 max-w-[280px] items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-left text-[12px] text-ink-muted transition-colors hover:bg-sunken hover:text-ink-secondary"
           >
             <span className={cn('truncate', !account.roleNote && 'text-ink-faint')}>
@@ -527,25 +549,35 @@ export function MuseViewportHeader({
           )}
         </div>
 
-        {/* Visibility toggle pill */}
-        <button
-          type="button"
-          onClick={() => openVisibilityModal(account.id, isStandalone ? 'team' : 'standalone')}
-          title={
-            isStandalone
-              ? '独立空间（点击切换为协作团队）'
-              : '协作团队（点击切换为独立不可见）'
-          }
-          className={cn(
-            'press inline-flex h-[26px] items-center gap-1 rounded-[7px] border px-2 text-[11.5px] font-medium transition-colors',
-            isStandalone
-              ? 'border-[var(--color-standalone-border)] bg-[var(--color-standalone-bg)] text-[var(--color-standalone-ink)] hover:text-ink'
-              : 'border-line bg-sunken text-ink-secondary hover:border-line-strong hover:text-ink'
-          )}
-        >
-          {isStandalone ? <Lock className="size-3" /> : <Users className="size-3" />}
-          <span>{isStandalone ? '独立' : '协作'}</span>
-        </button>
+        {/* Visibility toggle pill (Muse only; Hark / Hey Momo are locked to pure isolation) */}
+        {supportsTeamMode ? (
+          <button
+            type="button"
+            onClick={() => openVisibilityModal(account.id, isStandalone ? 'team' : 'standalone')}
+            title={
+              isStandalone
+                ? '独立空间（点击切换为协作团队）'
+                : '协作团队（点击切换为独立不可见）'
+            }
+            className={cn(
+              'press inline-flex h-[26px] items-center gap-1 rounded-[7px] border px-2 text-[11.5px] font-medium transition-colors',
+              isStandalone
+                ? 'border-[var(--color-standalone-border)] bg-[var(--color-standalone-bg)] text-[var(--color-standalone-ink)] hover:text-ink'
+                : 'border-line bg-sunken text-ink-secondary hover:border-line-strong hover:text-ink'
+            )}
+          >
+            {isStandalone ? <Lock className="size-3" /> : <Users className="size-3" />}
+            <span>{isStandalone ? '独立' : '协作'}</span>
+          </button>
+        ) : (
+          <span
+            title={`${providerSpec.name} 纯强隔离模式 · 零脚本注入 · 不参与协作与 MCP`}
+            className="inline-flex h-[26px] items-center gap-1 rounded-[7px] border border-[var(--color-standalone-border)] bg-[var(--color-standalone-bg)] px-2 text-[11.5px] font-medium text-[var(--color-standalone-ink)]"
+          >
+            <Lock className="size-3" />
+            <span>纯隔离</span>
+          </span>
+        )}
 
         <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-line" />
 
@@ -593,7 +625,7 @@ export function MuseViewportHeader({
         {/* Reload */}
         <button
           type="button"
-          title="刷新原生 Muse 视图"
+          title={`刷新原生 ${providerSpec.name} 视图`}
           onClick={() => void handleReload()}
           className="press-icon grid size-7 place-items-center rounded-[7px] text-ink-muted hover:bg-hover hover:text-ink"
         >

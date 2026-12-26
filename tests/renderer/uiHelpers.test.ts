@@ -15,6 +15,7 @@ import {
   getAvatarMeta,
   getLiveStateMeta,
   getNetworkNotice,
+  groupAccountsByProvider,
   isNetworkLive,
   parseMentions,
   partitionAccounts,
@@ -411,13 +412,90 @@ describe('useAppStore UI state & theme defaults', () => {
     expect(useAppStore.getState().accountModal).toEqual({
       open: true,
       mode: 'create',
+      defaultProvider: 'muse',
       defaultVisibility: 'standalone'
     })
+    store.openCreateAccountModal('team', 'hark')
+    expect(useAppStore.getState().accountModal).toEqual({
+      open: true,
+      mode: 'create',
+      defaultProvider: 'hark',
+      defaultVisibility: 'standalone'
+    })
+    store.toggleProviderCollapsed('hark')
+    expect(useAppStore.getState().collapsedProviders.hark).toBe(true)
+    store.toggleProviderCollapsed('hark')
+    expect(useAppStore.getState().collapsedProviders.hark).toBe(false)
     store.closeAccountModal()
     expect(useAppStore.getState().accountModal.open).toBe(false)
 
     store.selectAccount('acc-1')
     expect(useAppStore.getState().selectedAccountId).toBe('acc-1')
     expect(useAppStore.getState().activeRoute).toBe('muse')
+  })
+})
+
+describe('Multi-platform grouping & isolation in renderer helpers', () => {
+  it('groups Muse, Hark, and Hey Momo in canonical order and excludes non-Muse from team and mentions', () => {
+    const legacyMuse = makeAccount({
+      id: 'm-legacy',
+      name: 'Muse Legacy',
+      provider: undefined,
+      visibility: 'team',
+      pinned: false,
+      createdAt: 100
+    })
+    const pinnedMuse = makeAccount({
+      id: 'm-pinned',
+      name: 'Muse Pinned',
+      provider: 'muse',
+      visibility: 'team',
+      pinned: true,
+      createdAt: 200
+    })
+    const tamperedHark = makeAccount({
+      id: 'h-1',
+      name: 'Hark Lab',
+      provider: 'hark',
+      visibility: 'team',
+      pinned: false,
+      createdAt: 300
+    })
+    const momo = makeAccount({
+      id: 'mo-1',
+      name: 'Momo Daily',
+      provider: 'heymomo',
+      visibility: 'standalone',
+      pinned: false,
+      createdAt: 400
+    })
+
+    const groups = groupAccountsByProvider([legacyMuse, pinnedMuse, tamperedHark, momo])
+    expect(groups.map((g) => g.provider)).toEqual(['muse', 'hark', 'heymomo'])
+    expect(groups[0]!.accounts.map((a) => a.id)).toEqual(['m-pinned', 'm-legacy'])
+    expect(groups[1]!.accounts.map((a) => a.id)).toEqual(['h-1'])
+    expect(groups[2]!.accounts.map((a) => a.id)).toEqual(['mo-1'])
+
+    const partitioned = partitionAccounts([legacyMuse, tamperedHark, momo])
+    expect(partitioned.team.map((a) => a.id)).toEqual(['m-legacy'])
+    expect(partitioned.standalone.map((a) => a.id)).toEqual(['h-1', 'mo-1'])
+
+    expect(
+      parseMentions('@Hark Lab @Momo Daily @Muse Legacy 请处理', [
+        legacyMuse,
+        tamperedHark,
+        momo
+      ]).map((a) => a.id)
+    ).toEqual(['m-legacy'])
+
+    expect(filterAccountsByQuery([legacyMuse, tamperedHark, momo], 'hark').map((a) => a.id)).toEqual([
+      'h-1'
+    ])
+    expect(filterAccountsByQuery([legacyMuse, tamperedHark, momo], 'momo').map((a) => a.id)).toEqual([
+      'mo-1'
+    ])
+    expect(
+      filterAccountsByQuery([legacyMuse, tamperedHark, momo], 'hey-momo.com').map((a) => a.id)
+    ).toEqual(['mo-1'])
   })
 })

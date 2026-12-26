@@ -24,6 +24,7 @@ import {
   resolveChainedRelayUrl,
   sanitizeProxyEndpoint
 } from '@shared/proxyUrl'
+import { getAccountEntryUrl, resolveAccountProvider } from '@shared/siteProviders'
 import type {
   AccountLiveState,
   AccountRuntimeSnapshot,
@@ -40,7 +41,7 @@ import type {
   TunBypassIssueReason,
   ViewBounds
 } from '@shared/types'
-import { canInjectMuseBridge } from '../security/visibilityGuard'
+import { canInjectMuseBridge, isTeamAccount } from '../security/visibilityGuard'
 import type { AppStore } from '../store/appStore'
 import type { SecretStore } from '../store/secretStore'
 import { applyFingerprintViaCdp, detachFingerprintDebugger } from './fingerprintProfile'
@@ -1049,7 +1050,7 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
     let teamAccounts = 0
     let standaloneAccounts = 0
     for (const account of accounts) {
-      if (account.visibility === 'team') teamAccounts += 1
+      if (isTeamAccount(account)) teamAccounts += 1
       else standaloneAccounts += 1
       accountSnapshots[account.id] = this.getAccountRuntimeSnapshot(account.id, {
         accounts,
@@ -1377,11 +1378,12 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       }
       this.syncAttachedViews()
       if (loadMuse && !managed.loadedEntryUrl && !managed.view.webContents.isDestroyed()) {
+        const entryUrl = getAccountEntryUrl(account)
         managed.loadedEntryUrl = true
         try {
-          await managed.view.webContents.loadURL(MUSE_ENTRY_URL)
+          await managed.view.webContents.loadURL(entryUrl)
           if (!managed.view.webContents.isDestroyed()) {
-            state.url = managed.view.webContents.getURL() || MUSE_ENTRY_URL
+            state.url = managed.view.webContents.getURL() || entryUrl
           }
           if (state.liveState === 'connecting') {
             state.liveState = 'idle'
@@ -1792,9 +1794,10 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
         // Disable non-proxied WebRTC UDP to prevent local LAN/WAN IP leaks.
         view.webContents.setWebRTCIPHandlingPolicy?.('disable_non_proxied_udp')
 
-        // Confine Muse & OAuth popups strictly to this account's partition & latest fingerprint.
+        // Confine platform & OAuth popups strictly to this account's partition & latest fingerprint.
         attachOAuthPopupGuard(view.webContents, {
           partition,
+          provider: resolveAccountProvider(account),
           fingerprint: account.fingerprint,
           getFingerprint: () => this.store.getAccount(account.id)?.fingerprint ?? account.fingerprint,
           openExternal: this.deps.openExternal
@@ -1858,18 +1861,19 @@ export class ElectronIsolatedRuntime implements AccountRuntimeProvider {
       await this.stopSlotTunnelIfUnused(originalBinding.proxySlotId, account.id)
     }
 
-    // Attach the view immediately before awaiting `loadURL(MUSE_ENTRY_URL)` so Chromium
+    // Attach the view immediately before awaiting `loadURL(entryUrl)` so Chromium
     // renders progressively instead of keeping the user stuck on a static placeholder.
     this.syncAttachedViews()
     this.emitRuntimeUpdated()
 
-    // Step 6: Load https://muse.ai ONLY after proxyReady + verification pass.
+    // Step 6: Load the account's target platform entry URL ONLY after proxyReady + verification pass.
     if (loadMuse && !managed.loadedEntryUrl && !managed.view.webContents.isDestroyed()) {
+      const entryUrl = getAccountEntryUrl(account)
       managed.loadedEntryUrl = true
       try {
-        await managed.view.webContents.loadURL(MUSE_ENTRY_URL)
+        await managed.view.webContents.loadURL(entryUrl)
         if (!managed.view.webContents.isDestroyed()) {
-          state.url = managed.view.webContents.getURL() || MUSE_ENTRY_URL
+          state.url = managed.view.webContents.getURL() || entryUrl
         }
         if (state.liveState === 'connecting') {
           state.liveState = 'idle'

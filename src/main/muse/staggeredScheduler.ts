@@ -21,7 +21,7 @@ import type {
   TaskStatus
 } from '@shared/types'
 import type { AccountRuntimeProvider } from '../isolation/runtimeProvider'
-import { assertTeamAccount, filterTeamTasks } from '../security/visibilityGuard'
+import { assertTeamAccount, filterTeamTasks, isTeamAccount } from '../security/visibilityGuard'
 import type { AppStore } from '../store/appStore'
 import type { MuseBridge } from './museBridge'
 import type { MuseReplyResult } from './museSiteAdapter'
@@ -264,7 +264,7 @@ export class StaggeredTaskScheduler implements MuseTaskDispatcher {
     const accounts = this.store.listAccounts()
     const result: Record<string, MuseLiveStateView> = {}
     for (const account of accounts) {
-      if (account.visibility !== 'team') continue
+      if (!isTeamAccount(account)) continue
       const queuedCount = this.accountQueues.get(account.id)?.length ?? 0
       if (this.runtime) {
         const snap = this.runtime.getAccountRuntimeSnapshot(account.id)

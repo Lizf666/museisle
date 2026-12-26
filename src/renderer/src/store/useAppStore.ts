@@ -4,7 +4,9 @@ import type {
   McpServerStatus,
   OrchestratorStreamEvent
 } from '@shared/ipc'
+import { getSiteProviderSpec, resolveAccountProvider } from '@shared/siteProviders'
 import type {
+  AccountProvider,
   AppSettings,
   CreateAccountInput,
   CreateProxyPoolInput,
@@ -39,6 +41,7 @@ export interface AccountModalState {
   mode: 'create' | 'edit'
   accountId?: string
   defaultVisibility?: 'team' | 'standalone'
+  defaultProvider?: AccountProvider
 }
 
 export interface VisibilityToggleModalState {
@@ -146,6 +149,7 @@ export interface AppStoreState {
   secondaryAccountId: string | null
   selectedRoomId: string | null
   standaloneCollapsed: boolean
+  collapsedProviders: Record<AccountProvider, boolean>
   theme: ThemeMode
   overlayLockCount: number
 
@@ -184,11 +188,15 @@ export interface AppStoreState {
   setSecondaryAccount: (accountId: string | null) => Promise<void>
   selectRoom: (roomId: string | null) => Promise<void>
   toggleStandaloneCollapsed: () => void
+  toggleProviderCollapsed: (provider: AccountProvider) => void
   setTheme: (theme: ThemeMode) => Promise<void>
   acquireOverlayLock: () => () => void
 
   // Modal controls
-  openCreateAccountModal: (defaultVisibility?: 'team' | 'standalone') => void
+  openCreateAccountModal: (
+    defaultVisibility?: 'team' | 'standalone',
+    defaultProvider?: AccountProvider
+  ) => void
   openEditAccountModal: (accountId: string) => void
   closeAccountModal: () => void
   openVisibilityModal: (accountId: string, targetVisibility: 'team' | 'standalone') => void
@@ -283,6 +291,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   secondaryAccountId: null,
   selectedRoomId: null,
   standaloneCollapsed: false,
+  collapsedProviders: {
+    muse: false,
+    hark: false,
+    heymomo: false
+  },
   theme: 'light',
   overlayLockCount: 0,
 
@@ -695,6 +708,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((state) => ({ standaloneCollapsed: !state.standaloneCollapsed }))
   },
 
+  toggleProviderCollapsed: (provider) => {
+    set((state) => ({
+      collapsedProviders: {
+        ...state.collapsedProviders,
+        [provider]: !state.collapsedProviders[provider]
+      }
+    }))
+  },
+
   setTheme: async (theme) => {
     applyThemeToDocument(theme)
     set((state) => ({
@@ -717,9 +739,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
-  openCreateAccountModal: (defaultVisibility = 'team') => {
+  openCreateAccountModal: (defaultVisibility = 'team', defaultProvider = 'muse') => {
+    const resolvedProvider = resolveAccountProvider(defaultProvider)
+    const spec = getSiteProviderSpec(resolvedProvider)
     set({
-      accountModal: { open: true, mode: 'create', defaultVisibility }
+      accountModal: {
+        open: true,
+        mode: 'create',
+        defaultProvider: resolvedProvider,
+        defaultVisibility: spec.supportsTeamMode ? defaultVisibility : 'standalone'
+      }
     })
   },
 
@@ -791,14 +820,23 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (!api) return null
     const created = await api.accounts.create(input)
     await get().refreshAccounts()
-    set({
+    const createdSpec = getSiteProviderSpec(created)
+    set((state) => ({
       selectedAccountId: created.id,
-      activeRoute: 'muse'
-    })
+      activeRoute: 'muse',
+      collapsedProviders: {
+        ...state.collapsedProviders,
+        [createdSpec.id]: false
+      }
+    }))
     get().pushToast({
       tone: 'success',
-      title: `已创建 Muse 账号「${created.name}」`,
-      detail: created.visibility === 'standalone' ? '已启用独立不可见隔离模式（零脚本注入）' : '已加入协作团队'
+      title: `已创建 ${createdSpec.name} 账号「${created.name}」`,
+      detail: !createdSpec.supportsTeamMode
+        ? '已启用纯强隔离模式（零脚本注入 · 独立代理与指纹）'
+        : created.visibility === 'standalone'
+          ? '已启用独立不可见隔离模式（零脚本注入）'
+          : '已加入协作团队'
     })
     return created
   },

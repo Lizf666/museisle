@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Lock, ShieldCheck, Users, X } from 'lucide-react'
+import { providerSupportsTeamMode } from '@shared/siteProviders'
 import { cn } from '@/lib/cn'
 import { useAppStore } from '@/store/useAppStore'
 
@@ -32,7 +33,7 @@ export function VisibilityToggleModal() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [visibilityModal.open, closeVisibilityModal])
 
-  if (!visibilityModal.open || !account) return null
+  if (!visibilityModal.open || !account || !providerSupportsTeamMode(account)) return null
 
   const handleConfirm = async () => {
     setSubmitting(true)

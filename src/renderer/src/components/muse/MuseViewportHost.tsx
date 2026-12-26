@@ -8,8 +8,9 @@ import {
   ShieldOff,
   SlidersHorizontal
 } from 'lucide-react'
+import { getAccountEntryUrl, getSiteProviderSpec } from '@shared/siteProviders'
 import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/types'
-import { MuseIsleLogo } from '@/components/common/BrandIcons'
+import { MuseIsleLogo, ProviderIcon } from '@/components/common/BrandIcons'
 import { getMuseIsleApi } from '@/lib/ipcClient'
 import { cn } from '@/lib/cn'
 import { computeSplitBounds, getNetworkNotice, shouldHideNativeViews } from '@/lib/uiHelpers'
@@ -37,6 +38,7 @@ function BlockingBanner({
   onRestore,
   verifying
 }: BlockingBannerProps) {
+  const entryUrl = getAccountEntryUrl(account)
   const isQuarantined = account.health === 'quarantined' || account.health === 'banned'
   const isMissingProxy = !account.proxySlotId
   const reason =
@@ -47,7 +49,7 @@ function BlockingBanner({
       : isMissingProxy && account.proxyPoolId
         ? '所绑定的代理池内暂无可用节点，已断网保护（不会改走本机网络）。补充或刷新节点后，点击「重新验真出口 IP」即可。'
         : isMissingProxy
-          ? '当前账号开启了「严格防连坐模式」，但尚未绑定静态代理。系统已拒绝加载 https://muse.ai 以防止暴露本机 IP。'
+          ? `当前账号开启了「严格防连坐模式」，但尚未绑定静态代理。系统已拒绝加载 ${entryUrl} 以防止暴露本机 IP。`
           : '代理校验未通过或检测到出口 IP 撞车，已触发 Fail-Closed 黑洞断网保护（绝不回退本机直连）。')
 
   return (
@@ -116,7 +118,7 @@ interface NetworkNoticeBarProps {
   onChangeProxy: () => void
 }
 
-/** Says why an open Muse page is blank or stuck; the native page itself cannot show it. */
+/** Says why an open account page is blank or stuck; the native page itself cannot show it. */
 function NetworkNoticeBar({
   account,
   proxySlot,
@@ -124,7 +126,8 @@ function NetworkNoticeBar({
   onReload,
   onChangeProxy
 }: NetworkNoticeBarProps) {
-  const notice = getNetworkNotice(runtime)
+  const providerSpec = getSiteProviderSpec(account)
+  const notice = getNetworkNotice(runtime, providerSpec.name)
   if (!notice) return null
   const nodeName = proxySlot && (proxySlot.label || `${proxySlot.host}:${proxySlot.port}`)
   return (
@@ -339,10 +342,11 @@ export function MuseViewportHost() {
         })
       } else {
         dismissIsolationAlert(account.id)
+        const targetSpec = getSiteProviderSpec(account)
         pushToast({
           tone: 'success',
           title: `验真通过 · 出口 ${check.exitIp ?? '--'}`,
-          detail: '正在重新挂载原生 Muse 视图'
+          detail: `正在重新挂载原生 ${targetSpec.name} 视图`
         })
         const container = viewportContainerRef.current
         if (!hideNativeRef.current && container) {
@@ -374,27 +378,38 @@ export function MuseViewportHost() {
       <div className="flex h-full flex-1 flex-col items-center justify-center bg-main p-8 text-center">
         <div className="max-w-md space-y-3 rounded-3xl border border-line bg-surface p-8 shadow-card">
           <MuseIsleLogo size={56} className="mx-auto drop-shadow-sm" />
-          <h2 className="text-[17px] font-semibold text-ink">尚未选择 Muse 账号</h2>
+          <h2 className="text-[17px] font-semibold text-ink">尚未选择隔离账号</h2>
           <p className="text-[13px] leading-relaxed text-ink-secondary">
-            创建并绑定静态代理后，MuseIsle 将在原生隔离视图中加载{' '}
+            创建并绑定代理后，MuseIsle 将在原生隔离容器中加载{' '}
             <code className="rounded border border-line bg-sunken px-1.5 py-0.5 font-mono text-[12px] text-ink">
-              https://muse.ai
+              Muse
+            </code>
+            {' / '}
+            <code className="rounded border border-line bg-sunken px-1.5 py-0.5 font-mono text-[12px] text-ink">
+              Hark
+            </code>
+            {' / '}
+            <code className="rounded border border-line bg-sunken px-1.5 py-0.5 font-mono text-[12px] text-ink">
+              Hey Momo
             </code>
             ，完整保留所有官方功能与防连坐保护。
           </p>
           <button
             type="button"
-            onClick={() => openCreateAccountModal('team')}
+            onClick={() => openCreateAccountModal('team', 'muse')}
             className="press mt-2 inline-flex items-center gap-1.5 rounded-xl bg-accent-600 px-4 py-2 text-[13px] font-medium text-accent-fg shadow-soft hover:bg-accent-700"
           >
             <Plus className="size-4" />
-            添加首个 Muse 账号
+            添加首个隔离账号
           </button>
         </div>
       </div>
     )
   }
 
+  const primarySpec = getSiteProviderSpec(primaryAccount)
+  const primaryEntryUrl = getAccountEntryUrl(primaryAccount)
+  const secondarySpec = secondaryAccount ? getSiteProviderSpec(secondaryAccount) : null
   const primaryAlert = isolationAlerts.find((a) => a.accountId === primaryAccount.id)
   const secondaryAlert = secondaryAccount
     ? isolationAlerts.find((a) => a.accountId === secondaryAccount.id)
@@ -432,17 +447,20 @@ export function MuseViewportHost() {
         )}
       </div>
 
-      {/* Adapter degraded notice (non-blocking) */}
-      {primaryRuntime && !primaryRuntime.adapterHealthy && primaryRuntime.adapterWarning && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-status-attention/25 bg-status-attention/10 px-3 py-1.5 text-[12px] text-status-attention-ink">
-          <div className="flex items-center gap-1.5">
-            <AlertTriangle className="size-3.5 shrink-0" />
-            <span>
-              站点适配层降级提示：{primaryRuntime.adapterWarning}（手动使用与防连坐隔离 100% 不受影响）
-            </span>
+      {/* Adapter degraded notice (non-blocking, Muse team accounts only) */}
+      {primarySpec.supportsTeamMode &&
+        primaryRuntime &&
+        !primaryRuntime.adapterHealthy &&
+        primaryRuntime.adapterWarning && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-status-attention/25 bg-status-attention/10 px-3 py-1.5 text-[12px] text-status-attention-ink">
+            <div className="flex items-center gap-1.5">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              <span>
+                站点适配层降级提示：{primaryRuntime.adapterWarning}（手动使用与防连坐隔离 100% 不受影响）
+              </span>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
       {[
         { account: primaryAccount, runtime: primaryRuntime, blocked: primaryBlocked },
@@ -485,9 +503,13 @@ export function MuseViewportHost() {
                 <p className="text-[12.5px] text-ink-muted">弹窗或浮层打开中，原生视图已临时暂停展示…</p>
               ) : (
                 <div className="space-y-2">
-                  <MuseIsleLogo size={40} className="mx-auto opacity-85" />
+                  {primarySpec.id === 'muse' ? (
+                    <MuseIsleLogo size={40} className="mx-auto opacity-85" />
+                  ) : (
+                    <ProviderIcon provider={primarySpec.id} size={40} className="mx-auto opacity-90" />
+                  )}
                   <p className="text-[13px] font-medium text-ink-secondary">
-                    正在隔离容器中渲染 https://muse.ai
+                    正在隔离容器中渲染 {primaryEntryUrl}
                   </p>
                   <p className="font-mono text-[11.5px] text-ink-muted">
                     partition: persist:muse-{primaryAccount.id.slice(0, 8)}
@@ -499,7 +521,7 @@ export function MuseViewportHost() {
         </div>
 
         {/* Optional Secondary Split Pane */}
-        {secondaryAccount && (
+        {secondaryAccount && secondarySpec && (
           <div className="relative flex min-w-0 flex-1 flex-col border-l border-line">
             {secondaryBlocked ? (
               <BlockingBanner
@@ -522,7 +544,15 @@ export function MuseViewportHost() {
                   <p className="text-[12.5px] text-ink-muted">弹窗打开中，右侧原生视图已暂停…</p>
                 ) : (
                   <div className="space-y-2">
-                    <MuseIsleLogo size={36} className="mx-auto opacity-85" />
+                    {secondarySpec.id === 'muse' ? (
+                      <MuseIsleLogo size={36} className="mx-auto opacity-85" />
+                    ) : (
+                      <ProviderIcon
+                        provider={secondarySpec.id}
+                        size={36}
+                        className="mx-auto opacity-90"
+                      />
+                    )}
                     <p className="text-[13px] font-medium text-ink-secondary">
                       双屏右侧 · {secondaryAccount.name}
                     </p>

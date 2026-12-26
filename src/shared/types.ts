@@ -152,12 +152,16 @@ export interface AccountAvatar {
   updatedAt: number
 }
 
+export type AccountProvider = 'muse' | 'hark' | 'heymomo'
+
 export interface MuseAccount {
   id: string
   name: string
+  /** Target platform (`'muse'` by default for backwards compatibility with existing accounts). */
+  provider?: AccountProvider
   /** Manual user-authored role note; primary routing signal for Orchestrator & MCP. */
   roleNote: string
-  /** `'team'` (default) participates in collaboration; `'standalone'` triggers 5-layer airgap. */
+  /** `'team'` (default for Muse) participates in collaboration; `'standalone'` triggers 5-layer airgap. */
   visibility: AccountVisibility
   /** Keep view resident in the warm pool (never evicted). */
   pinned: boolean
@@ -171,7 +175,7 @@ export interface MuseAccount {
    * When `undefined`, inherits `ProxyPool.autoFailover` (which defaults to `false`).
    */
   autoFailoverInPool?: boolean
-  /** Fail-closed default `true`: refuse to load `muse.ai` without a verified proxy. */
+  /** Fail-closed default `true`: refuse to load the target site without a verified proxy. */
   strictProxyOnly: boolean
   /** Permanently frozen per-account fingerprint profile. */
   fingerprint: FingerprintProfile
@@ -189,6 +193,8 @@ export interface MuseAccount {
 
 export interface CreateAccountInput {
   name: string
+  /** Target platform (`'muse' | 'hark' | 'heymomo'`; defaults to `'muse'`). */
+  provider?: AccountProvider
   roleNote?: string
   visibility?: AccountVisibility
   pinned?: boolean

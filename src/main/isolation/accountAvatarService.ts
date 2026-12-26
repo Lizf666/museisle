@@ -27,6 +27,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
+import { resolveAccountProvider } from '@shared/siteProviders'
 import type { AccountAvatar, AccountAvatarKind, MuseAccount } from '@shared/types'
 import type { AppStore } from '../store/appStore'
 import type { WebContentsLike } from './runtimeProvider'
@@ -449,6 +450,8 @@ export class AccountAvatarService {
    */
   handleViewActive(accountId: string, webContents: WebContentsLike): void {
     if (this.disposed || webContents.isDestroyed()) return
+    const account = this.store.getAccount(accountId)
+    if (!account || resolveAccountProvider(account) !== 'muse') return
     const url = webContents.getURL()
     if (!isMuseOriginUrl(url)) return
 
@@ -606,6 +609,9 @@ export class AccountAvatarService {
     const account = this.store.getAccount(accountId)
     if (!account) {
       return { found: false, updated: false, reason: 'account_not_found' }
+    }
+    if (resolveAccountProvider(account) !== 'muse') {
+      return { found: false, updated: false, account, reason: 'unsupported_provider' }
     }
 
     if (webContents.isDestroyed() || !isMuseOriginUrl(webContents.getURL())) {

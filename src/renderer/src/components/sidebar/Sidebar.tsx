@@ -25,15 +25,19 @@ import {
   X
 } from 'lucide-react'
 import { getAccountIpUsage } from '@shared/proxyPool'
+import {
+  getSiteProviderSpec,
+  providerSupportsTeamMode
+} from '@shared/siteProviders'
 import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/types'
-import { MuseAvatar, MuseIsleLogo } from '@/components/common/BrandIcons'
+import { MuseAvatar, MuseIsleLogo, ProviderIcon } from '@/components/common/BrandIcons'
 import { cn } from '@/lib/cn'
 import { getMuseIsleApi } from '@/lib/ipcClient'
 import {
   describeNetworkAudit,
   formatProxyBadge,
   getLiveStateMeta,
-  partitionAccounts
+  groupAccountsByProvider
 } from '@/lib/uiHelpers'
 import { useAppStore } from '@/store/useAppStore'
 
@@ -112,9 +116,11 @@ function AccountCard({
     }
   }, [menuOpen])
 
+  const providerSpec = getSiteProviderSpec(account)
+  const supportsTeamMode = providerSupportsTeamMode(account)
   const liveMeta = getLiveStateMeta(runtime?.liveState, account.health)
   const proxyBadge = formatProxyBadge(account, proxySlot, runtime)
-  const isStandalone = account.visibility === 'standalone'
+  const isStandalone = !supportsTeamMode || account.visibility === 'standalone'
   const ipUsage = getAccountIpUsage(account, accounts, proxies, runtimeStatus?.accounts)
   const ipSharedCount = Math.max(ipUsage.count, runtime?.network.ipSharedAccountCount ?? 0)
 
@@ -133,7 +139,10 @@ function AccountCard({
     try {
       const audit = await api.accounts.networkAudit(account.id)
       const sharedCount = audit.ipSharedAccountCount ?? ipSharedCount
-      pushToast({ title: `网络体检 · ${account.name}`, ...describeNetworkAudit(audit, sharedCount) })
+      pushToast({
+        title: `网络体检 · ${account.name}`,
+        ...describeNetworkAudit(audit, sharedCount, providerSpec.name)
+      })
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -229,12 +238,13 @@ function AccountCard({
         <MuseAvatar
           accountId={account.id}
           name={account.name}
+          provider={account.provider}
           avatar={account.avatar}
           size={34}
           statusDotClass={liveMeta.dotClass}
           statusTitle={liveMeta.label}
           isStandalone={isStandalone}
-          showStandalonePip={isStandalone}
+          showStandalonePip={supportsTeamMode && isStandalone}
         />
 
         <div className="min-w-0 flex-1">
@@ -426,21 +436,23 @@ function AccountCard({
             编辑信息与身份备注
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setMenuOpen(false)
-              openVisibilityModal(account.id, isStandalone ? 'team' : 'standalone')
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-ink hover:bg-hover"
-          >
-            {isStandalone ? (
-              <Users className="size-3.5 text-ink-secondary" />
-            ) : (
-              <Lock className="size-3.5 text-ink-secondary" />
-            )}
-            {isStandalone ? '转为协作团队模式' : '切换为独立不可见'}
-          </button>
+          {supportsTeamMode && (
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false)
+                openVisibilityModal(account.id, isStandalone ? 'team' : 'standalone')
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-ink hover:bg-hover"
+            >
+              {isStandalone ? (
+                <Users className="size-3.5 text-ink-secondary" />
+              ) : (
+                <Lock className="size-3.5 text-ink-secondary" />
+              )}
+              {isStandalone ? '转为协作团队模式' : '切换为独立不可见'}
+            </button>
+          )}
 
           <button
             type="button"
@@ -479,24 +491,28 @@ function AccountCard({
             防泄漏与网络体检
           </button>
 
-          <button
-            type="button"
-            onClick={() => void syncAvatar()}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-ink hover:bg-hover"
-          >
-            <RefreshCw className="size-3.5 text-ink-secondary" />
-            刷新同步 Muse 头像
-          </button>
+          {providerSpec.id === 'muse' && (
+            <>
+              <button
+                type="button"
+                onClick={() => void syncAvatar()}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-ink hover:bg-hover"
+              >
+                <RefreshCw className="size-3.5 text-ink-secondary" />
+                刷新同步 Muse 头像
+              </button>
 
-          {account.avatar && (
-            <button
-              type="button"
-              onClick={() => void clearAvatar()}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-ink-secondary hover:bg-hover hover:text-ink"
-            >
-              <Sparkles className="size-3.5 text-ink-muted" />
-              清除缓存恢复默认图标
-            </button>
+              {account.avatar && (
+                <button
+                  type="button"
+                  onClick={() => void clearAvatar()}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-ink-secondary hover:bg-hover hover:text-ink"
+                >
+                  <Sparkles className="size-3.5 text-ink-muted" />
+                  清除缓存恢复默认图标
+                </button>
+              )}
+            </>
           )}
 
           <div className="my-1 border-t border-line" />
@@ -563,15 +579,15 @@ export function Sidebar() {
   const secondaryAccountId = useAppStore((s) => s.secondaryAccountId)
   const splitViewEnabled = useAppStore((s) => s.splitViewEnabled)
   const selectAccount = useAppStore((s) => s.selectAccount)
-  const standaloneCollapsed = useAppStore((s) => s.standaloneCollapsed)
-  const toggleStandaloneCollapsed = useAppStore((s) => s.toggleStandaloneCollapsed)
+  const collapsedProviders = useAppStore((s) => s.collapsedProviders)
+  const toggleProviderCollapsed = useAppStore((s) => s.toggleProviderCollapsed)
   const openCreateAccountModal = useAppStore((s) => s.openCreateAccountModal)
   const openCommandPalette = useAppStore((s) => s.openCommandPalette)
   const runtimeStatus = useAppStore((s) => s.runtimeStatus)
   const mcpStatus = useAppStore((s) => s.mcpStatus)
   const pendingApprovals = useAppStore((s) => s.pendingApprovals)
 
-  const { team, standalone } = useMemo(() => partitionAccounts(accounts), [accounts])
+  const providerGroups = useMemo(() => groupAccountsByProvider(accounts), [accounts])
   const proxyMap = useMemo(() => {
     const map = new Map<string, ProxySlot>()
     for (const p of proxies) map.set(p.id, p)
@@ -598,9 +614,9 @@ export function Sidebar() {
 
         <button
           type="button"
-          onClick={() => openCreateAccountModal('team')}
-          title="新建 Muse 账号"
-          aria-label="新建 Muse 账号"
+          onClick={() => openCreateAccountModal('team', 'muse')}
+          title="新建隔离账号"
+          aria-label="新建隔离账号"
           className="no-drag press-icon grid size-7 place-items-center rounded-[7px] text-ink-secondary hover:bg-hover hover:text-ink"
         >
           <Plus className="size-4" />
@@ -693,107 +709,99 @@ export function Sidebar() {
           </button>
         </nav>
 
-        {/* Collaborative Team Section */}
-        <section className="mb-3">
-          <div className="mb-1 flex items-center justify-between px-2.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.01em] text-ink-muted">
-              <span>协作团队</span>
-              <span className="font-normal text-ink-faint tabular-nums">{team.length}</span>
-            </div>
-            <button
-              type="button"
-              title="添加协作 Muse 账号"
-              aria-label="添加协作 Muse 账号"
-              onClick={() => openCreateAccountModal('team')}
-              className="press-icon grid size-5 place-items-center rounded-[5px] text-ink-muted hover:bg-hover hover:text-ink"
-            >
-              <Plus className="size-3.5" />
-            </button>
-          </div>
-
-          {team.length === 0 ? (
-            <button
-              type="button"
-              onClick={() => openCreateAccountModal('team')}
-              className="press mx-1 my-1 flex w-[calc(100%-8px)] flex-col items-center justify-center gap-1 rounded-[10px] border border-dashed border-line-strong bg-surface/60 px-3 py-3.5 text-center transition-colors hover:border-ink-muted hover:bg-surface"
-            >
-              <Plus className="size-4 text-ink-secondary" />
-              <span className="text-[12px] font-medium text-ink">添加协作 Muse 账号</span>
-              <span className="text-[10.5px] text-ink-muted">独立代理隔离 · 支持协调者与群聊</span>
-            </button>
-          ) : (
-            <div className="space-y-0.5">
-              {team.map((account) => (
-                <AccountCard
-                  key={account.id}
-                  account={account}
-                  proxySlot={account.proxySlotId ? proxyMap.get(account.proxySlotId) : undefined}
-                  runtime={runtimeStatus?.accounts[account.id]}
-                  selected={activeRoute === 'muse' && selectedAccountId === account.id}
-                  isSecondary={splitViewEnabled && secondaryAccountId === account.id}
-                  onSelect={selectAccount}
-                />
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Standalone Airgapped Section */}
-        <section>
-          <div className="mb-0.5 flex items-center justify-between px-2">
-            <button
-              type="button"
-              onClick={toggleStandaloneCollapsed}
-              className="flex items-center gap-1 rounded px-0.5 py-0.5 text-[11px] font-semibold tracking-[0.01em] text-ink-muted hover:text-ink"
-            >
-              {standaloneCollapsed ? (
-                <ChevronRight className="size-3" />
-              ) : (
-                <ChevronDown className="size-3" />
-              )}
-              <Lock className="size-2.5 text-ink-muted" />
-              <span>独立空间</span>
-              <span className="font-normal text-ink-faint tabular-nums">{standalone.length}</span>
-            </button>
-            <button
-              type="button"
-              title="新建独立不可见账号"
-              aria-label="新建独立不可见账号"
-              onClick={() => openCreateAccountModal('standalone')}
-              className="press-icon grid size-5 place-items-center rounded-[5px] text-ink-muted hover:bg-hover hover:text-ink"
-            >
-              <Plus className="size-3.5" />
-            </button>
-          </div>
-
-          {!standaloneCollapsed && (
-            <>
-              <p className="px-2.5 pb-1.5 text-[10.5px] leading-4 text-ink-faint">
-                对协调者与群聊不可见 · 零脚本注入
-              </p>
-
-              {standalone.length === 0 ? (
-                <div className="px-2.5 py-1.5 text-[11.5px] text-ink-faint">暂无独立空间账号</div>
-              ) : (
-                <div className="space-y-0.5">
-                  {standalone.map((account) => (
-                    <AccountCard
-                      key={account.id}
-                      account={account}
-                      proxySlot={
-                        account.proxySlotId ? proxyMap.get(account.proxySlotId) : undefined
-                      }
-                      runtime={runtimeStatus?.accounts[account.id]}
-                      selected={activeRoute === 'muse' && selectedAccountId === account.id}
-                      isSecondary={splitViewEnabled && secondaryAccountId === account.id}
-                      onSelect={selectAccount}
-                    />
-                  ))}
+        {/* Collapsible Platform Account Groups (Muse / Hark / Hey Momo) */}
+        <div className="space-y-2.5">
+          {providerGroups.map(({ provider, accounts: groupAccounts }) => {
+            const spec = getSiteProviderSpec(provider)
+            const collapsed = Boolean(collapsedProviders[provider])
+            return (
+              <section key={provider}>
+                <div className="mb-0.5 flex items-center justify-between px-1.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleProviderCollapsed(provider)}
+                    className="flex min-w-0 items-center gap-1.5 rounded px-0.5 py-0.5 text-[11px] font-semibold tracking-[0.01em] text-ink-muted hover:text-ink"
+                  >
+                    {collapsed ? (
+                      <ChevronRight className="size-3 shrink-0" />
+                    ) : (
+                      <ChevronDown className="size-3 shrink-0" />
+                    )}
+                    <ProviderIcon provider={provider} size={14} />
+                    <span className="truncate">{spec.name}</span>
+                    <span className="font-normal text-ink-faint tabular-nums">
+                      {groupAccounts.length}
+                    </span>
+                    {!spec.supportsTeamMode && (
+                      <span
+                        title="纯强隔离 · 零脚本注入 · 不参与协作与 MCP"
+                        className="rounded bg-sunken px-1 py-0.5 text-[9px] font-medium leading-none text-ink-faint"
+                      >
+                        纯隔离
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    title={`添加 ${spec.name} 账号`}
+                    aria-label={`添加 ${spec.name} 账号`}
+                    onClick={() =>
+                      openCreateAccountModal(spec.supportsTeamMode ? 'team' : 'standalone', provider)
+                    }
+                    className="press-icon grid size-5 shrink-0 place-items-center rounded-[5px] text-ink-muted hover:bg-hover hover:text-ink"
+                  >
+                    <Plus className="size-3.5" />
+                  </button>
                 </div>
-              )}
-            </>
-          )}
-        </section>
+
+                {!collapsed && (
+                  <>
+                    {groupAccounts.length === 0 ? (
+                      spec.id === 'muse' ? (
+                        <button
+                          type="button"
+                          onClick={() => openCreateAccountModal('team', 'muse')}
+                          className="press mx-1 my-1 flex w-[calc(100%-8px)] flex-col items-center justify-center gap-1 rounded-[10px] border border-dashed border-line-strong bg-surface/60 px-3 py-3 text-center transition-colors hover:border-ink-muted hover:bg-surface"
+                        >
+                          <Plus className="size-3.5 text-ink-secondary" />
+                          <span className="text-[12px] font-medium text-ink">添加 Muse 账号</span>
+                          <span className="text-[10.5px] text-ink-muted">
+                            独立代理隔离 · 支持协作团队与独立空间
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openCreateAccountModal('standalone', provider)}
+                          className="press mx-1 my-0.5 flex w-[calc(100%-8px)] items-center justify-center gap-1.5 rounded-[9px] border border-dashed border-line bg-surface/40 px-2.5 py-2 text-[11.5px] text-ink-muted transition-colors hover:border-line-strong hover:bg-surface hover:text-ink"
+                        >
+                          <Plus className="size-3 shrink-0" />
+                          <span>添加 {spec.name} 账号</span>
+                        </button>
+                      )
+                    ) : (
+                      <div className="space-y-0.5">
+                        {groupAccounts.map((account) => (
+                          <AccountCard
+                            key={account.id}
+                            account={account}
+                            proxySlot={
+                              account.proxySlotId ? proxyMap.get(account.proxySlotId) : undefined
+                            }
+                            runtime={runtimeStatus?.accounts[account.id]}
+                            selected={activeRoute === 'muse' && selectedAccountId === account.id}
+                            isSecondary={splitViewEnabled && secondaryAccountId === account.id}
+                            onSelect={selectAccount}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
+            )
+          })}
+        </div>
       </div>
 
       {/* Bottom Global Status Bar — Minimal macOS Footer */}

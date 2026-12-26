@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { AccountAvatar } from '@shared/types'
+import { resolveAccountProvider } from '@shared/siteProviders'
+import type { AccountAvatar, AccountProvider } from '@shared/types'
 import { cn } from '@/lib/cn'
 import { useAppStore } from '@/store/useAppStore'
 
@@ -7,6 +8,107 @@ export function buildAccountAvatarUrl(avatar: AccountAvatar | null | undefined):
   if (!avatar?.fileName) return null
   const version = avatar.sha256 ? avatar.sha256.slice(0, 12) : String(avatar.updatedAt || 0)
   return `museisle-avatar://cache/${encodeURIComponent(avatar.fileName)}?v=${encodeURIComponent(version)}`
+}
+
+export interface ProviderIconProps {
+  provider?: AccountProvider | null
+  size?: number
+  className?: string
+}
+
+/**
+ * Crisp platform badge icon for sidebar group headers, create modal cards, and viewport pills.
+ */
+export function ProviderIcon({ provider, size = 14, className }: ProviderIconProps) {
+  const resolved = resolveAccountProvider(provider)
+  const uid = useId().replace(/:/g, '')
+
+  if (resolved === 'hark') {
+    const bgId = `pi-hark-bg-${uid}`
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 24 24"
+        width={size}
+        height={size}
+        fill="none"
+        aria-hidden="true"
+        className={cn('shrink-0 select-none', className)}
+      >
+        <defs>
+          <linearGradient id={bgId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#1E293B" />
+            <stop offset="100%" stopColor="#0F172A" />
+          </linearGradient>
+        </defs>
+        <rect x="1.5" y="1.5" width="21" height="21" rx="6" fill={`url(#${bgId})`} />
+        <rect x="6.5" y="6.2" width="2.5" height="11.6" rx="1.25" fill="#F8FAFC" />
+        <rect x="15" y="6.2" width="2.5" height="11.6" rx="1.25" fill="#F8FAFC" />
+        <rect x="9" y="10.75" width="6" height="2.5" rx="1.25" fill="#2DD4BF" />
+      </svg>
+    )
+  }
+
+  if (resolved === 'heymomo') {
+    const bgId = `pi-momo-bg-${uid}`
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 24 24"
+        width={size}
+        height={size}
+        fill="none"
+        aria-hidden="true"
+        className={cn('shrink-0 select-none', className)}
+      >
+        <defs>
+          <linearGradient id={bgId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#FDBA74" />
+            <stop offset="55%" stopColor="#FB7185" />
+            <stop offset="100%" stopColor="#F43F5E" />
+          </linearGradient>
+        </defs>
+        <rect x="1.5" y="1.5" width="21" height="21" rx="6" fill={`url(#${bgId})`} />
+        <path
+          d="M6.4 15.8V9.2c0-.7.84-1.05 1.34-.56L12 12.8l4.26-4.16c.5-.49 1.34-.14 1.34.56v6.6"
+          stroke="#FFFFFF"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    )
+  }
+
+  const bgId = `pi-muse-bg-${uid}`
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      aria-hidden="true"
+      className={cn('shrink-0 select-none', className)}
+    >
+      <defs>
+        <linearGradient id={bgId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#38BDF8" />
+          <stop offset="100%" stopColor="#007AFF" />
+        </linearGradient>
+      </defs>
+      <rect x="1.5" y="1.5" width="21" height="21" rx="6" fill={`url(#${bgId})`} />
+      <rect x="6.2" y="6.8" width="11.6" height="10.4" rx="5.2" fill="#FFFFFF" fillOpacity="0.94" />
+      <circle cx="9.8" cy="11.7" r="1.1" fill="#0F172A" />
+      <circle cx="14.2" cy="11.7" r="1.1" fill="#0F172A" />
+      <path
+        d="M10.4 14.1c.6.8 2.6.8 3.2 0"
+        stroke="#0F172A"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
 }
 
 export interface MuseAvatarColorway {
@@ -106,6 +208,20 @@ export const MUSE_AVATAR_COLORWAYS: readonly MuseAvatarColorway[] = [
     plushRim: '#AEB8C5',
     plushFace: '#F8FAFC'
   }
+] as const
+
+const HARK_AVATAR_PALETTES = [
+  { bgFrom: '#1E293B', bgTo: '#0F172A', accent: '#2DD4BF' },
+  { bgFrom: '#164E63', bgTo: '#0F172A', accent: '#38BDF8' },
+  { bgFrom: '#1F2937', bgTo: '#111827', accent: '#34D399' },
+  { bgFrom: '#27272A', bgTo: '#09090B', accent: '#60A5FA' }
+] as const
+
+const HEYMOMO_AVATAR_PALETTES = [
+  { bgFrom: '#FDBA74', bgTo: '#F43F5E', blush: '#FFE4E6' },
+  { bgFrom: '#FCD34D', bgTo: '#FB7185', blush: '#FFF1F2' },
+  { bgFrom: '#FDA4AF', bgTo: '#EA580C', blush: '#FFEDD5' },
+  { bgFrom: '#FB923C', bgTo: '#E11D48', blush: '#FFE4E6' }
 ] as const
 
 export function getMuseColorwayIndex(seed: string): number {
@@ -312,6 +428,8 @@ export function MuseIsleLogo({ size = 28, className, title = 'MuseIsle' }: MuseI
 export interface MuseAvatarProps {
   accountId: string
   name: string
+  /** Optional explicit platform provider; if omitted, resolves automatically from `useAppStore`. */
+  provider?: AccountProvider
   /** Optional explicit avatar metadata; if omitted, resolves automatically from `useAppStore`. */
   avatar?: AccountAvatar | null
   size?: number
@@ -323,12 +441,15 @@ export interface MuseAvatarProps {
 }
 
 /**
- * Muse account avatar: renders the locally cached live Muse avatar (looping animated video
- * or image) when available, and smoothly falls back to a soft circular Muse plushie portrait.
+ * Multi-platform account avatar:
+ * - `muse`: renders cached live Muse avatar (looping animated video or image) with plushie fallback.
+ * - `hark`: renders a sleek charcoal/teal Hark geometric monogram avatar.
+ * - `heymomo`: renders a warm peach-coral Hey Momo companion avatar.
  */
 export function MuseAvatar({
   accountId,
   name,
+  provider,
   avatar,
   size = 32,
   className,
@@ -338,17 +459,23 @@ export function MuseAvatar({
   showStandalonePip = false
 }: MuseAvatarProps) {
   const uid = useId().replace(/:/g, '')
-  const storeAvatar = useAppStore((s) =>
-    avatar === undefined ? (s.accounts.find((a) => a.id === accountId)?.avatar ?? null) : null
-  )
-  const resolvedAvatar = avatar === undefined ? storeAvatar : avatar
+  const storeAccount = useAppStore((s) => s.accounts.find((a) => a.id === accountId))
+  const resolvedProvider = resolveAccountProvider(provider ?? storeAccount?.provider)
+  const resolvedAvatar =
+    resolvedProvider === 'muse'
+      ? avatar === undefined
+        ? (storeAccount?.avatar ?? null)
+        : avatar
+      : null
   const avatarUrl = buildAccountAvatarUrl(resolvedAvatar)
 
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
 
-  const canRenderMedia = Boolean(avatarUrl && resolvedAvatar && failedUrl !== avatarUrl)
+  const canRenderMedia = Boolean(
+    resolvedProvider === 'muse' && avatarUrl && resolvedAvatar && failedUrl !== avatarUrl
+  )
   const isMediaLoaded = Boolean(canRenderMedia && loadedUrl === avatarUrl)
 
   useEffect(() => {
@@ -362,9 +489,13 @@ export function MuseAvatar({
     }
   }, [avatarUrl, canRenderMedia, resolvedAvatar?.kind])
 
-  const colorwayIndex = getMuseColorwayIndex(accountId || name)
+  const seed = accountId || name
+  const colorwayIndex = getMuseColorwayIndex(seed)
   const colorway = MUSE_AVATAR_COLORWAYS[colorwayIndex]!
+  const harkPalette = HARK_AVATAR_PALETTES[colorwayIndex % HARK_AVATAR_PALETTES.length]!
+  const momoPalette = HEYMOMO_AVATAR_PALETTES[colorwayIndex % HEYMOMO_AVATAR_PALETTES.length]!
   const bgClipId = `ma-clip-${uid}`
+  const providerGradId = `ma-pgrad-${uid}`
 
   const dotSize = size <= 24 ? 8 : size <= 30 ? 9 : 10
   const lockSize = size <= 24 ? 11 : 13
@@ -384,58 +515,109 @@ export function MuseAvatar({
         <span
           className="block size-full overflow-hidden rounded-full ring-1 ring-black/8 dark:ring-white/14"
           style={{
-            backgroundColor: plushBg,
+            backgroundColor: resolvedProvider === 'muse' ? plushBg : undefined,
             boxShadow: '0 1px 2px rgba(0, 0, 0, 0.08)'
           }}
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 100 100"
-            width={size}
-            height={size}
-            fill="none"
-            className="block size-full"
-          >
-            <defs>
-              <clipPath id={bgClipId}>
-                <circle cx="50" cy="50" r="50" />
-              </clipPath>
-            </defs>
-            <g clipPath={`url(#${bgClipId})`}>
-              <rect width="100" height="100" fill={plushBg} />
-              {/* Plushie shoulders */}
+          {resolvedProvider === 'hark' ? (
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 100 100"
+              width={size}
+              height={size}
+              fill="none"
+              className="block size-full"
+            >
+              <defs>
+                <linearGradient id={providerGradId} x1="12" y1="8" x2="88" y2="92" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor={harkPalette.bgFrom} />
+                  <stop offset="100%" stopColor={harkPalette.bgTo} />
+                </linearGradient>
+              </defs>
+              <circle cx="50" cy="50" r="50" fill={`url(#${providerGradId})`} />
+              <rect x="27" y="25" width="11" height="50" rx="5.5" fill="#F8FAFC" />
+              <rect x="62" y="25" width="11" height="50" rx="5.5" fill="#F8FAFC" />
+              <rect x="38" y="44.5" width="24" height="11" rx="5.5" fill={harkPalette.accent} />
+            </svg>
+          ) : resolvedProvider === 'heymomo' ? (
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 100 100"
+              width={size}
+              height={size}
+              fill="none"
+              className="block size-full"
+            >
+              <defs>
+                <linearGradient id={providerGradId} x1="12" y1="10" x2="88" y2="90" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor={momoPalette.bgFrom} />
+                  <stop offset="100%" stopColor={momoPalette.bgTo} />
+                </linearGradient>
+              </defs>
+              <circle cx="50" cy="50" r="50" fill={`url(#${providerGradId})`} />
+              <circle cx="50" cy="52" r="28" fill="#FFFDFC" fillOpacity="0.95" />
+              <circle cx="38" cy="55" r="4.2" fill={momoPalette.blush} />
+              <circle cx="62" cy="55" r="4.2" fill={momoPalette.blush} />
+              <circle cx="41.5" cy="48.5" r="3.2" fill="#291E1C" />
+              <circle cx="58.5" cy="48.5" r="3.2" fill="#291E1C" />
               <path
-                d="M18 104 C18 68 28 53 50 53 C72 53 82 68 82 104 Z"
-                fill={plushBody}
-              />
-              {/* Hooded head */}
-              <rect
-                x="24"
-                y="16"
-                width="52"
-                height="49"
-                rx="24"
-                fill={plushBody}
-                stroke={plushRim}
-                strokeWidth="1.2"
-              />
-              {/* Recessed face oval */}
-              <rect x="32.5" y="27" width="35" height="25.5" rx="12.75" fill={plushFace} />
-              {/* Rosy cheeks */}
-              <circle cx="38" cy="43.5" r="2.6" fill="#F2A7A0" fillOpacity="0.42" />
-              <circle cx="62" cy="43.5" r="2.6" fill="#F2A7A0" fillOpacity="0.42" />
-              {/* Glossy eyes & gentle smile */}
-              <circle cx="43.2" cy="39.2" r="2.4" fill="#2C2520" />
-              <circle cx="56.8" cy="39.2" r="2.4" fill="#2C2520" />
-              <path
-                d="M46.5 44.2 Q50 47.6 53.5 44.2"
-                stroke="#2C2520"
-                strokeWidth="1.9"
+                d="M44.5 57.5 Q50 62.5 55.5 57.5"
+                stroke="#291E1C"
+                strokeWidth="3"
                 strokeLinecap="round"
                 fill="none"
               />
-            </g>
-          </svg>
+            </svg>
+          ) : (
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 100 100"
+              width={size}
+              height={size}
+              fill="none"
+              className="block size-full"
+            >
+              <defs>
+                <clipPath id={bgClipId}>
+                  <circle cx="50" cy="50" r="50" />
+                </clipPath>
+              </defs>
+              <g clipPath={`url(#${bgClipId})`}>
+                <rect width="100" height="100" fill={plushBg} />
+                {/* Plushie shoulders */}
+                <path
+                  d="M18 104 C18 68 28 53 50 53 C72 53 82 68 82 104 Z"
+                  fill={plushBody}
+                />
+                {/* Hooded head */}
+                <rect
+                  x="24"
+                  y="16"
+                  width="52"
+                  height="49"
+                  rx="24"
+                  fill={plushBody}
+                  stroke={plushRim}
+                  strokeWidth="1.2"
+                />
+                {/* Recessed face oval */}
+                <rect x="32.5" y="27" width="35" height="25.5" rx="12.75" fill={plushFace} />
+                {/* Rosy cheeks */}
+                <circle cx="38" cy="43.5" r="2.6" fill="#F2A7A0" fillOpacity="0.42" />
+                <circle cx="62" cy="43.5" r="2.6" fill="#F2A7A0" fillOpacity="0.42" />
+                {/* Glossy eyes & gentle smile */}
+                <circle cx="43.2" cy="39.2" r="2.4" fill="#2C2520" />
+                <circle cx="56.8" cy="39.2" r="2.4" fill="#2C2520" />
+                <path
+                  d="M46.5 44.2 Q50 47.6 53.5 44.2"
+                  stroke="#2C2520"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              </g>
+            </svg>
+          )}
         </span>
       )}
 

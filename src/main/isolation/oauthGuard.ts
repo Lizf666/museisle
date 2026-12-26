@@ -13,7 +13,8 @@ import {
   buildChromeUserAgentBrands,
   clampRealChromeDeviceMemory
 } from '@shared/deviceProfiles'
-import type { FingerprintProfile, UserAgentBrand } from '@shared/types'
+import { getSiteProviderSpec } from '@shared/siteProviders'
+import type { AccountProvider, FingerprintProfile, UserAgentBrand } from '@shared/types'
 import { applyFingerprintViaCdp, type DebuggerHost } from './fingerprintProfile'
 
 const GOOGLE_AUTH_EXACT_HOSTS = new Set([
@@ -23,15 +24,12 @@ const GOOGLE_AUTH_EXACT_HOSTS = new Set([
   'oauth2.googleapis.com'
 ])
 
-const OAUTH_AND_MUSE_DOMAIN_SUFFIXES = [
-  'muse.ai',
+const COMMON_OAUTH_DOMAIN_SUFFIXES = [
   'accounts.google.com',
   'accounts.youtube.com',
   'myaccount.google.com',
-  'meta.com',
-  'facebook.com',
-  'fbcdn.net',
   'appleid.apple.com',
+  'idmsa.apple.com',
   'github.com',
   'login.microsoftonline.com'
 ] as const
@@ -127,6 +125,7 @@ export interface PopupGuardWebContentsLike extends DebuggerHost {
 
 export interface OAuthPopupGuardOptions {
   partition: string
+  provider?: AccountProvider
   fingerprint: FingerprintProfile
   /** Optional dynamic getter so popups opened after geo/fingerprint updates receive the latest profile. */
   getFingerprint?: () => FingerprintProfile
@@ -272,10 +271,14 @@ export function isGoogleAuthUrl(rawUrl: string): boolean {
 }
 
 /**
- * Determine whether a popup URL belongs to Muse or an OAuth identity provider
- * that MUST stay confined inside the account's isolated partition & proxy bridge.
+ * Determine whether a popup URL belongs to the account's target platform (`muse`, `hark`, `heymomo`)
+ * or a common OAuth identity provider that MUST stay confined inside the account's isolated
+ * partition, proxy bridge, and fingerprint.
  */
-export function isConfinedAuthOrMuseUrl(rawUrl: string): boolean {
+export function isConfinedPopupUrl(
+  rawUrl: string,
+  provider: AccountProvider = 'muse'
+): boolean {
   const trimmed = rawUrl.trim()
   if (!trimmed || trimmed === 'about:blank') return true
 
@@ -293,7 +296,14 @@ export function isConfinedAuthOrMuseUrl(rawUrl: string): boolean {
   const host = parsed.hostname.toLowerCase()
   if (GOOGLE_AUTH_EXACT_HOSTS.has(host)) return true
 
-  for (const suffix of OAUTH_AND_MUSE_DOMAIN_SUFFIXES) {
+  const providerSpec = getSiteProviderSpec(provider)
+  for (const suffix of providerSpec.confinedDomainSuffixes) {
+    if (host === suffix || host.endsWith(`.${suffix}`)) {
+      return true
+    }
+  }
+
+  for (const suffix of COMMON_OAUTH_DOMAIN_SUFFIXES) {
     if (host === suffix || host.endsWith(`.${suffix}`)) {
       return true
     }
@@ -306,6 +316,13 @@ export function isConfinedAuthOrMuseUrl(rawUrl: string): boolean {
   }
 
   return false
+}
+
+/**
+ * Backwards-compatible Muse popup confinement helper.
+ */
+export function isConfinedAuthOrMuseUrl(rawUrl: string): boolean {
+  return isConfinedPopupUrl(rawUrl, 'muse')
 }
 
 export function isSafeExternalHttpUrl(rawUrl: string): boolean {
@@ -508,17 +525,17 @@ function invokeExternalOpenerSafely(
 }
 
 /**
- * Evaluate a `setWindowOpenHandler` decision for an isolated Muse account view.
+ * Evaluate a `setWindowOpenHandler` decision for an isolated account view.
  *
- * External URLs outside Muse & OAuth providers are NEVER opened silently in the host browser
- * (which would bypass the account proxy and expose the user's real IP); they always require
- * explicit confirmation first.
+ * External URLs outside the account's target platform & OAuth providers are NEVER opened silently
+ * in the host browser (which would bypass the account proxy and expose the user's real IP); they
+ * always require explicit confirmation first.
  */
 export function evaluatePopupOpenRequest(
   url: string,
   options: OAuthPopupGuardOptions
 ): WindowOpenHandlerResult {
-  if (isConfinedAuthOrMuseUrl(url)) {
+  if (isConfinedPopupUrl(url, options.provider)) {
     return {
       action: 'allow',
       overrideBrowserWindowOptions: {
