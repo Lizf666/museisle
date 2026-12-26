@@ -28,9 +28,9 @@ export function isAccountViewBlocked(
   )
 }
 
-function buildAccountActivationKey(account: MuseAccount | null): string {
+export function buildAccountActivationKey(account: MuseAccount | null): string {
   if (!account) return ''
-  return `${account.id}|${account.proxySlotId ?? ''}|${account.strictProxyOnly}|${account.visibility}|${account.health}|${account.fingerprint.profileSeed}|${account.fingerprint.timezone}|${account.fingerprint.locale}`
+  return `${account.id}|${account.proxySlotId ?? ''}|${account.strictProxyOnly}|${account.visibility}|${account.health}|${account.fingerprint.profileSeed}|${account.fingerprint.timezone}|${account.fingerprint.locale}|${account.microphoneAccess ?? ''}`
 }
 
 async function activateVisiblePanes(opts: {

@@ -88,7 +88,7 @@ export function registerAccountsAndViewsIpc(ctx: IpcRegistrationContext): void {
 
       if (prev?.microphoneAccess !== 'allowed' && updated.microphoneAccess === 'allowed') {
         // Not awaited: macOS may show a prompt, and saving the account must not wait for it.
-        void runtime.requestOsMicrophone()
+        void runtime.requestOsMicrophone().catch(() => undefined)
       }
 
       emitAccountUpdated(updated)

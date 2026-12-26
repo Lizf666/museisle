@@ -231,11 +231,11 @@ export function useAccountModalForm() {
   useEffect(() => {
     if (!accountModal.open) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeAccountModal()
+      if (e.key === 'Escape' && !fields.submitting) closeAccountModal()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [accountModal.open, closeAccountModal])
+  }, [accountModal.open, fields.submitting, closeAccountModal])
 
   const effectiveProvider: AccountProvider = editingAccount
     ? resolveAccountProvider(editingAccount)

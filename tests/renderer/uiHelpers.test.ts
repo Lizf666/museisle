@@ -5,6 +5,7 @@ import type {
   MuseAccount,
   ProxySlot
 } from '@shared/types'
+import { buildAccountActivationKey } from '@/components/muse/useViewportSync'
 import {
   filterAccountsByQuery,
   getAvatarMeta,
@@ -535,5 +536,24 @@ describe('Multi-platform grouping & isolation in renderer helpers', () => {
     expect(
       filterAccountsByQuery([legacyMuse, tamperedHark, momo], 'hey-momo.com').map((a) => a.id)
     ).toEqual(['mo-1'])
+  })
+})
+
+describe('buildAccountActivationKey', () => {
+  it('changes when microphoneAccess transitions from allowed to blocked or undefined', () => {
+    expect(buildAccountActivationKey(null)).toBe('')
+
+    const allowed = makeAccount({ id: 'mic-1', name: 'Momo', microphoneAccess: 'allowed' })
+    const blocked = makeAccount({ id: 'mic-1', name: 'Momo', microphoneAccess: 'blocked' })
+    const unset = makeAccount({ id: 'mic-1', name: 'Momo', microphoneAccess: undefined })
+
+    const allowedKey = buildAccountActivationKey(allowed)
+    const blockedKey = buildAccountActivationKey(blocked)
+    const unsetKey = buildAccountActivationKey(unset)
+
+    expect(allowedKey).not.toBe(blockedKey)
+    expect(allowedKey).not.toBe(unsetKey)
+    expect(blockedKey).not.toBe(unsetKey)
+    expect(buildAccountActivationKey({ ...allowed })).toBe(allowedKey)
   })
 })

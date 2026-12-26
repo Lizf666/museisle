@@ -645,4 +645,42 @@ describe('Per-account microphone permission guard', () => {
     expect(runtime.destroyAccountView).toHaveBeenCalledTimes(2)
     expect(runtime.requestOsMicrophone).toHaveBeenCalledTimes(2)
   })
+
+  it('ignores rejections from requestOsMicrophone without failing accounts.update or leaking unhandled rejections', async () => {
+    const store = new AppStore(makeTempDir())
+    const acc = await store.createAccount({ name: 'Momo', provider: 'heymomo' })
+    const runtime = {
+      destroyAccountView: vi.fn(async () => undefined),
+      clearBlockedState: vi.fn(),
+      requestOsMicrophone: vi.fn(() => Promise.reject(new Error('os tcc unavailable')))
+    }
+    const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>()
+    registerAccountsAndViewsIpc({
+      deps: {
+        appStore: store,
+        runtime,
+        emitAccountUpdated: () => undefined,
+        emitRuntimeUpdated: () => undefined
+      },
+      handle: (channel: string, listener: (event: unknown, ...args: unknown[]) => unknown) =>
+        handlers.set(channel, listener)
+    } as unknown as IpcRegistrationContext)
+
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason)
+    }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const updated = await handlers.get(IPC_CHANNELS.accounts.update)!({}, acc.id, {
+        microphoneAccess: 'allowed'
+      })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(updated).toMatchObject({ id: acc.id, microphoneAccess: 'allowed' })
+      expect(runtime.requestOsMicrophone).toHaveBeenCalledTimes(1)
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
 })

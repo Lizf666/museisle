@@ -127,6 +127,9 @@ export interface AccountRuntimeProvider {
   /** Destroy view and wipe the account's isolated Electron partition storage and cache. */
   purgeAccountPartition(accountId: string): Promise<void>
 
+  /** Request OS-level microphone permission up front (macOS TCC prompt; no-op elsewhere). */
+  requestOsMicrophone(): Promise<boolean>
+
   getNetworkAudit(accountId: string): Promise<NetworkAuditSnapshot>
 
   checkAccountCollision(accountId: string): Promise<ExitIpCollisionCheck>
