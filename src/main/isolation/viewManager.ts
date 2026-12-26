@@ -18,7 +18,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { session as electronSession, WebContentsView } from 'electron'
 import type { IsolationAlertEvent } from '@shared/ipc'
 import { describeNodeError } from '@shared/nodeError'
-import { getAccountIpUsage, normalizeSlotPoolId, pickBestSlotInPool } from '@shared/proxyPool'
+import { getAccountIpUsage } from '@shared/proxyIpUsage'
+import { normalizeSlotPoolId, pickBestSlotInPool } from '@shared/proxyPool'
 import {
   BLOCKING_PROXY_RULE,
   resolveChainedRelayUrl,

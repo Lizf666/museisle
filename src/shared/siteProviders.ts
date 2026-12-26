@@ -19,10 +19,13 @@ export interface SiteProviderSpec {
   readonly entryUrl: string
   readonly displayHost: string
   readonly supportsTeamMode: boolean
+  /** Whether the platform supports automatic read-only avatar media syncing. */
+  readonly supportsAvatarSync: boolean
   /** Whether Instagram CN-leak ("送中") interception applies to accounts of this platform. */
   readonly enforcesCnLeakBlock: boolean
   readonly tagline: string
   readonly defaultAccountPrefix: string
+  readonly accountNamePlaceholder: string
   /** First-party domains owned by the platform itself (excludes OAuth/third-party domains). */
   readonly ownDomainSuffixes: readonly string[]
   /** Domain suffixes allowed to open popups / navigate inside the account's isolated partition. */
@@ -39,9 +42,11 @@ export const SITE_PROVIDERS: Readonly<Record<AccountProvider, SiteProviderSpec>>
     entryUrl: 'https://muse.ai',
     displayHost: 'muse.ai',
     supportsTeamMode: true,
+    supportsAvatarSync: true,
     enforcesCnLeakBlock: true,
     tagline: 'Meta AI 助手 · 支持协作团队与独立隔离',
     defaultAccountPrefix: 'Muse',
+    accountNamePlaceholder: '例如：Muse · 架构审查',
     ownDomainSuffixes: ['muse.ai'],
     confinedDomainSuffixes: [
       'muse.ai',
@@ -65,9 +70,11 @@ export const SITE_PROVIDERS: Readonly<Record<AccountProvider, SiteProviderSpec>>
     entryUrl: 'https://app.hark.com/',
     displayHost: 'app.hark.com',
     supportsTeamMode: false,
+    supportsAvatarSync: false,
     enforcesCnLeakBlock: false,
     tagline: 'Hark Pro 云端助手 · 独立隔离多开（不挂载协作脚本）',
     defaultAccountPrefix: 'Hark',
+    accountNamePlaceholder: '例如：Hark · 调研主号',
     ownDomainSuffixes: ['hark.com', 'hark.ai'],
     confinedDomainSuffixes: [
       'hark.com',
@@ -87,9 +94,11 @@ export const SITE_PROVIDERS: Readonly<Record<AccountProvider, SiteProviderSpec>>
     entryUrl: 'https://hey-momo.com/app',
     displayHost: 'hey-momo.com',
     supportsTeamMode: false,
+    supportsAvatarSync: false,
     enforcesCnLeakBlock: false,
     tagline: 'Hey Momo 个人助手 · 独立隔离多开（不挂载协作脚本）',
     defaultAccountPrefix: 'Momo',
+    accountNamePlaceholder: '例如：Hey Momo · 日常号',
     ownDomainSuffixes: ['hey-momo.com'],
     confinedDomainSuffixes: ['hey-momo.com']
   }
@@ -128,6 +137,12 @@ export function providerSupportsTeamMode(
   accountOrProvider?: Pick<MuseAccount, 'provider'> | AccountProvider | null
 ): boolean {
   return getSiteProviderSpec(accountOrProvider).supportsTeamMode
+}
+
+export function providerSupportsAvatarSync(
+  accountOrProvider?: Pick<MuseAccount, 'provider'> | AccountProvider | null
+): boolean {
+  return getSiteProviderSpec(accountOrProvider).supportsAvatarSync
 }
 
 export function providerEnforcesCnLeakBlock(

@@ -24,7 +24,7 @@ import {
   Users,
   X
 } from 'lucide-react'
-import { getAccountIpUsage } from '@shared/proxyPool'
+import { getAccountIpUsage } from '@shared/proxyIpUsage'
 import { getSiteProviderSpec, providerSupportsTeamMode } from '@shared/siteProviders'
 import type { AccountRuntimeSnapshot, MuseAccount, ProxySlot } from '@shared/types'
 import { MuseAvatar, MuseIsleLogo, ProviderIcon } from '@/components/common/BrandIcons'
@@ -488,7 +488,7 @@ function AccountCard({
             防泄漏与网络体检
           </button>
 
-          {providerSpec.id === 'muse' && (
+          {providerSpec.supportsAvatarSync && (
             <>
               <button
                 type="button"
@@ -757,14 +757,16 @@ export function Sidebar() {
                 {!collapsed && (
                   <>
                     {groupAccounts.length === 0 ? (
-                      spec.id === 'muse' ? (
+                      spec.supportsTeamMode ? (
                         <button
                           type="button"
-                          onClick={() => openCreateAccountModal('team', 'muse')}
+                          onClick={() => openCreateAccountModal('team', provider)}
                           className="press mx-1 my-1 flex w-[calc(100%-8px)] flex-col items-center justify-center gap-1 rounded-[10px] border border-dashed border-line-strong bg-surface/60 px-3 py-3 text-center transition-colors hover:border-ink-muted hover:bg-surface"
                         >
                           <Plus className="size-3.5 text-ink-secondary" />
-                          <span className="text-[12px] font-medium text-ink">添加 Muse 账号</span>
+                          <span className="text-[12px] font-medium text-ink">
+                            添加 {spec.name} 账号
+                          </span>
                           <span className="text-[10.5px] text-ink-muted">
                             独立代理隔离 · 支持协作团队与独立空间
                           </span>

@@ -11,9 +11,9 @@ import {
   Users,
   X
 } from 'lucide-react'
+import { getAccountIpUsage } from '@shared/proxyIpUsage'
 import {
   clampMaxAccountsPerProxy,
-  getAccountIpUsage,
   getSlotAssignedAccountIds,
   normalizeSlotPoolId
 } from '@shared/proxyPool'

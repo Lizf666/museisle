@@ -10,12 +10,11 @@ import { suggestGeoProfileForCountry, type GeoProfileSuggestion } from '@shared/
 import { isIP } from 'node:net'
 import { performance } from 'node:perf_hooks'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { detectExitIpCollision, type ExitIpRecord } from '@shared/proxyIpUsage'
 import {
   clampMaxAccountsPerProxy,
   DEFAULT_MAX_ACCOUNTS_PER_PROXY,
-  detectExitIpCollision,
-  UNLIMITED_ACCOUNTS_PER_PROXY,
-  type ExitIpRecord
+  UNLIMITED_ACCOUNTS_PER_PROXY
 } from '@shared/proxyPool'
 import { isLoopbackProxyUrl, resolveChainedRelayUrl } from '@shared/proxyUrl'
 import type {

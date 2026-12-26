@@ -52,6 +52,34 @@ export function proxyKind(normalizedUrl: string): ProxyKind | null {
   }
 }
 
+const VALID_MIN_PORT = 1
+const VALID_MAX_PORT = 65535
+const DEFAULT_HTTP_PORT = 80
+const DEFAULT_HTTPS_PORT = 443
+
+function isValidPortNumber(port: number): boolean {
+  return Number.isInteger(port) && port >= VALID_MIN_PORT && port <= VALID_MAX_PORT
+}
+
+function resolveNormalizedPort(params: {
+  urlPort: string
+  explicitPort?: string
+  hasExplicitScheme: boolean
+  kind: ProxyKind
+}): number | null {
+  const { urlPort, explicitPort, hasExplicitScheme, kind } = params
+  if (!hasExplicitScheme && !explicitPort) return null
+  if ((kind === 'socks' || kind === 'http') && !urlPort && !explicitPort) return null
+  const rawPort = urlPort || explicitPort || (kind === 'https' ? String(DEFAULT_HTTPS_PORT) : '')
+  const portNum = Number(rawPort)
+  return isValidPortNumber(portNum) ? portNum : null
+}
+
+function formatUrlAuthPrefix(username: string, password: string): string {
+  if (username && password) return `${username}:${password}@`
+  return username ? `${username}@` : ''
+}
+
 /**
  * Normalize a proxy URL string (`host:port` -> `http://host:port`, preserves `https://` and
  * `socks5://` / `socks5h://`, rejects missing ports or malformed credentials).
@@ -74,22 +102,17 @@ export function normalizeProxyUrl(raw: string | undefined | null): string | null
   const hostPort = afterScheme.includes('@')
     ? afterScheme.slice(afterScheme.lastIndexOf('@') + 1)
     : afterScheme
-  const explicitPortMatch = /:(\d+)$/.exec(hostPort)
+  const explicitPort = /:(\d+)$/.exec(hostPort)?.[1]
 
-  if (!hasExplicitScheme && !explicitPortMatch) return null
-  if (kind === 'socks' && !url.port && !explicitPortMatch) return null
-  if (kind === 'http' && !url.port && !explicitPortMatch) return null
+  const portNum = resolveNormalizedPort({
+    urlPort: url.port,
+    explicitPort,
+    hasExplicitScheme,
+    kind
+  })
+  if (portNum === null) return null
 
-  const rawPort = url.port || explicitPortMatch?.[1] || (kind === 'https' ? '443' : '')
-  const portNum = Number(rawPort)
-  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null
-
-  const auth =
-    url.username && url.password
-      ? `${url.username}:${url.password}@`
-      : url.username
-        ? `${url.username}@`
-        : ''
+  const auth = formatUrlAuthPrefix(url.username, url.password)
   return `${url.protocol}//${auth}${url.hostname}:${portNum}`
 }
 
@@ -115,48 +138,100 @@ export function remoteDnsProxyUrl(normalizedUrl: string): string {
   return normalizedUrl.replace(/^socks5?:\/\//i, 'socks5h://')
 }
 
+function parseBracketedHostPort(
+  raw: string,
+  fallbackPort?: number
+): { host: string; port: number; extraParts?: string[] } | null {
+  const closeIdx = raw.indexOf(']')
+  if (closeIdx <= 1) return null
+  const host = raw.slice(0, closeIdx + 1)
+  const rest = raw.slice(closeIdx + 1)
+  if (!rest) {
+    return fallbackPort ? { host, port: fallbackPort } : null
+  }
+  if (!rest.startsWith(':')) return null
+  const afterColon = rest.slice(1).split(':')
+  const port = Number(afterColon[0])
+  if (!isValidPortNumber(port)) return null
+  return {
+    host,
+    port,
+    extraParts: afterColon.length > 1 ? afterColon.slice(1) : undefined
+  }
+}
+
 function splitHostAndPort(
   hostPort: string,
   fallbackPort?: number
 ): { host: string; port: number; extraParts?: string[] } | null {
   const raw = hostPort.trim()
   if (!raw) return null
-
-  if (raw.startsWith('[')) {
-    const closeIdx = raw.indexOf(']')
-    if (closeIdx <= 1) return null
-    const host = raw.slice(0, closeIdx + 1)
-    const rest = raw.slice(closeIdx + 1)
-    if (!rest) {
-      if (!fallbackPort) return null
-      return { host, port: fallbackPort }
-    }
-    if (!rest.startsWith(':')) return null
-    const afterColon = rest.slice(1).split(':')
-    const port = Number(afterColon[0])
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return null
-    return {
-      host,
-      port,
-      extraParts: afterColon.length > 1 ? afterColon.slice(1) : undefined
-    }
-  }
+  if (raw.startsWith('[')) return parseBracketedHostPort(raw, fallbackPort)
 
   const parts = raw.split(':')
-  if (parts.length === 1) {
-    if (!fallbackPort) return null
-    const host = parts[0]!.trim()
-    if (!host) return null
-    return { host, port: fallbackPort }
-  }
-
   const host = parts[0]!.trim()
+  if (!host) return null
+  if (parts.length === 1) {
+    return fallbackPort ? { host, port: fallbackPort } : null
+  }
   const port = Number(parts[1])
-  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  if (!isValidPortNumber(port)) return null
   return {
     host,
     port,
     extraParts: parts.length > 2 ? parts.slice(2) : undefined
+  }
+}
+
+function resolveProxyScheme(rawScheme: string): ProxyScheme {
+  const lower = rawScheme.toLowerCase()
+  if (lower === 'https') return 'https'
+  if (lower === 'http') return 'http'
+  if (lower === 'socks5h') return 'socks5h'
+  return 'socks5'
+}
+
+function decodeAuthSegment(authPart: string, trimUser: boolean): { username?: string; password?: string } {
+  const cIdx = authPart.indexOf(':')
+  const rawUser = cIdx >= 0 ? safeDecodeURIComponent(authPart.slice(0, cIdx)) : safeDecodeURIComponent(authPart)
+  const username = (trimUser ? rawUser.trim() : rawUser) || undefined
+  const password = cIdx >= 0 ? safeDecodeURIComponent(authPart.slice(cIdx + 1)) || undefined : undefined
+  return { username, password }
+}
+
+function decodeExtraAuthParts(
+  extraParts: string[] | undefined,
+  decodeUri: boolean
+): { username?: string; password?: string } {
+  if (!extraParts || extraParts.length === 0) return {}
+  const rawUser = extraParts[0]?.trim() ?? ''
+  const rawPass = extraParts.length > 1 ? extraParts.slice(1).join(':') : undefined
+  return {
+    username: (decodeUri ? safeDecodeURIComponent(rawUser) : rawUser) || undefined,
+    password: rawPass !== undefined ? (decodeUri ? safeDecodeURIComponent(rawPass) : rawPass) || undefined : undefined
+  }
+}
+
+function parseSchemeProxyLine(rawScheme: string, body: string): ProxyCredentials | null {
+  const scheme = resolveProxyScheme(rawScheme)
+  const rest = body.replace(/[/?#].*$/, '')
+  const atIdx = rest.lastIndexOf('@')
+  const hostPortPart = atIdx >= 0 ? rest.slice(atIdx + 1) : rest
+  const authPart = atIdx >= 0 ? rest.slice(0, atIdx) : ''
+  const defaultPort =
+    scheme === 'https' ? DEFAULT_HTTPS_PORT : scheme === 'http' ? DEFAULT_HTTP_PORT : undefined
+  const parsedHostPort = splitHostAndPort(hostPortPart, defaultPort)
+  if (!parsedHostPort) return null
+
+  const auth = authPart
+    ? decodeAuthSegment(authPart, false)
+    : decodeExtraAuthParts(parsedHostPort.extraParts, true)
+  return {
+    scheme,
+    host: parsedHostPort.host,
+    port: parsedHostPort.port,
+    username: auth.username,
+    password: auth.password
   }
 }
 
@@ -178,87 +253,33 @@ export function parseProxyLine(
 
   const schemeMatch = /^(https?|socks5h?|socks):\/\/(.+)$/i.exec(trimmed)
   if (schemeMatch) {
-    const rawScheme = schemeMatch[1]!.toLowerCase()
-    const scheme: ProxyScheme =
-      rawScheme === 'https'
-        ? 'https'
-        : rawScheme === 'http'
-          ? 'http'
-          : rawScheme === 'socks5h'
-            ? 'socks5h'
-            : 'socks5'
-    const rest = schemeMatch[2]!.replace(/[/?#].*$/, '')
-    const atIdx = rest.lastIndexOf('@')
-    const hostPortPart = atIdx >= 0 ? rest.slice(atIdx + 1) : rest
-    const authPart = atIdx >= 0 ? rest.slice(0, atIdx) : ''
-    const defaultPort = scheme === 'https' ? 443 : scheme === 'http' ? 80 : undefined
-    const parsedHostPort = splitHostAndPort(hostPortPart, defaultPort)
-    if (!parsedHostPort) return null
-
-    let username: string | undefined
-    let password: string | undefined
-    if (authPart) {
-      const cIdx = authPart.indexOf(':')
-      if (cIdx >= 0) {
-        username = safeDecodeURIComponent(authPart.slice(0, cIdx))
-        password = safeDecodeURIComponent(authPart.slice(cIdx + 1))
-      } else {
-        username = safeDecodeURIComponent(authPart)
-      }
-    } else if (parsedHostPort.extraParts && parsedHostPort.extraParts.length > 0) {
-      username = safeDecodeURIComponent(parsedHostPort.extraParts[0]?.trim() ?? '')
-      password =
-        parsedHostPort.extraParts.length > 1
-          ? safeDecodeURIComponent(parsedHostPort.extraParts.slice(1).join(':'))
-          : undefined
-    }
-    return {
-      scheme,
-      host: parsedHostPort.host,
-      port: parsedHostPort.port,
-      username: username || undefined,
-      password: password || undefined
-    }
+    return parseSchemeProxyLine(schemeMatch[1]!, schemeMatch[2]!)
   }
 
   if (trimmed.includes('@')) {
     const atIdx = trimmed.lastIndexOf('@')
-    const authPart = trimmed.slice(0, atIdx)
-    const hostPort = trimmed.slice(atIdx + 1)
-    const parsedHostPort = splitHostAndPort(hostPort)
+    const parsedHostPort = splitHostAndPort(trimmed.slice(atIdx + 1))
     if (!parsedHostPort) return null
-    const cIdx = authPart.indexOf(':')
-    const username =
-      cIdx >= 0
-        ? safeDecodeURIComponent(authPart.slice(0, cIdx)).trim()
-        : safeDecodeURIComponent(authPart).trim()
-    const password = cIdx >= 0 ? safeDecodeURIComponent(authPart.slice(cIdx + 1)) : undefined
+    const auth = decodeAuthSegment(trimmed.slice(0, atIdx), true)
     return {
       scheme: defaultScheme,
       host: parsedHostPort.host,
       port: parsedHostPort.port,
-      username: username || undefined,
-      password: password || undefined
+      username: auth.username,
+      password: auth.password
     }
   }
 
   const parsedHostPort = splitHostAndPort(trimmed)
-  if (parsedHostPort) {
-    const username = parsedHostPort.extraParts?.[0]?.trim() || undefined
-    const password =
-      parsedHostPort.extraParts && parsedHostPort.extraParts.length > 1
-        ? parsedHostPort.extraParts.slice(1).join(':')
-        : undefined
-    return {
-      scheme: defaultScheme,
-      host: parsedHostPort.host,
-      port: parsedHostPort.port,
-      username,
-      password
-    }
+  if (!parsedHostPort) return null
+  const auth = decodeExtraAuthParts(parsedHostPort.extraParts, false)
+  return {
+    scheme: defaultScheme,
+    host: parsedHostPort.host,
+    port: parsedHostPort.port,
+    username: auth.username,
+    password: auth.password
   }
-
-  return null
 }
 
 /** Build a normalized proxy URL from decrypted credentials. */

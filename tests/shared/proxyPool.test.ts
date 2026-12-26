@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  detectExitIpCollision,
+  getAccountIpUsage,
+  getSlotIpUsage
+} from '@shared/proxyIpUsage'
+import {
   assignSpecificPoolSlot,
   clampMaxAccountsPerProxy,
   createMutex,
-  detectExitIpCollision,
-  getAccountIpUsage,
   getSlotAssignedAccountIds,
-  getSlotIpUsage,
   planPoolAssignment,
   quarantinePoolSlot,
   releasePoolSlot,

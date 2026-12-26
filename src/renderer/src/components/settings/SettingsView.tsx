@@ -24,11 +24,11 @@ import {
 } from 'lucide-react'
 import { describeNodeError } from '@shared/nodeError'
 import type { McpClientSnippets } from '@shared/ipc'
+import { getSlotIpUsage } from '@shared/proxyIpUsage'
 import {
   clampMaxAccountsPerProxy,
   DEFAULT_PROXY_POOL_ID,
   getSlotAssignedAccountIds,
-  getSlotIpUsage,
   normalizeSlotPoolId
 } from '@shared/proxyPool'
 import type {

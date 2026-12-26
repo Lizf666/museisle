@@ -29,11 +29,11 @@ import {
   inferRegionCodeFromTimezone,
   lookupGeoProfileForCountry
 } from '@shared/geoProfiles'
+import { getSlotIpUsage } from '@shared/proxyIpUsage'
 import {
   clampMaxAccountsPerProxy,
   DEFAULT_PROXY_POOL_ID,
   getSlotAssignedAccountIds,
-  getSlotIpUsage,
   normalizeSlotPoolId,
   pickBestSlotInPool
 } from '@shared/proxyPool'
@@ -678,13 +678,7 @@ export function AccountModal() {
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder={
-                  effectiveProvider === 'hark'
-                    ? '例如：Hark · 调研主号'
-                    : effectiveProvider === 'heymomo'
-                      ? '例如：Hey Momo · 日常号'
-                      : '例如：Muse · 架构审查'
-                }
+                placeholder={providerSpec.accountNamePlaceholder}
                 autoFocus
                 className="w-full rounded-xl border border-line-strong bg-main px-3 py-2 text-[13px] text-ink placeholder:text-ink-faint focus:border-accent-500"
               />

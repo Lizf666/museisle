@@ -889,32 +889,53 @@ export interface EffectiveScreenMetrics {
   devicePixelRatio: 1 | 1.25 | 1.5 | 2
 }
 
+function resolvePositiveScreenDim(
+  screenVal: number | undefined,
+  maxVal: number,
+  presetVal: number | undefined,
+  fallback: number
+): number {
+  if (typeof screenVal === 'number' && screenVal > 0) {
+    return Math.min(maxVal, screenVal)
+  }
+  return presetVal ?? fallback
+}
+
+function resolveScreenOffset(
+  screenVal: number | undefined,
+  presetVal: number | undefined,
+  fallback: number
+): number {
+  if (typeof screenVal === 'number') return screenVal
+  return presetVal ?? fallback
+}
+
 /**
  * Resolve complete `window.screen` geometry, filling realistic macOS menu/dock or Windows
  * taskbar offsets for legacy profiles that only stored `width` / `height`.
  */
 export function resolveEffectiveScreenMetrics(fp: FingerprintProfile): EffectiveScreenMetrics {
-  const os = inferDeviceOsFromFingerprint(fp)
-  const preset = getDevicePresetById(fp.devicePresetId)
-  const width = fp.screen?.width || preset?.screen.width || (os === 'macos' ? 1512 : 1920)
-  const height = fp.screen?.height || preset?.screen.height || (os === 'macos' ? 982 : 1080)
-  const availTop =
-    typeof fp.screen?.availTop === 'number'
-      ? fp.screen.availTop
-      : (preset?.screen.availTop ?? (os === 'macos' ? 25 : 0))
-  const availLeft =
-    typeof fp.screen?.availLeft === 'number' ? fp.screen.availLeft : (preset?.screen.availLeft ?? 0)
-  const defaultChromeReserved = os === 'macos' ? availTop + 55 : 44
-  const availWidth =
-    typeof fp.screen?.availWidth === 'number' && fp.screen.availWidth > 0
-      ? Math.min(width, fp.screen.availWidth)
-      : (preset?.screen.availWidth ?? width)
-  const availHeight =
-    typeof fp.screen?.availHeight === 'number' && fp.screen.availHeight > 0
-      ? Math.min(height - availTop, fp.screen.availHeight)
-      : (preset?.screen.availHeight ?? Math.max(480, height - defaultChromeReserved))
+  const isMac = inferDeviceOsFromFingerprint(fp) === 'macos'
+  const preset: Partial<FingerprintProfile['screen']> =
+    getDevicePresetById(fp.devicePresetId)?.screen ?? {}
+  const scr: Partial<FingerprintProfile['screen']> = fp.screen ?? {}
+  const defaultWidth = isMac ? 1512 : 1920
+  const defaultHeight = isMac ? 982 : 1080
+  const width = scr.width || preset.width || defaultWidth
+  const height = scr.height || preset.height || defaultHeight
+  const availTop = resolveScreenOffset(scr.availTop, preset.availTop, isMac ? 25 : 0)
+  const availLeft = resolveScreenOffset(scr.availLeft, preset.availLeft, 0)
+  const defaultChromeReserved = isMac ? availTop + 55 : 44
+  const availWidth = resolvePositiveScreenDim(scr.availWidth, width, preset.availWidth, width)
+  const availHeight = resolvePositiveScreenDim(
+    scr.availHeight,
+    height - availTop,
+    preset.availHeight,
+    Math.max(480, height - defaultChromeReserved)
+  )
+  const defaultDpr: 1 | 2 = isMac ? 2 : 1
   const devicePixelRatio: 1 | 1.25 | 1.5 | 2 =
-    fp.screen?.devicePixelRatio ?? preset?.screen.devicePixelRatio ?? (os === 'macos' ? 2 : 1)
+    scr.devicePixelRatio ?? preset.devicePixelRatio ?? defaultDpr
 
   return {
     width,
