@@ -6,8 +6,8 @@
 >
 > 与其他文档的关系：《README.zh-CN.md》定义**做什么**，本文档定义**怎么写**。本项目暂无独立的路线文档，技术选型以附录 D 为准，进度以 GitHub Releases 与提交历史为准。
 >
-> 状态：v0.2（变更记录见附录 C）
->
+> 状态：v0.3（变更记录见附录 C）
+
 > **标签说明**：`[通用]` 全部代码适用；`[后端]` 指 Electron 主进程 `src/main`、`src/preload`；`[前端]` 指 `src/renderer`。
 
 ---
@@ -38,7 +38,7 @@
 | 1 | `README.zh-CN.md` | 项目是什么、怎么跑起来、架构概览 |
 | 2 | GitHub Releases 与 `git log` | 现在做到哪个版本、最近改了什么 |
 | 3 | 本文档 | 代码怎么写、有哪些红线 |
-| 4 | 各模块 `README.md`（§5.3，待补） | 每个模块有什么能力、对外接口是什么 |
+| 4 | 各模块 `README.md`（§5.3，已补齐） | 每个模块有什么能力、对外接口是什么 |
 | 5 | 文件头注释 | 每个文件管什么、依赖谁 |
 | 6 | 代码 | 具体实现 |
 
@@ -146,52 +146,21 @@
 | --- | --- | --- | --- |
 | （暂无） | — | — | — |
 
-#### 存量基线（本项目补充）
+#### 存量基线（已清零）
 
-**目的**：规范生效前已有 27 个文件超过红线。一次改完风险太大，全部放行又等于没有规范。
+原 `b5fd12e` 基线中的 27 个超长文件（A 表 10 个超绝对禁止线文件、B 表 17 个超红线文件）已全部按职责拆分为符合 §1.5 阈值的模块，当前无需登记任何文件豁免：
 
-- 下表文件**不算已豁免**，只是暂缓；行数只许减少，不许增加；
-- 改到其中某个文件时，把正在改的那块职责顺手拆出去，单独一个 commit；
-- 不在表里的文件一律按 §1.5 执行；
-- 工具侧用 ESLint 的 suppressions 基线实现（§18.2）；
-- 全量整理（`code-style` 分支）的目标是清空下面两张表：A 表不允许有剩余，B 表剩下的必须走豁免登记。
-
-**A. 超过绝对禁止线，必须拆（10 个，2026-12-26 按 `b5fd12e` 统计）**
+**A. 超过绝对禁止线，必须拆（0 个）**
 
 | 文件 | 行数 | 建议拆分方向 |
 | --- | --- | --- |
-| `src/main/isolation/viewManager.ts` | 2465 | 视图显示 / 会话准备 / 节点健康与切换 |
-| `src/renderer/src/components/settings/SettingsView.tsx` | 2379 | 每个设置页签一个组件 |
-| `src/main/store/appStore.ts` | 1734 | 账号 / 代理池 / 群聊 / 设置各一个 |
-| `src/main/isolation/fingerprintProfile.ts` | 1498 | 按职责拆 |
-| `src/main/isolation/subscriptionParser.ts` | 1348 | 每种协议一个解析器 |
-| `src/main/ipc/registerIpcHandlers.ts` | 1201 | 每个 IPC 域一个注册文件 |
-| `src/renderer/src/store/useAppStore.ts` | 1190 | 按域拆成 Zustand slice |
-| `src/main/isolation/proxyCoreManager.ts` | 1180 | 核心安装 / 进程管理 / 隧道配置 |
-| `src/renderer/src/components/accounts/AccountModal.tsx` | 1151 | 平台选择 / 基本信息 / 代理选择 / 表单状态 Hook |
-| `src/main/isolation/subscriptionService.ts` | 1071 | 预览检测 / 导入 / 同步 |
+| （已全部清空） | — | — |
 
-**B. 超过红线，待拆或登记豁免（17 个）**
+**B. 超过红线，待拆或登记豁免（0 个）**
 
 | 文件 | 行数 |
 | --- | --- |
-| `src/renderer/src/components/settings/SubscriptionImportCard.tsx` | 858 |
-| `src/renderer/src/components/sidebar/Sidebar.tsx` | 838 |
-| `src/main/mcp/mcpServer.ts` | 794 |
-| `src/main/orchestrator/openaiClient.ts` | 753 |
-| `src/main/memory/memoryStore.ts` | 742 |
-| `src/main/orchestrator/orchestratorEngine.ts` | 734 |
-| `src/main/isolation/proxyHealthCheck.ts` | 723 |
-| `src/renderer/src/components/common/BrandIcons.tsx` | 672 |
-| `src/main/isolation/accountAvatarService.ts` | 663 |
-| `src/shared/proxyPool.ts` | 651 |
-| `src/renderer/src/components/rooms/RoomsView.tsx` | 648 |
-| `src/renderer/src/components/muse/MuseViewportHeader.tsx` | 621 |
-| `src/main/isolation/oauthGuard.ts` | 561 |
-| `src/renderer/src/components/muse/MuseViewportHost.tsx` | 538 |
-| `src/renderer/src/lib/uiHelpers.ts` | 512 |
-| `src/main/muse/museSiteAdapter.ts` | 508 |
-| `src/renderer/src/components/memory/MemoryView.tsx` | 501 |
+| （已全部清空） | — |
 
 ---
 
@@ -221,7 +190,7 @@
 4. 出现了分区注释（`// -------- XX --------`）；
 5. 出现了一个可以独立命名的概念。
 
-> 第 4 条是"必须自查"而非"必须拆"。目前有分区注释的文件有 9 个：`index.ts`、`registerIpcHandlers.ts`、`viewManager.ts`、`mcpServer.ts`、`memoryStore.ts`、`staggeredScheduler.ts`、`orchestratorEngine.ts`、`roomEngine.ts`、`appStore.ts`。
+> 第 4 条是"必须自查"而非"必须拆"。目前仅 3 个结构清晰的小文件保留分区注释：`src/main/index.ts`、`src/main/muse/staggeredScheduler.ts`、`src/main/rooms/roomEngine.ts`。
 
 ### 2.3 为什么拆细对 Agent 友好
 
@@ -259,15 +228,15 @@ isolation/subscription/
 
 | 第三方 | 唯一允许 import 的位置 |
 | --- | --- |
-| mihomo 核心进程 | `src/main/isolation/proxyCoreManager.ts` |
+| mihomo 核心进程 | `src/main/isolation/proxy/mihomoCore.ts`（及同目录 `mihomoBinaryInstaller.ts`、`mihomoConfigBuilder.ts`、`mihomoProcessRunner.ts`） |
 | `undici`、`js-yaml` | `src/main/isolation/` |
 | `https-proxy-agent`、`socks-proxy-agent` | `src/main/isolation/`、`src/main/orchestrator/` |
 | `@modelcontextprotocol/sdk` | `src/main/mcp/` |
 | `clsx`、`tailwind-merge` | `src/renderer/src/lib/cn.ts` |
-| Muse 页面结构（选择器、注入脚本） | `src/main/muse/museSiteAdapter.ts` |
+| Muse 页面结构（选择器、注入脚本） | `src/main/muse/museSiteAdapter.ts`、`src/main/muse/museSiteAdapterScript.ts` |
 | 平台差异（网址、允许的弹窗域名、是否支持协作、是否受送中拦截） | `src/shared/siteProviders.ts` |
 
-新增平台先改 `siteProviders.ts`；其他文件读它的字段，不写 `provider === 'hark'` 这类判断（按平台选图标的 `BrandIcons.tsx` 除外）。
+新增平台先改 `siteProviders.ts`；其他文件读它的字段，不写 `provider === 'hark'` 这类判断（按平台选图标与头像的 `PlatformBrandMarks.tsx`、`AccountAvatar.tsx` 除外）。
 
 ---
 
@@ -296,14 +265,14 @@ isolation/subscription/
 | `errorHelper.ts` | `nodeError.ts` |
 | `commonService.ts` | `subscriptionService.ts` |
 
-存量待改名（拆分时一起改，不单独改）：
+存量改名记录（已于 v0.3 全量整理中完成）：
 
-| 现在 | 建议 |
+| 原名 | 现名 |
 | --- | --- |
-| `viewManager.ts` | `accountRuntime.ts` |
-| `proxyCoreManager.ts` / `ProxyCoreManager` | `mihomoCore.ts` / `MihomoCore` |
-| `LocalProxyBridgeManager` | `LocalProxyBridge` |
-| `uiHelpers.ts` | 按内容拆，如 `accountStatusText.ts` |
+| `viewManager.ts` | `src/main/isolation/views/accountRuntime.ts`（并按职责拆出子模块） |
+| `proxyCoreManager.ts` / `ProxyCoreManager` | `src/main/isolation/proxy/mihomoCore.ts` / `MihomoCore` |
+| `LocalProxyBridgeManager` | `LocalProxyBridge`（`src/main/isolation/proxy/localProxyBridge.ts`） |
+| `uiHelpers.ts` | 拆分为 `accountStatusText.ts`、`accountGrouping.ts`、`roomMentions.ts`、`viewportLayout.ts` |
 
 ### 3.3 方法命名
 
@@ -342,7 +311,7 @@ isolation/subscription/
 
 - 纯类型文件、纯展示组件：一行即可；
 - 本项目没有需求编号，`Features` 写功能名，与 `README.zh-CN.md` 的「核心特性」对应；
-- 现状：68 个源文件中 44 个有文件头，缺的 24 个主要是界面组件，改到时补上。
+- 现状：全部 158 个源文件均已补齐文件头注释。
 
 ### 4.2 方法与行内注释
 
@@ -381,15 +350,15 @@ museisle/
 │   ├── preload/             # 界面与主进程之间的桥接
 │   ├── main/                # 主进程
 │   │   ├── index.ts         # 组装层：创建服务、注入依赖、生命周期
-│   │   ├── ipc/             # 接口层：注册 IPC 处理器
-│   │   ├── isolation/       # 账号视图、会话分区、代理与节点
+│   │   ├── ipc/             # 接口层：按域注册 IPC 处理器
+│   │   ├── isolation/       # 账号视图、会话分区、代理与节点（views / proxy / subscription）
 │   │   ├── muse/            # Muse 页面桥接与任务调度（仅 Muse）
 │   │   ├── orchestrator/    # 编排器与 LLM 客户端
 │   │   ├── rooms/           # 协作群聊
 │   │   ├── memory/          # 本地记忆与日记
 │   │   ├── mcp/             # 本地 MCP 服务器与审批
 │   │   ├── security/        # 加密与账号可见性规则
-│   │   └── store/           # 本地数据读写
+│   │   └── store/           # 本地数据读写与按域仓储
 │   └── renderer/            # 前端（§14）
 ├── tests/                   # 测试，目录与 src 对应
 ├── scripts/                 # 打包脚本
@@ -405,11 +374,11 @@ src/main/{模块}/
 └── {概念}.ts             # 内部实现，一个概念一个文件
 ```
 
-模块超过 10 个文件时，按子领域建子目录。`isolation/` 已有 15 个以上文件，拆分存量文件时一起分成 `views/`、`proxy/`、`subscription/`。
+模块超过 10 个文件时，按子领域建子目录。`isolation/` 已拆分为 `views/`、`proxy/`、`subscription/` 三个子目录。
 
 ### 5.3 模块 README（必须存在）
 
-每个模块根目录一个 `README.md`，三段内容，不超过 30 行。目前都还没有，新模块必须带，旧模块改到时补。示例：
+每个模块根目录一个 `README.md`，三段内容，不超过 30 行。全部 9 个主进程模块均已补齐；新增模块必须自带。示例：
 
 ```markdown
 # mcp — 本地 MCP 服务器
@@ -695,7 +664,7 @@ shared  ←  store / security  ←  isolation  ←  muse / orchestrator / rooms 
  */
 ```
 
-待补：以下 5 个文件写了改编自 BotArk，但没有链接、许可证和日期：`localProxyBridge.ts`、`oauthGuard.ts`、`proxyTransport.ts`、`jsonFile.ts`、`safeStorageGuard.ts`。
+待补：以下 5 个文件写了改编自 BotArk，但没有链接、许可证和日期：`src/main/isolation/proxy/localProxyBridge.ts`、`src/main/isolation/views/oauthGuard.ts`、`src/main/isolation/proxy/proxyTransport.ts`、`src/main/store/jsonFile.ts`、`src/main/security/safeStorageGuard.ts`。
 
 ---
 
@@ -748,17 +717,17 @@ src/renderer/src/
 ├── App.tsx            # 只做编排：选择页面、挂载弹窗
 ├── components/
 │   ├── common/        # 通用组件（不含业务）
-│   ├── accounts/      # 账号弹窗
-│   ├── muse/          # 所有平台的网页容器与顶栏
+│   ├── accounts/      # 账号弹窗与表单 Hook
+│   ├── muse/          # 所有平台的网页容器、顶栏与布局同步 Hook
 │   ├── orchestrator/  # 协调者
 │   ├── rooms/         # 协作群聊
 │   ├── memory/        # 记忆与日记
-│   ├── settings/      # 设置
+│   ├── settings/      # 设置页签组件与订阅导入 Hook
 │   ├── mcp/           # MCP 审批
 │   └── sidebar/       # 侧边栏
-├── hooks/             # 通用 Hook（拆大组件时新建）
+├── hooks/             # 跨领域通用 Hook（单域 Hook 就近放对应组件目录）
 ├── lib/               # 纯函数、IPC 客户端，不依赖 UI
-├── store/             # Zustand 全局状态
+├── store/             # Zustand 全局状态（按域拆分 slice）
 └── styles/            # 全局样式与设计 token
 ```
 
@@ -777,7 +746,7 @@ src/renderer/src/
 - 函数组件 + Hook，不用 `React.FC`；class 只用于错误边界；
 - **所有 Hook 写在任何提前 `return` 之前**；
 - 逻辑抽到 Hook 或 `lib/`，组件保持"薄"；
-- 一个组件超过 3 个 `useState` 时，考虑是否该拆。目前最多的是 `SettingsView.tsx`，有 68 个；
+- 一个组件超过 3 个 `useState` 时，考虑是否该拆。原 `SettingsView.tsx`（68 个 `useState`）已按页签拆分为独立组件，当前 `SettingsView.tsx` 本身 0 个 `useState`；
 - props 必须显式定义类型；
 - 条件样式用 `cn()`，只有动态计算的数值才用 `style`；
 - 每个 `<button>` 写 `type`；纯图标按钮要有 `title` 或 `aria-label`；
@@ -810,17 +779,17 @@ src/renderer/src/
 
 ### 14.6 性能预算
 
-| 指标 | 预算 | 现在（`b5fd12e`） | 检测方式 |
+| 指标 | 预算 | 现在（v0.3 全量整理后） | 检测方式 |
 | --- | --- | --- | --- |
-| 首屏 JS（gzip） | ≤ 170 KB | 约 158 KB | 构建输出 |
-| 首屏 CSS（gzip） | ≤ 30 KB | 约 11 KB | 构建输出 |
-| 单个懒加载 chunk（gzip） | ≤ 150 KB | 暂无懒加载 | 构建输出 |
+| 首屏 JS（gzip） | ≤ 170 KB | 约 136 KB（139,399 B） | 构建输出 |
+| 首屏 CSS（gzip） | ≤ 30 KB | 约 10.8 KB（11,093 B） | 构建输出 |
+| 单个懒加载 chunk（gzip） | ≤ 150 KB | `SettingsView` 约 25.7 KB、`MemoryView` 约 4.3 KB | 构建输出 |
 | LCP | < 2.5 s | 未测 | DevTools Performance |
 | CLS | < 0.1 | 未测 | DevTools Performance |
 | INP | < 200 ms | 未测 | DevTools Performance |
 | 主线程长任务 | 无 > 200 ms 的任务 | 未测 | DevTools Performance |
 
-> 首屏 JS 已接近上限。下次加较大的功能或依赖前，先把设置页、记忆页改成 `React.lazy` 懒加载。
+> 设置页（`SettingsView`）与记忆页（`MemoryView`）已改为 `React.lazy` 懒加载，首屏 JS 由 `b5fd12e` 的约 158 KB 降至约 136 KB，留足增长空间。
 
 通用优化手段：
 
@@ -882,7 +851,7 @@ src/renderer/src/
 ## 16. 前端：Hooks 与副作用 [前端]
 
 - 副作用写在 `useEffect` 且有清理函数（事件监听、ResizeObserver、定时器、IPC 订阅）；
-- 依赖数组必须完整。有意省略时写一句原因。目前有 3 处待处理：`AccountModal.tsx`、`MuseViewportHost.tsx`、`SubscriptionImportCard.tsx`；
+- 依赖数组必须完整。有意省略时写一句原因。原 3 处待处理项（`AccountModal`、`MuseViewportHost`、`SubscriptionImportCard`）已全部修复，当前 0 处违规；
 - 状态管理：Zustand 存跨页面状态和主进程推送的数据，`useState` 存组件自己的状态；
 - 从 store 取值用选择器 `useAppStore((s) => s.accounts)`，不整个取出；
 - 用户操作触发的行为放事件处理器，不改成 `useEffect`；
@@ -900,7 +869,7 @@ src/renderer/src/
 5. **不生成**：未要求的抽象、预留扩展点、防御性兜底分支；
 6. **新增依赖**：先说明理由、维护状态与许可证，确认后再加；`package-lock.json` 必须提交；
 7. **说清楚验证范围**：哪些测过、哪些没测过（尤其是 macOS / Windows 真机和真实节点），不把模拟结果说成真机结果；
-8. **分支与发布**：功能与修复只在 `dev`；全量整理只在 `code-style`；合并到 `main` 和发布版本需要项目负责人明确同意。
+8. **分支与发布**：功能与修复在 `dev`；合并到 `main` 和发布版本需要项目负责人明确同意。
 
 ---
 
@@ -911,11 +880,11 @@ src/renderer/src/
 | 工具 | 作用 | 状态 |
 | --- | --- | --- |
 | TypeScript `strict` | 类型检查，前后端各一份配置 | 已启用：`npm run typecheck` |
-| Vitest | 单元测试 | 已启用：`npm test`，224 个 |
-| ESLint（代码） | 行数、复杂度、嵌套、参数、`any`、Hooks、未处理的 Promise | 未安装，配置见附录 A |
-| ESLint `no-restricted-imports`（架构） | §5.4、§14.4 的主要依赖方向 | 未安装，配置见附录 A |
-| Prettier + EditorConfig | 统一格式：无分号、单引号、2 空格、行尾不加逗号、每行 100 字符 | 未安装 |
-| 构建输出 | 对照 §14.6 体积预算 | 手动看 |
+| Vitest | 单元测试 | 已启用：`npm test`，234 个（24 个测试文件） |
+| ESLint（代码） | 行数、复杂度、嵌套、参数、`any`、Hooks、未处理的 Promise | 未写入 `package.json`，按附录 A 本地验证当前 0 处 error、0 项豁免 |
+| ESLint `no-restricted-imports`（架构） | §5.4、§14.4 的主要依赖方向 | 同上，0 处违规 |
+| Prettier + EditorConfig | 统一格式：无分号、单引号、2 空格、行尾不加逗号、每行 100 字符 | 未写入 `package.json`，已在全库执行格式化 |
+| 构建输出 | 对照 §14.6 体积预算 | 手动看（当前首屏 JS ~136 KB ≤ 170 KB） |
 | GitHub Actions `ci.yml` | 推送 `main` / `dev` 时跑类型检查、测试、构建 | 已配置，但至今没有运行记录，原因待查 |
 
 ### 18.2 工具只卡红线
@@ -942,7 +911,7 @@ npx eslint src tests --prune-suppressions
 
 > 限制：基线只记"每个文件每条规则有几处"，存量大文件继续变长时工具不会报，靠 §20 自检。
 >
-> 首次启用时的存量：27 个超长文件、36 个超长函数、109 处复杂度、13 处嵌套、3 处参数、3 处 Hook 依赖、2 处未处理的 Promise，共 193 处。
+> `b5fd12e` 首次启用基线时共 193 处（27 个超长文件、36 个超长函数、109 处复杂度、13 处嵌套、3 处参数、3 处 Hook 依赖、2 处未处理的 Promise）；v0.3 全量整理后已全部清零至 **0 处**（0 项豁免）。
 
 ---
 
@@ -1075,6 +1044,7 @@ npm i -D eslint@9 @typescript-eslint/parser @typescript-eslint/eslint-plugin esl
 | --- | --- | --- |
 | v0.1 | 2026-12-26 | 由通用模板 v1.4 初始化；后端章节改写为 Electron 主进程；新增存量基线（§1.6）与断网保护（§11.5） |
 | v0.2 | 2026-12-26 | 支持 Hark 与 Hey Momo：断网保护适用于所有平台，送中拦截只对 Muse，新增平台差异的唯一位置（§2.5）与麦克风规则，更新存量基线，登记 `code-style` 分支 |
+| v0.3 | 2026-12-26 | 完成第一部分问题修复与第二部分全量规范整理（按用户要求分模块全部提交于 `dev`）：清空 §1.6 全部 27 个存量超长文件（0 豁免），ESLint 193→0，0 循环依赖，补齐 158 个文件头与 9 个主进程模块 README；设置页与记忆页改为 `React.lazy` 懒加载（首屏 JS 降至约 136 KB） |
 
 ---
 
@@ -1100,7 +1070,7 @@ npm i -D eslint@9 @typescript-eslint/parser @typescript-eslint/eslint-plugin esl
 | 构建 / 打包 | electron-vite + Vite 6 / electron-builder | — |
 | 界面框架 | React 19 | — |
 | 样式 | Tailwind CSS 4 + `cn()` | 不混用 CSS Modules |
-| 图标 | lucide-react | 品牌图标在 `BrandIcons.tsx` |
+| 图标 | lucide-react | 品牌图标在 `BrandIcons.tsx` / `PlatformBrandMarks.tsx` |
 | 组件库 | 无，自己写 | 需要复杂下拉、日期选择时，优先评估 Radix UI |
 | 动效 | CSS | 暂不引入动效库 |
 | 全局状态 | Zustand 5 | — |
