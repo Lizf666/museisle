@@ -30,7 +30,7 @@ import { installSessionPermissionGuard, isSafeExternalHttpUrl } from './isolatio
 import { ProxyCoreManager } from './isolation/proxyCoreManager'
 import { closeProxyDispatchers } from './isolation/proxyTransport'
 import type { BrowserWindowLike } from './isolation/runtimeProvider'
-import { SubscriptionService } from './isolation/subscriptionService'
+import { SubscriptionService } from './isolation/subscription/subscriptionService'
 import { resolveConfiguredRelayProxy } from './isolation/systemProxy'
 import { ElectronIsolatedRuntime } from './isolation/viewManager'
 import { MuseIsleMcpServer } from './mcp/mcpServer'

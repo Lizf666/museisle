@@ -55,7 +55,7 @@ import {
   resolveStandardSlotProxyUrl
 } from '../isolation/slotResolver'
 import { parseSubscriptionContent } from '../isolation/subscription/subscriptionParser'
-import type { SubscriptionService } from '../isolation/subscriptionService'
+import type { SubscriptionService } from '../isolation/subscription/subscriptionService'
 import { detectSystemProxy, resolveConfiguredRelayProxy } from '../isolation/systemProxy'
 import type { ElectronIsolatedRuntime } from '../isolation/viewManager'
 import type { MuseIsleMcpServer } from '../mcp/mcpServer'

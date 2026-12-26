@@ -15,7 +15,7 @@ import {
   verifyAccountEgress
 } from '../../src/main/isolation/proxyHealthCheck'
 import type { WebContentsViewLike } from '../../src/main/isolation/runtimeProvider'
-import { SubscriptionService } from '../../src/main/isolation/subscriptionService'
+import { SubscriptionService } from '../../src/main/isolation/subscription/subscriptionService'
 import { ElectronIsolatedRuntime } from '../../src/main/isolation/viewManager'
 import { AppStore } from '../../src/main/store/appStore'
 import { SecretStore } from '../../src/main/store/secretStore'

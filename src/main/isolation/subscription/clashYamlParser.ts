@@ -49,12 +49,12 @@ function toMihomoProxyType(normalizedType: string): string {
 function hasAdvancedClashOptions(rawObj: Record<string, unknown>): boolean {
   return Boolean(
     rawObj['dialer-proxy'] ||
-      rawObj['skip-cert-verify'] ||
-      rawObj.fingerprint ||
-      rawObj.sni ||
-      rawObj['client-fingerprint'] ||
-      rawObj.headers ||
-      rawObj.smux
+    rawObj['skip-cert-verify'] ||
+    rawObj.fingerprint ||
+    rawObj.sni ||
+    rawObj['client-fingerprint'] ||
+    rawObj.headers ||
+    rawObj.smux
   )
 }
 
